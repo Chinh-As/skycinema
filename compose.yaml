@@ -1,0 +1,136 @@
+name: skycinema
+services:
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports: ['8080:80']
+    depends_on:
+      core: { condition: service_healthy }
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ['127.0.0.1:8025:8025', '127.0.0.1:1025:1025']
+  core:
+    build:
+      context: .
+      args: { WORKSPACE: core }
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://sky_core:${CORE_DB_PASSWORD:-local_core_only}@core-db:5432/sky_core
+      CORS_ORIGIN: http://localhost:8080,http://localhost:5173
+      TRUST_PROXY_HOPS: 1
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+    ports: ['127.0.0.1:3001:3001']
+    depends_on:
+      core-db: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+  core-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sky_core
+      POSTGRES_USER: sky_core
+      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:-local_core_only}
+    ports: ['127.0.0.1:5541:5432']
+    volumes: ['core-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U sky_core -d sky_core']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  payment:
+    build:
+      context: .
+      args: { WORKSPACE: payment }
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      DATABASE_URL: postgresql://sky_payment:${PAYMENT_DB_PASSWORD:-local_payment_only}@payment-db:5432/sky_payment
+      CORS_ORIGIN: http://localhost:8080,http://localhost:5173
+      TRUST_PROXY_HOPS: 1
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+    ports: ['127.0.0.1:3002:3002']
+    depends_on:
+      payment-db: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3002/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+  payment-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sky_payment
+      POSTGRES_USER: sky_payment
+      POSTGRES_PASSWORD: ${PAYMENT_DB_PASSWORD:-local_payment_only}
+    ports: ['127.0.0.1:5542:5432']
+    volumes: ['payment-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U sky_payment -d sky_payment']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  notification:
+    build:
+      context: .
+      args: { WORKSPACE: notification }
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      DATABASE_URL: postgresql://sky_notification:${NOTIFICATION_DB_PASSWORD:-local_notification_only}@notification-db:5432/sky_notification
+      CORS_ORIGIN: http://localhost:8080,http://localhost:5173
+      TRUST_PROXY_HOPS: 1
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+    ports: ['127.0.0.1:3003:3003']
+    depends_on:
+      notification-db: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3003/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+  notification-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sky_notification
+      POSTGRES_USER: sky_notification
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-local_notification_only}
+    ports: ['127.0.0.1:5543:5432']
+    volumes: ['notification-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U sky_notification -d sky_notification']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  core-data:
+  payment-data:
+  notification-data:
