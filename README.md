@@ -23,7 +23,8 @@ SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi r
 - Hướng dẫn chạy, phân công, kế hoạch và phạm vi hiện được tổng hợp ngay trong README này.
 - Tài liệu API tự sinh khi chạy: [Core Swagger](http://localhost:3001/docs), [Payment Swagger](http://localhost:3002/docs), [Notification Swagger](http://localhost:3003/docs).
 - Source kiểm thử: [API mẫu](tests/scaffold.test.ts), [E2E khung](tests/e2e/scaffold.spec.ts).
-- ERD và hợp đồng API nghiệp vụ: chưa hoàn thiện.
+- [Thiết kế CSDL và nơi nộp ERD theo từng thành viên](docs/database/README.md): đã tạo mẫu làm việc, chưa có ERD hoàn thiện.
+- Hợp đồng API nghiệp vụ: chưa hoàn thiện.
 - Link bảng công việc và biên bản họp: chưa bổ sung.
 - URL cloud và video demo: chưa có.
 
@@ -366,6 +367,8 @@ Ví dụ: `feat(auth): them dang nhap`, `feat(bookings): giu ghe theo suat`, `te
 Chưa có ngày cụ thể để quy đổi lịch tuần. Ưu tiên yêu cầu bắt buộc; khi có nguy cơ trễ, cả nhóm thống nhất giảm mức độ mở rộng trước. Trước khi nộp, kiểm tra đủ 5 luồng đề bài: thiết lập hệ thống, tài khoản, customer đặt vé, guest đặt vé và vận hành suất.
 
 ## 13. Tài liệu tham khảo trong repository
+
+- [Tài liệu làm việc](docs/README.md), [thiết kế CSDL và phân công ERD](docs/database/README.md).
 
 - [Cấu hình và hướng dẫn Core](services/core/README.md).
 - [Cấu hình và hướng dẫn Payment](services/payment/README.md).
