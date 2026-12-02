@@ -20,6 +20,8 @@ SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi r
 
 ## Tài liệu theo dõi quá trình thực hiện
 
+- [Quy tắc giao diện chung: màu sắc, font, layout và component](docs/design.md).
+
 - Hướng dẫn chạy, phân công, kế hoạch và phạm vi hiện được tổng hợp ngay trong README này.
 - Tài liệu API tự sinh khi chạy: [Core Swagger](http://localhost:3001/docs), [Payment Swagger](http://localhost:3002/docs), [Notification Swagger](http://localhost:3003/docs).
 - Source kiểm thử: [API mẫu](tests/scaffold.test.ts), [E2E khung](tests/e2e/scaffold.spec.ts).
