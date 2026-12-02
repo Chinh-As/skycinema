@@ -150,6 +150,9 @@ skycinema/
 │   └── notification/              # Dịch vụ thông báo
 │       # Mỗi service có src/, migrations/, seeds/ và README.md
 ├── packages/contracts/            # Schema zod và kiểu dữ liệu chung
+├── docs/
+│   ├── design.md                  # Quy tắc giao diện chung
+│   └── database/                  # Thiết kế bảng và nơi nộp ERD
 ├── tests/
 │   ├── scaffold.test.ts           # API contract mẫu
 │   └── e2e/scaffold.spec.ts        # Kiểm thử giao diện khung
@@ -190,6 +193,19 @@ git switch -c feat/ten-cong-viec
 Ví dụ: `feat/auth-login`, `feat/movies-search`, `feat/showtimes`, `feat/seat-holds`, `feat/payment-webhook`.
 
 Các thay đổi do công cụ tạo nhánh dùng tiền tố `codex/`; thành viên có thể dùng tên nhánh tính năng theo quy ước nhóm. Không gộp trực tiếp vào `main` khi chưa review.
+
+### Làm giao diện theo khung chung
+
+Trước khi làm màn hình, đọc [docs/design.md](docs/design.md). Đây là quy tắc nhóm dùng chung để các trang của 5 thành viên ghép lại đồng nhất.
+
+1. Đọc quy định màu, font, khoảng cách, layout và trạng thái giao diện trong tài liệu.
+2. Viết màn hình/component riêng tại `apps/web/src/features/<mô-đun>/`; không tự dựng lại toàn bộ frontend.
+3. Dùng layout có sẵn trong `apps/web/src/layouts/` và component tại `apps/web/src/components/ui/`. Hiện đã có Button, Input, Dialog, Table; component khác cần được bổ sung qua PR khi cần.
+4. Dùng token trong [styles.css](apps/web/src/styles.css), như `bg-primary`, `text-primary-foreground`, `bg-background`, `bg-card`, `text-foreground`, `border-border`, `bg-accent`; không tự chọn bảng màu riêng cho từng trang.
+5. Khi thêm route, phối hợp người quản lý router để ghép vào `apps/web/src/router.tsx`. Muốn đổi theme/layout hoặc props component chung phải trao đổi với leader và cập nhật `docs/design.md` nếu quy tắc thay đổi.
+6. Trước PR, kiểm tra ở 360/768/1280px, có loading/empty/error, label/focus/bàn phím và định dạng tiền/ngày/giờ phù hợp. Gửi ảnh giao diện cùng cách kiểm tra; chủ mô-đun sửa lỗi sau review.
+
+Xanh da trời nhạt là màu nhận diện; nút chính dùng xanh đậm hơn với chữ trắng để dễ đọc. Tài liệu quy định cách làm, không đồng nghĩa mọi component hoặc màn hình đã được triển khai sẵn.
 
 ## 8. Cài đặt và chạy hệ thống
 
