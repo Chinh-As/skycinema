@@ -20,6 +20,8 @@ SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi r
 
 ## Tài liệu theo dõi quá trình thực hiện
 
+- [Brief dựng UI: nội dung từng trang, nút điều hướng và hiệu ứng](docs/screens-and-navigation.md).
+
 - [Quy tắc giao diện chung: màu sắc, font, layout và component](docs/design.md).
 
 - Hướng dẫn chạy, phân công, kế hoạch và phạm vi hiện được tổng hợp ngay trong README này.

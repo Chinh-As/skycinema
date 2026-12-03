@@ -4,6 +4,10 @@ Tài liệu này là chuẩn thiết kế để 5 thành viên triển khai và 
 
 Đây là quy ước giao diện của nhóm, không phải nguyên văn đề. Các yêu cầu tiếng Việt, responsive, WCAG AA, bàn phím, label/alt và phản hồi trạng thái vẫn phải đáp ứng theo đề. Tài liệu không có nghĩa các màn hình nghiệp vụ đã hoàn thành.
 
+## Brief màn hình để dựng UI
+
+Xem [Màn hình, nút điều hướng và hiệu ứng](screens-and-navigation.md) để biết nội dung từng trang, nút dẫn đến đâu, route nào đã có khung và route nào cần thêm. Đây là brief dựng giao diện mẫu, không thay thế phần nghiệp vụ của thành viên.
+
 ## 1. Định hướng
 
 - Phong cách sáng, sạch, hiện đại; nền trắng/xanh da trời nhạt.
