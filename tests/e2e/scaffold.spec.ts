@@ -29,7 +29,5 @@ test('scaffold loads and Core connects', async ({ page }) => {
     .first()
     .click();
   await expect(page).toHaveURL(/\/login$/);
-  await expect(
-    page.getByRole('heading', { name: 'Trang đang chờ triển khai' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Đăng nhập' })).toBeVisible();
 });

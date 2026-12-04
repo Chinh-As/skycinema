@@ -29,14 +29,28 @@ export const router = createBrowserRouter([
       ...[
         'movies',
         'movies/:id',
-        'login',
-        'register',
+        'verify-email',
+        'forgot-password',
+        'reset-password',
         'profile',
         'bookings',
         'bookings/:id',
         'payments',
         'payments/result',
       ].map((path) => ({ path, lazy: placeholder })),
+      {
+        path: 'login',
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/login-page')).default,
+        }),
+      },
+      {
+        path: 'register',
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/register-page'))
+            .default,
+        }),
+      },
       {
         path: '*',
         element: (
