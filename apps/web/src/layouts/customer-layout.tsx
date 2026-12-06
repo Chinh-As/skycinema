@@ -1,7 +1,7 @@
 import { Link, NavLink, Outlet } from 'react-router-dom';
 export function CustomerLayout() {
   return (
-    <>
+    <div className="legacy">
       <a className="skip" href="#content">
         Đến nội dung
       </a>
@@ -23,6 +23,6 @@ export function CustomerLayout() {
       <footer className="shell">
         SkyCinema · Không gian phát triển chung của nhóm
       </footer>
-    </>
+    </div>
   );
 }

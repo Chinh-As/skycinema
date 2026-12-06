@@ -14,7 +14,18 @@ function ErrorPage() {
 const placeholder = async () => ({
   Component: (await import('./pages/placeholder')).default,
 });
+const devRoutes = import.meta.env.DEV
+  ? [
+      {
+        path: '/_ui',
+        lazy: async () => ({
+          Component: (await import('./pages/ui-kit')).default,
+        }),
+      },
+    ]
+  : [];
 export const router = createBrowserRouter([
+  ...devRoutes,
   {
     path: '/',
     Component: CustomerLayout,

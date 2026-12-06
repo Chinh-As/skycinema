@@ -1,207 +1,243 @@
-@import '@fontsource/be-vietnam-pro/400.css';
-@import '@fontsource/be-vietnam-pro/600.css';
-@import '@fontsource/be-vietnam-pro/800.css';
+@import '@fontsource/be-vietnam-pro/latin-400.css';
+@import '@fontsource/be-vietnam-pro/vietnamese-400.css';
+@import '@fontsource/be-vietnam-pro/latin-600.css';
+@import '@fontsource/be-vietnam-pro/vietnamese-600.css';
+@import '@fontsource/noto-serif-display/latin-500.css';
+@import '@fontsource/noto-serif-display/vietnamese-500.css';
 @import 'tailwindcss';
+@import './legacy.css';
+
+@custom-variant day (&:where([data-sky='day'], [data-sky='day'] *));
+@custom-variant dawn (&:where([data-sky='dawn'], [data-sky='dawn'] *));
+@custom-variant dusk (&:where([data-sky='dusk'], [data-sky='dusk'] *));
+
 @theme inline {
+  --font-sans: 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-display: 'Noto Serif Display', Georgia, 'Times New Roman', serif;
+
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-border: var(--border);
+  --color-field: var(--field);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-highlight: var(--highlight);
+  --color-ring: var(--ring);
+  --color-sky-from: var(--sky-from);
+  --color-sky-to: var(--sky-to);
+
+  --color-navy: #102f50;
+  --color-cream: #fff9ea;
+  --color-locked: #dce5eb;
+  --color-locked-foreground: #556876;
+  --color-destructive: #b91c1c;
+  --color-destructive-hover: #991b1b;
+  --color-destructive-soft: #fdecec;
+  --color-success: #15803d;
+  --color-success-soft: #e7f5ec;
+  --color-status-active: #185b48;
+  --color-status-active-soft: #e1f2e9;
+  --color-status-draft: #76551c;
+  --color-status-draft-soft: #fbefd2;
+  --color-status-inactive: #505d67;
+  --color-status-inactive-soft: #edf0f2;
+
+  --radius-poster: 6px;
+  --radius-banner: 7px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+
+  --shadow-panel: 0 3px 0 0 #d7e4eb, 0 12px 32px -16px rgb(16 47 80 / 0.25);
+  --shadow-float: 0 18px 40px -18px rgb(16 47 80 / 0.45);
 }
-:root {
-  --primary: #0369a1;
-  --primary-foreground: #fff;
-  --background: #f0f9ff;
-  --foreground: #0f172a;
-  --card: #fff;
-  --border: #cbd5e1;
-  --accent: #bae6fd;
-  font-family: 'Be Vietnam Pro', system-ui, sans-serif;
-  color: var(--foreground);
-  background: var(--background);
-  font-synthesis: none;
+
+:root,
+[data-sky='day'] {
+  --primary: #102f50;
+  --primary-hover: #0b2440;
+  --primary-foreground: #ffffff;
+  --background: #f5f9fb;
+  --foreground: #102f50;
+  --card: #ffffff;
+  --border: #cad9e1;
+  --field: #7a90a0;
+  --muted: #f0f4f6;
+  --muted-foreground: #465f71;
+  --accent: #e4f1f8;
+  --accent-foreground: #155781;
+  --highlight: #155781;
+  --ring: #155781;
+  --sky-from: #abd4ea;
+  --sky-to: #e0f0f7;
 }
-* {
-  box-sizing: border-box;
+
+[data-sky='dawn'],
+[data-sky='dusk'] {
+  --background: #fbf6f1;
+  --accent: #fce9dd;
+  --accent-foreground: #9a4a26;
+  --highlight: #ae582f;
+  --ring: #ae582f;
 }
-body {
-  margin: 0;
+
+[data-sky='dawn'] {
+  --sky-from: #c7cde6;
+  --sky-to: #f8dccb;
 }
-a {
-  text-decoration: none;
+
+[data-sky='dusk'] {
+  --sky-from: #ccc0db;
+  --sky-to: #f9d7c0;
 }
-a:focus-visible,
-button:focus-visible {
-  outline: 3px solid #0369a1;
-  outline-offset: 4px;
+
+@utility surface-dark {
+  --ring: #fff9ea;
 }
-.shell {
-  max-width: 1160px;
-  margin: auto;
-  padding: 24px;
-}
-header {
-  background: white;
-  border-bottom: 1px solid var(--border);
-}
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-}
-.brand {
-  font-size: 26px;
-  font-weight: 800;
-  color: #075985;
-  letter-spacing: -1px;
-}
-.brand span {
-  display: block;
-  font-size: 12px;
-  letter-spacing: 0;
-  color: #475569;
-  font-weight: 500;
-}
-nav {
-  display: flex;
-  gap: 24px;
-  flex-wrap: wrap;
-}
-nav a {
-  font-size: 14px;
-  font-weight: 600;
-}
-nav a.active {
-  color: #0369a1;
-}
-.hero {
-  padding: 64px 0 48px;
-  max-width: 800px;
-}
-.eyebrow {
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 2px;
-  color: #0369a1;
-}
-h1 {
-  font-size: clamp(32px, 5vw, 60px);
-  line-height: 1.15;
-  letter-spacing: -2px;
-  margin: 20px 0;
-}
-p {
-  line-height: 1.7;
-  color: #475569;
-}
-.hero > p {
-  max-width: 620px;
-}
-.actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: 28px 0;
-}
-.grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
-  padding-bottom: 48px;
-}
-.module {
-  background: white;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 26px;
-  transition: background 0.15s;
-}
-.module:hover {
-  background: #e0f2fe;
-}
-.module > span {
-  font-size: 14px;
-  color: #0369a1;
-  font-weight: 700;
-}
-.module h2 {
-  font-size: 19px;
-  margin: 16px 0 8px;
-}
-.module p {
-  font-size: 14px;
-  margin: 0;
-}
-footer {
-  border-top: 1px solid var(--border);
-  font-size: 14px;
-  color: #475569;
-}
-.admin {
-  display: grid;
-  grid-template-columns: 250px 1fr;
-  min-height: 100vh;
-}
-.admin aside {
-  padding: 28px;
-  background: white;
-  border-right: 1px solid var(--border);
-}
-.admin nav {
-  flex-direction: column;
-  margin: 32px 0;
-}
-.admin main {
-  padding: 32px;
-  min-width: 0;
-}
-.skip {
-  position: absolute;
-  top: -60px;
-  background: white;
-  padding: 12px;
-  z-index: 10;
-}
-.skip:focus {
-  top: 0;
-}
-@media (max-width: 767px) {
-  .grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .hero {
-    padding-top: 36px;
-  }
-  .admin {
-    grid-template-columns: 1fr;
-  }
-  .admin aside {
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .admin nav {
-    flex-direction: row;
-  }
-  .admin main {
-    padding: 20px;
+
+@utility skeleton {
+  background-color: var(--muted);
+  background-image: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgb(255 255 255 / 0.85) 45%,
+    rgb(255 255 255 / 0.85) 55%,
+    transparent 80%
+  );
+  background-size: 250% 100%;
+  background-repeat: no-repeat;
+  animation: skeleton-drift 1.8s ease-in-out infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    background-image: none;
   }
 }
-@media (max-width: 420px) {
-  .grid {
-    grid-template-columns: 1fr;
+
+@keyframes skeleton-drift {
+  from {
+    background-position: 160% 0;
   }
-  .shell {
-    padding: 20px;
+  to {
+    background-position: -60% 0;
   }
-  h1 {
-    letter-spacing: -1px;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--foreground);
+    background: var(--background);
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+dialog.ui-overlay {
+  opacity: 0;
+  transition:
+    opacity 180ms ease-out,
+    translate 180ms ease-out,
+    scale 180ms ease-out,
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+}
+
+dialog.ui-overlay[open] {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+}
+
+dialog.ui-overlay::backdrop {
+  background: rgb(16 47 80 / 0);
+  transition:
+    background-color 150ms ease-out,
+    overlay 150ms allow-discrete,
+    display 150ms allow-discrete;
+}
+
+dialog.ui-overlay[open]::backdrop {
+  background: rgb(16 47 80 / 0.45);
+}
+
+dialog.ui-dialog {
+  scale: 0.98;
+}
+
+dialog.ui-drawer-right {
+  translate: 12px 0;
+}
+
+dialog.ui-drawer-left {
+  translate: -12px 0;
+}
+
+@starting-style {
+  dialog.ui-overlay[open] {
+    opacity: 0;
+  }
+
+  dialog.ui-dialog[open] {
+    scale: 0.98;
+  }
+
+  dialog.ui-drawer-right[open] {
+    translate: 12px 0;
+  }
+
+  dialog.ui-drawer-left[open] {
+    translate: -12px 0;
+  }
+
+  dialog.ui-overlay[open]::backdrop {
+    background: rgb(16 47 80 / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.ui-overlay,
+  dialog.ui-overlay::backdrop {
+    transition: none;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
   }
 }
