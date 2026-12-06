@@ -5,6 +5,7 @@ import {
   useMatches,
 } from 'react-router-dom';
 import { getHandle } from '../app/route-handle';
+import { AssistantLauncher } from '../features/assistant/assistant-launcher';
 import { SiteFooter } from './parts/site-footer';
 import { SiteHeader } from './parts/site-header';
 
@@ -31,6 +32,7 @@ export function CustomerLayout() {
         </div>
       </main>
       <SiteFooter />
+      <AssistantLauncher />
       <ScrollRestoration getKey={(entry) => entry.pathname} />
     </div>
   );

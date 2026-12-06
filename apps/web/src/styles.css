@@ -241,7 +241,15 @@ dialog.ui-drawer-left {
   translate: -12px 0;
 }
 
+dialog.ui-assistant {
+  translate: 0 12px;
+}
+
 @starting-style {
+  dialog.ui-assistant[open] {
+    translate: 0 12px;
+  }
+
   dialog.ui-overlay[open] {
     opacity: 0;
   }
@@ -379,4 +387,59 @@ dialog.ui-drawer-left {
 
 [data-hero-paused='true'] .hero-anim {
   animation-play-state: paused;
+}
+
+@keyframes balloon-bob {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -4px;
+  }
+}
+
+@keyframes balloon-launch {
+  0% {
+    translate: 0 0;
+    opacity: 1;
+  }
+  25% {
+    translate: 0 3px;
+    opacity: 1;
+  }
+  100% {
+    translate: 0 -44px;
+    opacity: 0;
+  }
+}
+
+@keyframes balloon-return {
+  from {
+    translate: 0 -24px;
+    opacity: 0;
+  }
+  to {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+
+@keyframes balloon-flame {
+  from {
+    transform: scale(0.9, 0.82);
+  }
+  to {
+    transform: scale(1.06, 1.14);
+  }
+}
+
+@keyframes assistant-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
 }
