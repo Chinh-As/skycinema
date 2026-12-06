@@ -1,20 +1,32 @@
-import { createBrowserRouter, Link, useRouteError } from 'react-router-dom';
-import { CustomerLayout } from './layouts/customer-layout';
+import { createBrowserRouter, type RouteObject } from 'react-router-dom';
+import type { RouteHandle } from './app/route-handle';
+import {
+  ADMIN_PLACEHOLDERS,
+  CUSTOMER_PLACEHOLDERS,
+  type PlaceholderRoute,
+} from './app/route-owners';
 import { AdminLayout } from './layouts/admin-layout';
-function ErrorPage() {
-  useRouteError();
-  return (
-    <main className="shell hero">
-      <h1>Không thể mở trang</h1>
-      <p>Vui lòng thử lại hoặc về trang chủ.</p>
-      <Link to="/">Về trang chủ</Link>
-    </main>
-  );
-}
-const placeholder = async () => ({
-  Component: (await import('./pages/placeholder')).default,
+import { CustomerLayout } from './layouts/customer-layout';
+import { ErrorPage } from './pages/error-page';
+
+const ownerPlaceholder = async () => ({
+  Component: (await import('./pages/owner-placeholder')).default,
 });
-const devRoutes = import.meta.env.DEV
+
+function placeholderRoute(
+  route: PlaceholderRoute,
+  area: 'customer' | 'admin',
+): RouteObject {
+  const handle: RouteHandle = {
+    title: route.title,
+    placeholder: { ...route, area },
+  };
+  return route.path === ''
+    ? { index: true, handle, lazy: ownerPlaceholder }
+    : { path: route.path, handle, lazy: ownerPlaceholder };
+}
+
+const devRoutes: RouteObject[] = import.meta.env.DEV
   ? [
       {
         path: '/_ui',
@@ -24,7 +36,8 @@ const devRoutes = import.meta.env.DEV
       },
     ]
   : [];
-export const router = createBrowserRouter([
+
+export const routes: RouteObject[] = [
   ...devRoutes,
   {
     path: '/',
@@ -33,29 +46,19 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
+        handle: { title: 'Trang chủ' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (await import('./pages/home')).default,
         }),
       },
-      ...[
-        'movies',
-        'movies/:id',
-        'login',
-        'register',
-        'profile',
-        'bookings',
-        'bookings/:id',
-        'payments',
-        'payments/result',
-      ].map((path) => ({ path, lazy: placeholder })),
+      ...CUSTOMER_PLACEHOLDERS.map((route) =>
+        placeholderRoute(route, 'customer'),
+      ),
       {
         path: '*',
-        element: (
-          <section className="hero">
-            <h1>404 · Không tìm thấy trang</h1>
-            <Link to="/">Về trang chủ</Link>
-          </section>
-        ),
+        lazy: async () => ({
+          Component: (await import('./pages/not-found')).default,
+        }),
       },
     ],
   },
@@ -63,12 +66,10 @@ export const router = createBrowserRouter([
     path: '/admin',
     Component: AdminLayout,
     errorElement: <ErrorPage />,
-    children: [
-      { index: true, lazy: placeholder },
-      ...['users', 'movies', 'cinemas', 'bookings', 'reports'].map((path) => ({
-        path,
-        lazy: placeholder,
-      })),
-    ],
+    children: ADMIN_PLACEHOLDERS.map((route) =>
+      placeholderRoute(route, 'admin'),
+    ),
   },
-]);
+];
+
+export const router = createBrowserRouter(routes);

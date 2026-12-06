@@ -17,6 +17,7 @@ import { Skeleton, SkeletonGroup } from '../components/ui/skeleton';
 import { Table } from '../components/ui/table';
 import { Tabs, tabPanelProps } from '../components/ui/tabs';
 import { useToast } from '../components/ui/toast-context';
+import { usePreviewSession } from '../app/preview-session-context';
 import { useReducedMotion } from '../hooks/use-reduced-motion';
 import {
   formatDate,
@@ -75,6 +76,7 @@ export default function UiKit() {
   const { mode } = useSkyMode();
   const reducedMotion = useReducedMotion();
   const { toast } = useToast();
+  const session = usePreviewSession();
   const [movieTab, setMovieTab] = useState<'now' | 'soon'>('now');
   const [groupTab, setGroupTab] = useState<'movie' | 'cinema'>('movie');
   const [page, setPage] = useState(2);
@@ -132,6 +134,27 @@ export default function UiKit() {
             để xem vòng focus, Escape để đóng Dialog và Drawer.
           </p>
         </div>
+
+        <Section id="xem-truoc" title="Chế độ xem trước">
+          <p className="max-w-2xl text-base leading-7 text-muted-foreground">
+            Bật để xem header có avatar và menu tài khoản. Chỉ đổi giao diện
+            trong phiên trình duyệt này, không đăng nhập thật và không cấp
+            quyền.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              variant={session.signedIn ? 'secondary' : 'default'}
+              onClick={session.signedIn ? session.signOut : session.signIn}
+            >
+              {session.signedIn
+                ? 'Tắt xem trước đăng nhập'
+                : 'Bật xem trước đăng nhập'}
+            </Button>
+            <Button asChild variant="link">
+              <Link to="/">Mở trang chủ để xem header</Link>
+            </Button>
+          </div>
+        </Section>
 
         <Section id="mau" title="Màu theo chế độ">
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

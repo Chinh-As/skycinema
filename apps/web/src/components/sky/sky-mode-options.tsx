@@ -14,7 +14,8 @@ type SkyModeOptionsProps = {
   orientation?: 'vertical' | 'horizontal';
   legend?: string;
   legendHidden?: boolean;
-  onSelected?: () => void;
+  legendClassName?: string;
+  onSelected?: (via: 'pointer' | 'keyboard') => void;
   className?: string;
 };
 
@@ -22,6 +23,7 @@ export function SkyModeOptions({
   orientation = 'vertical',
   legend = 'Chế độ bầu trời',
   legendHidden = true,
+  legendClassName,
   onSelected,
   className,
 }: SkyModeOptionsProps) {
@@ -39,7 +41,7 @@ export function SkyModeOptions({
           }
         : undefined,
     );
-    onSelected?.();
+    onSelected?.(event ? 'pointer' : 'keyboard');
   }
 
   return (
@@ -48,6 +50,7 @@ export function SkyModeOptions({
         className={cn(
           'mb-2 text-sm font-semibold text-foreground',
           legendHidden && 'sr-only',
+          legendClassName,
         )}
       >
         {legend}

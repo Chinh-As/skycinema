@@ -96,6 +96,47 @@
   --sky-to: #f9d7c0;
 }
 
+[data-sky='day'] {
+  --footer-horizon: url('/images/footer/footer-horizon-day-1280.webp');
+}
+
+[data-sky='dawn'] {
+  --footer-horizon: url('/images/footer/footer-horizon-dawn-1280.webp');
+}
+
+[data-sky='dusk'] {
+  --footer-horizon: url('/images/footer/footer-horizon-dusk-1280.webp');
+}
+
+@media (min-width: 1280px) {
+  [data-sky='day'] {
+    --footer-horizon: url('/images/footer/footer-horizon-day-2560.webp');
+  }
+
+  [data-sky='dawn'] {
+    --footer-horizon: url('/images/footer/footer-horizon-dawn-2560.webp');
+  }
+
+  [data-sky='dusk'] {
+    --footer-horizon: url('/images/footer/footer-horizon-dusk-2560.webp');
+  }
+}
+
+@utility page-container {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: 16px;
+
+  @media (min-width: 768px) {
+    padding-inline: 32px;
+  }
+
+  @media (min-width: 1280px) {
+    padding-inline: 64px;
+  }
+}
+
 @utility surface-dark {
   --ring: #fff9ea;
 }
@@ -239,5 +280,25 @@ dialog.ui-drawer-left {
   to {
     opacity: 1;
     translate: 0 0;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes cloud-drift {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 12px 0;
   }
 }
