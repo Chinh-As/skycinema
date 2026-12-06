@@ -20,3 +20,11 @@ export function useCinemas() {
     staleTime: 5 * 60 * 1000,
   });
 }
+
+export function useShowtimeDates() {
+  return useQuery({
+    queryKey: showtimeKeys.dates(),
+    queryFn: showtimesApi.listDates,
+    staleTime: 5 * 60 * 1000,
+  });
+}

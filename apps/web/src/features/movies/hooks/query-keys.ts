@@ -6,12 +6,14 @@ export const movieKeys = {
   list: (params: MovieListParams) =>
     [...movieKeys.all, 'list', params] as const,
   featured: () => [...movieKeys.all, 'featured'] as const,
+  suggestions: (q: string) => [...movieKeys.all, 'suggestions', q] as const,
 };
 
 export const showtimeKeys = {
   all: ['showtimes'] as const,
   list: (params: ShowtimeListParams) =>
     [...showtimeKeys.all, 'list', params] as const,
+  dates: () => [...showtimeKeys.all, 'dates'] as const,
 };
 
 export const cinemaKeys = {

@@ -1,6 +1,6 @@
 import { mockResponse } from '../../../lib/mock-response';
 import { CINEMAS } from '../../../mocks/cinemas';
-import { DEMO_TODAY } from '../../../mocks/demo-clock';
+import { DEMO_TODAY, demoDates } from '../../../mocks/demo-clock';
 import { MOVIES } from '../../../mocks/movies';
 import { SHOWTIMES } from '../../../mocks/showtimes';
 import type { Cinema, ShowtimeWithMovie } from '../types';
@@ -13,6 +13,10 @@ export type ShowtimeListParams = {
 
 function listCinemas(): Promise<Cinema[]> {
   return mockResponse(() => [...CINEMAS]);
+}
+
+function listDates(): Promise<string[]> {
+  return mockResponse(() => demoDates(), 0);
 }
 
 function list({
@@ -45,4 +49,4 @@ function list({
   });
 }
 
-export const showtimesApi = { list, listCinemas };
+export const showtimesApi = { list, listCinemas, listDates };

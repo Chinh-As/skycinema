@@ -1,15 +1,31 @@
 import { mockResponse } from '../../../lib/mock-response';
+import { normalizeSearchText } from '../../../lib/text';
 import { DEMO_TODAY } from '../../../mocks/demo-clock';
 import { MOVIES } from '../../../mocks/movies';
-import type { Movie, MovieListItem, Paginated, ReleaseState } from '../types';
+import { SHOWTIMES } from '../../../mocks/showtimes';
+import { timeSlotOfHour, type TimeSlot } from '../movie-filters';
+import type {
+  Movie,
+  MovieListItem,
+  Paginated,
+  ReleaseState,
+  Showtime,
+  ShowtimeFormat,
+} from '../types';
 
 export type MovieListParams = {
   releaseState: ReleaseState;
+  q?: string;
+  cinemaId?: string | null;
+  date?: string | null;
+  format?: ShowtimeFormat | null;
+  timeSlot?: TimeSlot | null;
   page?: number;
   pageSize?: number;
 };
 
 const MAX_PAGE_SIZE = 100;
+const SUGGESTION_LIMIT = 6;
 
 function toListItem(movie: Movie): MovieListItem {
   return {
@@ -23,20 +39,52 @@ function publicMovies() {
   return MOVIES.filter((movie) => movie.status === 'active').map(toListItem);
 }
 
-function list({
-  releaseState,
-  page = 1,
-  pageSize = 8,
-}: MovieListParams): Promise<Paginated<MovieListItem>> {
+function matchesText(movie: Movie, term: string) {
+  return [movie.title, movie.originalTitle ?? ''].some((value) =>
+    normalizeSearchText(value).includes(term),
+  );
+}
+
+function matchesShowtime(showtime: Showtime, params: MovieListParams) {
+  return (
+    (!params.cinemaId || showtime.cinemaId === params.cinemaId) &&
+    (!params.date || showtime.startsAt.slice(0, 10) === params.date) &&
+    (!params.format || showtime.format === params.format) &&
+    (!params.timeSlot ||
+      timeSlotOfHour(Number(showtime.startsAt.slice(11, 13))) ===
+        params.timeSlot) &&
+    showtime.startsAt.slice(0, 10) >= DEMO_TODAY
+  );
+}
+
+function list(params: MovieListParams): Promise<Paginated<MovieListItem>> {
   return mockResponse(() => {
-    const size = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
-    const matches = publicMovies().filter(
-      (movie) => movie.releaseState === releaseState,
+    const size = Math.min(Math.max(params.pageSize ?? 8, 1), MAX_PAGE_SIZE);
+    const term = normalizeSearchText(params.q ?? '');
+    const needsShowtime = Boolean(
+      params.cinemaId || params.date || params.format || params.timeSlot,
     );
-    if (releaseState === 'coming-soon') {
+    const showingIds = needsShowtime
+      ? new Set(
+          SHOWTIMES.filter((showtime) => matchesShowtime(showtime, params)).map(
+            (showtime) => showtime.movieId,
+          ),
+        )
+      : null;
+
+    const matches = publicMovies().filter(
+      (movie) =>
+        movie.releaseState === params.releaseState &&
+        (!term || matchesText(movie, term)) &&
+        (!showingIds || showingIds.has(movie.id)),
+    );
+    if (params.releaseState === 'coming-soon') {
       matches.sort((a, b) => a.releaseDate.localeCompare(b.releaseDate));
     }
-    const start = (Math.max(page, 1) - 1) * size;
+
+    const pageCount = Math.max(Math.ceil(matches.length / size), 1);
+    const page = Math.min(Math.max(params.page ?? 1, 1), pageCount);
+    const start = (page - 1) * size;
     return {
       items: matches.slice(start, start + size),
       total: matches.length,
@@ -54,4 +102,17 @@ function featured(): Promise<MovieListItem[]> {
   );
 }
 
-export const moviesApi = { list, featured };
+function suggest(q: string): Promise<MovieListItem[]> {
+  return mockResponse(() => {
+    const term = normalizeSearchText(q);
+    if (!term) return [];
+    const rank = (movie: Movie) =>
+      normalizeSearchText(movie.title).startsWith(term) ? 0 : 1;
+    return publicMovies()
+      .filter((movie) => matchesText(movie, term))
+      .sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title, 'vi'))
+      .slice(0, SUGGESTION_LIMIT);
+  }, 120);
+}
+
+export const moviesApi = { list, featured, suggest };

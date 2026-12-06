@@ -7,15 +7,19 @@ import { cn } from '../../../lib/utils';
 import type { MovieListItem } from '../types';
 import { Poster } from './poster';
 
+export type MovieLinkState = { moviesSearch: string };
+
 type MovieCardProps = {
   movie: MovieListItem;
   headingLevel?: 2 | 3;
+  linkState?: MovieLinkState;
   className?: string;
 };
 
 export function MovieCard({
   movie,
   headingLevel = 3,
+  linkState,
   className,
 }: MovieCardProps) {
   const Heading = `h${headingLevel}` as const;
@@ -31,6 +35,7 @@ export function MovieCard({
     >
       <Link
         to={detailPath}
+        state={linkState}
         tabIndex={-1}
         aria-hidden="true"
         className="block rounded-poster shadow-[0_10px_24px_-18px_rgb(16_47_80/0.6)]"
@@ -43,6 +48,7 @@ export function MovieCard({
       <Heading className="mt-3 text-sm leading-snug font-semibold md:text-base xl:text-xl">
         <Link
           to={detailPath}
+          state={linkState}
           className="line-clamp-2 rounded-sm hover:underline hover:underline-offset-4"
         >
           {movie.title}
@@ -58,13 +64,13 @@ export function MovieCard({
       <div className="mt-3">
         {nowShowing ? (
           <Button asChild className="w-full sm:w-auto sm:px-7">
-            <Link to={`${detailPath}#showtimes`}>
+            <Link to={`${detailPath}#showtimes`} state={linkState}>
               Đặt vé<span className="sr-only"> phim {movie.title}</span>
             </Link>
           </Button>
         ) : (
           <Button asChild variant="secondary" className="w-full sm:w-auto">
-            <Link to={detailPath}>
+            <Link to={detailPath} state={linkState}>
               Chi tiết<span className="sr-only"> phim {movie.title}</span>
             </Link>
           </Button>

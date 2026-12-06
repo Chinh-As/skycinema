@@ -55,6 +55,14 @@ export const routes: RouteObject[] = [
             .default,
         }),
       },
+      {
+        path: 'movies',
+        handle: { title: 'Phim' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/pages/movies-page'))
+            .default,
+        }),
+      },
       ...CUSTOMER_PLACEHOLDERS.map((route) =>
         placeholderRoute(route, 'customer'),
       ),
