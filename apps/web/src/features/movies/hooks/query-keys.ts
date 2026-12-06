@@ -6,6 +6,7 @@ export const movieKeys = {
   list: (params: MovieListParams) =>
     [...movieKeys.all, 'list', params] as const,
   featured: () => [...movieKeys.all, 'featured'] as const,
+  detail: (movieId: string) => [...movieKeys.all, 'detail', movieId] as const,
   suggestions: (q: string) => [...movieKeys.all, 'suggestions', q] as const,
 };
 

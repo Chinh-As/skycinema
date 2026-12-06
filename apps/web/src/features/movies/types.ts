@@ -30,6 +30,8 @@ export type ReleaseState = 'now-showing' | 'coming-soon';
 
 export type MovieListItem = Movie & { releaseState: ReleaseState };
 
+export type MovieDetail = MovieListItem & { genres: Genre[] };
+
 export type Paginated<T> = {
   items: T[];
   total: number;
@@ -56,5 +58,8 @@ export type Showtime = {
 };
 
 export type ShowtimeWithMovie = Showtime & {
-  movie: Pick<Movie, 'id' | 'title' | 'ageRating' | 'durationMinutes'>;
+  movie: Pick<
+    Movie,
+    'id' | 'title' | 'ageRating' | 'durationMinutes' | 'posterUrl'
+  >;
 };

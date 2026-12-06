@@ -16,18 +16,6 @@ export type PlaceholderRoute = {
 };
 
 export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
-  {
-    path: 'movies/:movieId',
-    title: 'Chi tiết phim',
-    owner: 'an',
-    note: 'Bản mô phỏng dựng ở đợt 5.',
-  },
-  {
-    path: 'showtimes',
-    title: 'Lịch chiếu',
-    owner: 'an',
-    note: 'Bản mô phỏng dựng ở đợt 5.',
-  },
   { path: 'login', title: 'Đăng nhập', owner: 'nhat' },
   { path: 'register', title: 'Đăng ký', owner: 'nhat' },
   { path: 'verify-email', title: 'Xác minh email', owner: 'nhat' },

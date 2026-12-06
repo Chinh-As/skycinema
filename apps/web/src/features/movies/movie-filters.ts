@@ -40,12 +40,15 @@ const PARAMS = {
   page: 'page',
 } as const satisfies Record<keyof MovieFilters, string>;
 
-const ID_PATTERN = /^[\w-]{1,64}$/;
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+export const ID_PATTERN = /^[\w-]{1,64}$/;
+export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_QUERY_LENGTH = 100;
 const MAX_PAGE = 1000;
 
-function pick<T extends string>(value: string | null, allowed: readonly T[]) {
+export function pickAllowed<T extends string>(
+  value: string | null,
+  allowed: readonly T[],
+) {
   return value !== null && (allowed as readonly string[]).includes(value)
     ? (value as T)
     : null;
@@ -66,8 +69,8 @@ export function parseMovieFilters(params: URLSearchParams): MovieFilters {
     q: (params.get(PARAMS.q) ?? '').trim().slice(0, MAX_QUERY_LENGTH),
     cinemaId: cinemaId && ID_PATTERN.test(cinemaId) ? cinemaId : null,
     date: date && DATE_PATTERN.test(date) ? date : null,
-    format: pick(params.get(PARAMS.format), SHOWTIME_FORMATS),
-    timeSlot: pick(
+    format: pickAllowed(params.get(PARAMS.format), SHOWTIME_FORMATS),
+    timeSlot: pickAllowed(
       params.get(PARAMS.timeSlot),
       TIME_SLOTS.map((slot) => slot.value),
     ),

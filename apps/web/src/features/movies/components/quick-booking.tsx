@@ -36,27 +36,29 @@ export function QuickBooking({ className }: { className?: string }) {
 
   const cinemas = useCinemas();
   const showtimes = useShowtimes({ cinemaId }, { enabled: cinemaId !== '' });
+  const showtimeData = showtimes.isPlaceholderData ? undefined : showtimes.data;
+  const showtimesReady = showtimeData !== undefined;
 
   const movies = useMemo(() => {
     const byId = new Map<string, ShowtimeWithMovie['movie']>();
-    for (const showtime of showtimes.data ?? []) {
+    for (const showtime of showtimeData ?? []) {
       byId.set(showtime.movie.id, showtime.movie);
     }
     return [...byId.values()].sort((a, b) =>
       a.title.localeCompare(b.title, 'vi'),
     );
-  }, [showtimes.data]);
+  }, [showtimeData]);
 
   const movieShowtimes = useMemo(
     () =>
-      (showtimes.data ?? []).filter((showtime) => showtime.movieId === movieId),
-    [showtimes.data, movieId],
+      (showtimeData ?? []).filter((showtime) => showtime.movieId === movieId),
+    [showtimeData, movieId],
   );
 
   const selected = movieShowtimes.find(
     (showtime) => showtime.id === showtimeId && !showtime.soldOut,
   );
-  const loadingShowtimes = cinemaId !== '' && showtimes.isPending;
+  const loadingShowtimes = cinemaId !== '' && !showtimesReady;
   const failed = cinemas.isError || showtimes.isError;
 
   function handleCinemaChange(value: string) {
@@ -127,13 +129,13 @@ export function QuickBooking({ className }: { className?: string }) {
           <Select
             id={`${ids}-movie`}
             value={movieId}
-            disabled={!showtimes.isSuccess || movies.length === 0}
+            disabled={!showtimesReady || movies.length === 0}
             onChange={(event) => handleMovieChange(event.target.value)}
           >
             <option value="">
               {loadingShowtimes
                 ? 'Đang tải phim…'
-                : showtimes.isSuccess && movies.length === 0
+                : showtimesReady && movies.length === 0
                   ? 'Rạp chưa có suất chiếu'
                   : 'Chọn phim'}
             </option>

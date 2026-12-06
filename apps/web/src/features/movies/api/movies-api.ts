@@ -1,11 +1,13 @@
 import { mockResponse } from '../../../lib/mock-response';
 import { normalizeSearchText } from '../../../lib/text';
 import { DEMO_TODAY } from '../../../mocks/demo-clock';
+import { GENRES } from '../../../mocks/genres';
 import { MOVIES } from '../../../mocks/movies';
 import { SHOWTIMES } from '../../../mocks/showtimes';
 import { timeSlotOfHour, type TimeSlot } from '../movie-filters';
 import type {
   Movie,
+  MovieDetail,
   MovieListItem,
   Paginated,
   ReleaseState,
@@ -115,4 +117,15 @@ function suggest(q: string): Promise<MovieListItem[]> {
   }, 120);
 }
 
-export const moviesApi = { list, featured, suggest };
+function get(movieId: string): Promise<MovieDetail | null> {
+  return mockResponse(() => {
+    const movie = publicMovies().find((item) => item.id === movieId);
+    if (!movie) return null;
+    return {
+      ...movie,
+      genres: GENRES.filter((genre) => movie.genreIds.includes(genre.id)),
+    };
+  });
+}
+
+export const moviesApi = { list, featured, suggest, get };

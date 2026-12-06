@@ -3,11 +3,15 @@ import { CINEMAS } from '../../../mocks/cinemas';
 import { DEMO_TODAY, demoDates } from '../../../mocks/demo-clock';
 import { MOVIES } from '../../../mocks/movies';
 import { SHOWTIMES } from '../../../mocks/showtimes';
-import type { Cinema, ShowtimeWithMovie } from '../types';
+import { timeSlotOfHour, type TimeSlot } from '../movie-filters';
+import type { Cinema, ShowtimeFormat, ShowtimeWithMovie } from '../types';
 
 export type ShowtimeListParams = {
-  cinemaId?: string;
+  cinemaId?: string | null;
   movieId?: string;
+  date?: string | null;
+  format?: ShowtimeFormat | null;
+  timeSlot?: TimeSlot | null;
   fromDate?: string;
 };
 
@@ -22,6 +26,9 @@ function listDates(): Promise<string[]> {
 function list({
   cinemaId,
   movieId,
+  date,
+  format,
+  timeSlot,
   fromDate = DEMO_TODAY,
 }: ShowtimeListParams): Promise<ShowtimeWithMovie[]> {
   return mockResponse(() => {
@@ -30,6 +37,11 @@ function list({
       (showtime) =>
         (!cinemaId || showtime.cinemaId === cinemaId) &&
         (!movieId || showtime.movieId === movieId) &&
+        (!date || showtime.startsAt.slice(0, 10) === date) &&
+        (!format || showtime.format === format) &&
+        (!timeSlot ||
+          timeSlotOfHour(Number(showtime.startsAt.slice(11, 13))) ===
+            timeSlot) &&
         showtime.startsAt.slice(0, 10) >= fromDate,
     ).flatMap((showtime) => {
       const movie = movies.get(showtime.movieId);
@@ -42,6 +54,7 @@ function list({
             title: movie.title,
             ageRating: movie.ageRating,
             durationMinutes: movie.durationMinutes,
+            posterUrl: movie.posterUrl,
           },
         },
       ];

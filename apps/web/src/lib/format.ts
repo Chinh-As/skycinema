@@ -24,6 +24,13 @@ const timeFormat = new Intl.DateTimeFormat('vi-VN', {
   timeZone: TIME_ZONE,
 });
 
+const dateKeyFormat = new Intl.DateTimeFormat('en-CA', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  timeZone: TIME_ZONE,
+});
+
 const weekdayFormat = new Intl.DateTimeFormat('en-US', {
   weekday: 'short',
   timeZone: TIME_ZONE,
@@ -64,6 +71,19 @@ export function formatTime(value: DateInput) {
 
 export function formatWeekday(value: DateInput) {
   return WEEKDAY_LABELS[weekdayFormat.format(toDate(value))] ?? '';
+}
+
+export function toDateKey(value: DateInput) {
+  return dateKeyFormat.format(toDate(value));
+}
+
+export function fromDateKey(dateKey: string) {
+  return new Date(`${dateKey}T12:00:00+07:00`);
+}
+
+export function formatDateKeyLabel(dateKey: string) {
+  const date = fromDateKey(dateKey);
+  return `${formatWeekday(date)} ${formatDayMonth(date)}`;
 }
 
 export function formatDuration(minutes: number) {

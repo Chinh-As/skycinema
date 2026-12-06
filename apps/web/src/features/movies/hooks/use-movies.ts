@@ -1,36 +1,43 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { DemoState } from '../../../hooks/use-demo-state';
+import { demoResponse } from '../../../lib/demo-response';
 import { moviesApi, type MovieListParams } from '../api/movies-api';
-import type { MovieListItem, Paginated } from '../types';
 import { movieKeys } from './query-keys';
 
-function demoListResponse(
-  state: DemoState,
-  params: MovieListParams,
-): Promise<Paginated<MovieListItem>> {
-  if (state === 'loading') return new Promise(() => undefined);
-  if (state === 'error') {
-    return Promise.reject(new Error('Lỗi mô phỏng (?_state=error)'));
-  }
-  return Promise.resolve({
-    items: [],
-    total: 0,
-    page: 1,
-    pageSize: params.pageSize ?? 8,
-  });
-}
+type DemoOption = { demoState?: DemoState | null };
 
 export function useMovieList(
   params: MovieListParams,
-  { demoState = null }: { demoState?: DemoState | null } = {},
+  { demoState = null }: DemoOption = {},
 ) {
   return useQuery({
     queryKey: demoState
       ? [...movieKeys.list(params), { demo: demoState }]
       : movieKeys.list(params),
     queryFn: () =>
-      demoState ? demoListResponse(demoState, params) : moviesApi.list(params),
+      demoState
+        ? demoResponse(demoState, {
+            items: [],
+            total: 0,
+            page: 1,
+            pageSize: params.pageSize ?? 8,
+          })
+        : moviesApi.list(params),
     placeholderData: demoState ? undefined : keepPreviousData,
+    retry: demoState ? false : undefined,
+  });
+}
+
+export function useMovie(
+  movieId: string,
+  { demoState = null }: DemoOption = {},
+) {
+  return useQuery({
+    queryKey: demoState
+      ? [...movieKeys.detail(movieId), { demo: demoState }]
+      : movieKeys.detail(movieId),
+    queryFn: () =>
+      demoState ? demoResponse(demoState, null) : moviesApi.get(movieId),
     retry: demoState ? false : undefined,
   });
 }

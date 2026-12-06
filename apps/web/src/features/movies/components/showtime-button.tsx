@@ -1,0 +1,73 @@
+import { Link } from 'react-router-dom';
+import { formatPrice, formatTime } from '../../../lib/format';
+import { cn } from '../../../lib/utils';
+import type { Showtime } from '../types';
+
+const BOX =
+  'flex min-h-[80px] flex-col justify-center rounded-control border px-3.5 py-2.5 text-left leading-snug';
+
+export function ShowtimeButton({ showtime }: { showtime: Showtime }) {
+  const details = (
+    <>
+      <span className="text-[22px] font-semibold tabular-nums">
+        {formatTime(showtime.startsAt)}
+      </span>
+      <span className="text-[13px] text-muted-foreground">
+        {showtime.roomName} · {showtime.format}
+      </span>
+      <span className="text-[13px] text-muted-foreground">
+        Từ {formatPrice(showtime.priceFrom)}
+      </span>
+    </>
+  );
+
+  if (showtime.soldOut) {
+    return (
+      <div
+        aria-disabled="true"
+        className={cn(BOX, 'border-locked bg-muted text-locked-foreground')}
+      >
+        {details}
+        <span className="mt-1 w-fit rounded-md bg-locked px-2 py-0.5 text-xs font-semibold">
+          Hết chỗ
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <Link
+      to={`/showtimes/${showtime.id}/seats`}
+      className={cn(
+        BOX,
+        'border-field bg-card text-foreground transition-colors duration-150 hover:border-primary hover:bg-accent',
+      )}
+    >
+      {details}
+      <span className="sr-only">, chọn ghế</span>
+    </Link>
+  );
+}
+
+export function ShowtimeList({
+  showtimes,
+  className,
+}: {
+  showtimes: Showtime[];
+  className?: string;
+}) {
+  return (
+    <ul
+      className={cn(
+        'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(8.5rem,8.5rem))]',
+        className,
+      )}
+    >
+      {showtimes.map((showtime) => (
+        <li key={showtime.id} className="grid">
+          <ShowtimeButton showtime={showtime} />
+        </li>
+      ))}
+    </ul>
+  );
+}
