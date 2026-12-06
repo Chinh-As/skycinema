@@ -302,3 +302,81 @@ dialog.ui-drawer-left {
     translate: 12px 0;
   }
 }
+
+@keyframes hero-zoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes hero-drift-far {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(18%);
+  }
+}
+
+@keyframes hero-drift-mid {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(33%);
+  }
+}
+
+@keyframes hero-part-left {
+  from {
+    transform: translateX(15%);
+  }
+}
+
+@keyframes hero-part-right {
+  from {
+    transform: translateX(-15%);
+  }
+}
+
+@keyframes hero-contrail {
+  0% {
+    transform: scaleX(0);
+    opacity: 0;
+  }
+  2% {
+    opacity: 0.75;
+  }
+  18% {
+    transform: scaleX(1);
+    opacity: 0.75;
+  }
+  30%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+
+@keyframes hero-birds {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  3%,
+  25% {
+    opacity: 0.8;
+  }
+  28.6%,
+  100% {
+    transform: translate(210%, -80%);
+    opacity: 0;
+  }
+}
+
+[data-hero-paused='true'] .hero-anim {
+  animation-play-state: paused;
+}

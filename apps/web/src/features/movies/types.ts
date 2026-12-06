@@ -26,6 +26,17 @@ export type Movie = {
   featuredRank: number | null;
 };
 
+export type ReleaseState = 'now-showing' | 'coming-soon';
+
+export type MovieListItem = Movie & { releaseState: ReleaseState };
+
+export type Paginated<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
 export type Cinema = {
   id: string;
   name: string;
@@ -42,4 +53,8 @@ export type Showtime = {
   startsAt: string;
   priceFrom: number;
   soldOut: boolean;
+};
+
+export type ShowtimeWithMovie = Showtime & {
+  movie: Pick<Movie, 'id' | 'title' | 'ageRating' | 'durationMinutes'>;
 };

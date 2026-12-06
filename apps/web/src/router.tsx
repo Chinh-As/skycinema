@@ -46,9 +46,13 @@ export const routes: RouteObject[] = [
     children: [
       {
         index: true,
-        handle: { title: 'Trang chủ' } satisfies RouteHandle,
+        handle: {
+          title: 'Trang chủ',
+          headerOverlay: true,
+        } satisfies RouteHandle,
         lazy: async () => ({
-          Component: (await import('./pages/home')).default,
+          Component: (await import('./features/movies/pages/home-page'))
+            .default,
         }),
       },
       ...CUSTOMER_PLACEHOLDERS.map((route) =>
