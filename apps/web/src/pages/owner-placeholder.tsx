@@ -2,6 +2,7 @@ import { ArrowLeft, Construction, Home } from 'lucide-react';
 import { Link, useMatches, useNavigate } from 'react-router-dom';
 import { getHandle } from '../app/route-handle';
 import { OWNERS } from '../app/route-owners';
+import { AdminPageHeader } from '../components/admin/admin-page-header';
 import { SkyBand } from '../components/sky/sky-band';
 import { Button } from '../components/ui/button';
 
@@ -56,10 +57,8 @@ export default function OwnerPlaceholder() {
     <>
       <title>{`${placeholder.title} · SkyCinema`}</title>
       {isAdmin ? (
-        <div className="grid gap-6 p-2">
-          <h1 className="font-display text-4xl text-foreground">
-            {placeholder.title}
-          </h1>
+        <div className="grid gap-6">
+          <AdminPageHeader title={placeholder.title} sampleData={false} />
           {body}
         </div>
       ) : (

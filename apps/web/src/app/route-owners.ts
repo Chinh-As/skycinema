@@ -33,18 +33,6 @@ export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
 
 export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [
   { path: '', title: 'Tổng quan quản trị', owner: 'chinh' },
-  {
-    path: 'movies',
-    title: 'Quản trị phim',
-    owner: 'an',
-    note: 'Bản mô phỏng dựng ở đợt 7.',
-  },
-  {
-    path: 'genres',
-    title: 'Thể loại',
-    owner: 'an',
-    note: 'Bản mô phỏng dựng ở đợt 7.',
-  },
   { path: 'users', title: 'Người dùng', owner: 'nhat' },
   { path: 'cinemas', title: 'Rạp', owner: 'viet' },
   { path: 'cinemas/:cinemaId/rooms', title: 'Phòng chiếu', owner: 'viet' },

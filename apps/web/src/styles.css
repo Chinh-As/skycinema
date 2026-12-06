@@ -5,7 +5,6 @@
 @import '@fontsource/noto-serif-display/latin-500.css';
 @import '@fontsource/noto-serif-display/vietnamese-500.css';
 @import 'tailwindcss';
-@import './legacy.css';
 
 @custom-variant day (&:where([data-sky='day'], [data-sky='day'] *));
 @custom-variant dawn (&:where([data-sky='dawn'], [data-sky='dawn'] *));

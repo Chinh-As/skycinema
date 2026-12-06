@@ -5,7 +5,6 @@ import {
   CUSTOMER_PLACEHOLDERS,
   type PlaceholderRoute,
 } from './app/route-owners';
-import { AdminLayout } from './layouts/admin-layout';
 import { CustomerLayout } from './layouts/customer-layout';
 import { ErrorPage } from './pages/error-page';
 
@@ -92,11 +91,29 @@ export const routes: RouteObject[] = [
   },
   {
     path: '/admin',
-    Component: AdminLayout,
+    lazy: async () => ({
+      Component: (await import('./layouts/admin-layout')).AdminLayout,
+    }),
     errorElement: <ErrorPage />,
-    children: ADMIN_PLACEHOLDERS.map((route) =>
-      placeholderRoute(route, 'admin'),
-    ),
+    children: [
+      {
+        path: 'movies',
+        handle: { title: 'Phim' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/admin/admin-movies-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'genres',
+        handle: { title: 'Thể loại' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/admin/admin-genres-page'))
+            .default,
+        }),
+      },
+      ...ADMIN_PLACEHOLDERS.map((route) => placeholderRoute(route, 'admin')),
+    ],
   },
 ];
 
