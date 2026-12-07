@@ -1,0 +1,162 @@
+import { Router, type ErrorRequestHandler, type RequestHandler } from 'express';
+import type { Knex } from 'knex';
+import { ZodError } from 'zod';
+import {
+  cinemaParamsSchema,
+  cinemaRoomParamsSchema,
+  cinemasListQuerySchema,
+  createCinemaRoomSchema,
+  createCinemaSchema,
+  updateCinemaRoomSchema,
+  updateCinemaSchema,
+} from '@skycinema/contracts';
+import { createCinemasRepository } from './cinemas.repository';
+
+class CinemaResourceNotFound extends Error {
+  constructor(readonly resource: 'CINEMA' | 'ROOM') {
+    super(
+      resource === 'CINEMA'
+        ? 'Không tìm thấy cụm rạp'
+        : 'Không tìm thấy phòng chiếu',
+    );
+  }
+}
+
+function requireFound<T>(value: T | undefined, resource: 'CINEMA' | 'ROOM'): T {
+  if (value === undefined) throw new CinemaResourceNotFound(resource);
+  return value;
+}
+
+const handleCinemaError: ErrorRequestHandler = (
+  error: unknown,
+  req,
+  res,
+  next,
+) => {
+  const requestId = String(req.id);
+
+  if (error instanceof ZodError) {
+    res.status(400).json({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Dữ liệu rạp hoặc phòng không hợp lệ',
+        details: error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          code: issue.code,
+        })),
+      },
+      requestId,
+    });
+    return;
+  }
+
+  if (error instanceof CinemaResourceNotFound) {
+    res.status(404).json({
+      error: { code: `${error.resource}_NOT_FOUND`, message: error.message },
+      requestId,
+    });
+    return;
+  }
+
+  if (
+    error instanceof Error &&
+    'code' in error &&
+    error.code === '23505' &&
+    'constraint' in error
+  ) {
+    if (
+      error.constraint === 'cinemas_code_unique' ||
+      error.constraint === 'rooms_cinema_code_unique'
+    ) {
+      res.status(409).json({
+        error: {
+          code: 'DUPLICATE_CODE',
+          message:
+            error.constraint === 'cinemas_code_unique'
+              ? 'Mã cụm rạp đã được sử dụng'
+              : 'Mã phòng đã được sử dụng trong cụm rạp',
+        },
+        requestId,
+      });
+      return;
+    }
+  }
+
+  next(error);
+};
+
+export function createCinemasRouter(db: Knex, authorize: RequestHandler) {
+  const router = Router();
+  const cinemas = createCinemasRepository(db);
+  router.use(authorize);
+
+  router.get('/', async (req, res) => {
+    res.json(
+      await cinemas.listCinemas(cinemasListQuerySchema.parse(req.query)),
+    );
+  });
+  router.post('/', async (req, res) => {
+    const cinema = await cinemas.createCinema(
+      createCinemaSchema.parse(req.body),
+    );
+    res
+      .location(`${req.baseUrl}/${cinema.id}`)
+      .status(201)
+      .json({ data: cinema });
+  });
+  router.get('/:cinemaId', async (req, res) => {
+    const { cinemaId } = cinemaParamsSchema.parse(req.params);
+    res.json({
+      data: requireFound(await cinemas.getCinema(cinemaId), 'CINEMA'),
+    });
+  });
+  router.patch('/:cinemaId', async (req, res) => {
+    const { cinemaId } = cinemaParamsSchema.parse(req.params);
+    const input = updateCinemaSchema.parse(req.body);
+    res.json({
+      data: requireFound(await cinemas.updateCinema(cinemaId, input), 'CINEMA'),
+    });
+  });
+  router.get('/:cinemaId/rooms', async (req, res) => {
+    const { cinemaId } = cinemaParamsSchema.parse(req.params);
+    const query = cinemasListQuerySchema.parse(req.query);
+    res.json(requireFound(await cinemas.listRooms(cinemaId, query), 'CINEMA'));
+  });
+  router.post('/:cinemaId/rooms', async (req, res) => {
+    const { cinemaId } = cinemaParamsSchema.parse(req.params);
+    const input = createCinemaRoomSchema.parse(req.body);
+    const room = requireFound(
+      await cinemas.createRoom(cinemaId, input),
+      'CINEMA',
+    );
+    res
+      .location(`${req.baseUrl}/${cinemaId}/rooms/${room.id}`)
+      .status(201)
+      .json({ data: room });
+  });
+  router.get('/:cinemaId/rooms/:roomId', async (req, res) => {
+    const { cinemaId, roomId } = cinemaRoomParamsSchema.parse(req.params);
+    res.json({
+      data: requireFound(await cinemas.getRoom(cinemaId, roomId), 'ROOM'),
+    });
+  });
+  router.patch('/:cinemaId/rooms/:roomId', async (req, res) => {
+    const { cinemaId, roomId } = cinemaRoomParamsSchema.parse(req.params);
+    const input = updateCinemaRoomSchema.parse(req.body);
+    res.json({
+      data: requireFound(
+        await cinemas.updateRoom(cinemaId, roomId, input),
+        'ROOM',
+      ),
+    });
+  });
+  router.get('/:cinemaId/rooms/:roomId/seats', async (req, res) => {
+    const { cinemaId, roomId } = cinemaRoomParamsSchema.parse(req.params);
+    res.json({
+      data: requireFound(await cinemas.getRoomSeats(cinemaId, roomId), 'ROOM'),
+    });
+  });
+
+  router.use(handleCinemaError);
+  return router;
+}
