@@ -1,5 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
+
+const optionalNonEmptyUrl = z.preprocess(
+  (value) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  z.string().url().optional(),
+);
+
 export const env = z
   .object({
     NODE_ENV: z
@@ -12,5 +19,10 @@ export const env = z
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
+    CINEMAS_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_CALLBACK_SECRET: z
+      .string()
+      .min(16)
+      .default('local_dev_payment_callback_secret_only'),
   })
   .parse(process.env);

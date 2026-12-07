@@ -10,7 +10,24 @@ import swaggerUi from 'swagger-ui-express';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
-export function createApp() {
+import { isBookingsError } from './modules/bookings/bookings.errors';
+import {
+  PgBookingsRepository,
+  type BookingsRepository,
+} from './modules/bookings/bookings.repository';
+import { BookingsService } from './modules/bookings/bookings.service';
+import { createBookingsRouter } from './modules/bookings/bookings.router';
+import {
+  createDefaultSeatLayoutProvider,
+  type SeatLayoutProvider,
+} from './modules/bookings/seat-layout-provider';
+
+export interface CreateAppOptions {
+  bookingsRepository?: BookingsRepository;
+  seatLayoutProvider?: SeatLayoutProvider;
+}
+
+export function createApp(options?: CreateAppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -73,14 +90,38 @@ export function createApp() {
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
-  // Mount feature routers here. No authentication or business features are implemented yet.
+
+  const bookingsRepository =
+    options?.bookingsRepository ?? new PgBookingsRepository(db);
+  const seatLayoutProvider =
+    options?.seatLayoutProvider ??
+    createDefaultSeatLayoutProvider(env.CINEMAS_API_BASE_URL);
+  const bookingsService = new BookingsService(
+    bookingsRepository,
+    seatLayoutProvider,
+  );
+  app.use('/api/v1', createBookingsRouter(bookingsService));
+
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },
       requestId: String(req.id),
     });
   });
+
   const errorHandler: express.ErrorRequestHandler = (err, req, res, _next) => {
+    if (isBookingsError(err)) {
+      res.status(err.status).json({
+        error: {
+          code: err.code,
+          message: err.message,
+          ...(err.details !== undefined ? { details: err.details } : {}),
+        },
+        requestId: String(req.id),
+      });
+      return;
+    }
+
     const status =
       err?.type === 'entity.too.large'
         ? 413

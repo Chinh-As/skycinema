@@ -4,10 +4,17 @@ import { AdminLayout } from './layouts/admin-layout';
 function ErrorPage() {
   useRouteError();
   return (
-    <main className="shell hero">
-      <h1>Không thể mở trang</h1>
-      <p>Vui lòng thử lại hoặc về trang chủ.</p>
-      <Link to="/">Về trang chủ</Link>
+    <main className="shell mx-auto my-12 max-w-xl space-y-4">
+      <h1 className="text-2xl font-bold text-foreground">Không thể mở trang</h1>
+      <p className="text-base text-muted-foreground">
+        Vui lòng thử lại hoặc quay về trang chủ.
+      </p>
+      <Link
+        to="/"
+        className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-sky-800"
+      >
+        Về trang chủ
+      </Link>
     </main>
   );
 }
@@ -26,23 +33,70 @@ export const router = createBrowserRouter([
           Component: (await import('./pages/home')).default,
         }),
       },
+      {
+        path: 'showtimes/:showtimeId/seats',
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/seat-selection-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'checkout/:bookingId',
+        lazy: async () => ({
+          Component: (await import('./features/bookings/pages/checkout-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'lookup',
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/ticket-lookup-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'bookings',
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/booking-history-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'bookings/:id',
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/booking-detail-page')
+          ).default,
+        }),
+      },
       ...[
         'movies',
         'movies/:id',
         'login',
         'register',
         'profile',
-        'bookings',
-        'bookings/:id',
         'payments',
         'payments/result',
       ].map((path) => ({ path, lazy: placeholder })),
       {
         path: '*',
         element: (
-          <section className="hero">
-            <h1>404 · Không tìm thấy trang</h1>
-            <Link to="/">Về trang chủ</Link>
+          <section className="mx-auto my-12 max-w-xl space-y-4 rounded-2xl border border-border bg-card p-6">
+            <h1 className="text-2xl font-bold text-foreground">
+              404 · Không tìm thấy trang
+            </h1>
+            <p className="text-base text-muted-foreground">
+              Đường dẫn bạn truy cập không tồn tại trong hệ thống.
+            </p>
+            <Link
+              to="/"
+              className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-sky-800"
+            >
+              Về trang chủ
+            </Link>
           </section>
         ),
       },
@@ -54,7 +108,31 @@ export const router = createBrowserRouter([
     errorElement: <ErrorPage />,
     children: [
       { index: true, lazy: placeholder },
-      ...['users', 'movies', 'cinemas', 'bookings', 'reports'].map((path) => ({
+      {
+        path: 'bookings',
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/admin-bookings-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'check-in',
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/admin-checkin-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'showtimes/:showtimeId/audience',
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/admin-checkin-page')
+          ).default,
+        }),
+      },
+      ...['users', 'movies', 'cinemas', 'reports'].map((path) => ({
         path,
         lazy: placeholder,
       })),
