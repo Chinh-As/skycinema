@@ -3,7 +3,8 @@
 - Phụ trách: **Phan Văn Việt**.
 - Database: **Core**.
 - Tuần 1 triển khai `cinemas`, `rooms` và `seats`.
-- Tuần 2 dự kiến triển khai `showtimes`, `price_rules` và `combos` sau review.
+- Đã bổ sung `showtimes` và nguồn dữ liệu cho báo cáo lấp đầy.
+- API nghiệp vụ suất chiếu, `price_rules` và `combos` thuộc phần triển khai tiếp theo.
 
 ## ERD
 
@@ -31,16 +32,59 @@ Mã rạp/phòng dùng chữ in hoa, số và dấu gạch ngang giữa các nh�
 
 Quản lý tuần 1 hỗ trợ ngừng sử dụng bằng `is_active`. Việc sửa sơ đồ, xóa rạp/phòng và thay đổi bố trí của phòng đã mở bán cần quy tắc riêng với mô-đun đặt chỗ. Giữ ghế, trạng thái ghế theo suất và lịch sử vé thuộc mô-đun đặt chỗ.
 
-## Bảng dự kiến tuần 2
+## Dữ liệu suất chiếu cho báo cáo
 
-| Bảng          | Cột và quan hệ đề xuất                                                                                                                                                                                            | Ràng buộc và chỉ mục                                                                                                                                    |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `showtimes`   | `id uuid` PK, `room_id uuid` FK đến `rooms`, `movie_id uuid` FK đến `movies`, `starts_at`, `ends_at` kiểu `timestamptz`, `format varchar(8)`, `status varchar(16) DEFAULT 'draft'`, timestamps                    | Cột bắt buộc. FK `ON DELETE RESTRICT`. `ends_at > starts_at`. `format` gồm `2D`, `3D`, `IMAX`. Index `(movie_id, starts_at)` và `(room_id, starts_at)`. |
-| `price_rules` | `showtime_id uuid` FK đến `showtimes`, `seat_type varchar(8)`, `price_vnd integer`, timestamps                                                                                                                    | PK `(showtime_id, seat_type)`. Cột bắt buộc. Giá là số nguyên VND không âm cho một mục chọn. Giá ghế đôi trả cho cả cặp.                                |
-| `combos`      | `id uuid` PK, `cinema_id uuid` FK đến `cinemas`, `code varchar(32)`, `name varchar(120)`, `description text DEFAULT ''`, `image_url text NULL`, `price_vnd integer`, `is_active boolean DEFAULT true`, timestamps | FK `ON DELETE RESTRICT`. Unique `(cinema_id, code)`. Giá là số nguyên VND không âm.                                                                     |
+`showtimes` có khóa chính `id uuid`, `room_id uuid` FK đến `rooms`, `movie_id uuid` FK đến `movies`, `starts_at` và `ends_at` kiểu `timestamptz`, `format` (`2D`, `3D`, `IMAX`), `status` mặc định `draft`, `capacity_at_sale integer NULL` và timestamps. Hai FK dùng `ON DELETE RESTRICT`. Có chỉ mục thời gian và chỉ mục theo phim/phòng kết hợp thời gian.
 
-- Chống trùng lịch bằng PostgreSQL exclusion constraint theo `room_id` và `tstzrange(starts_at, ends_at, '[)')` với `btree_gist`. Chỉ loại trạng thái `cancelled` khỏi ràng buộc. Dùng `ends_at` làm mốc phòng sẵn sàng theo thời lượng đã chốt, kể cả thời gian dọn phòng nếu nhóm chọn.
-- Luồng đề xuất: `draft → on_sale → started → completed`. Cho hủy từ `draft` hoặc `on_sale` theo chính sách phối hợp với đặt chỗ. Khi mở bán, kiểm tra rạp/phòng hoạt động, sơ đồ có ghế và có giá cho đủ loại ghế. Sau khi phát sinh lượt giữ hoặc mua, giữ nguyên phòng, giờ và sơ đồ của suất, hoặc dùng quy trình hủy và tạo suất thay thế.
+- PostgreSQL chặn hai khoảng chiếu giao nhau trong cùng phòng bằng exclusion constraint trên `room_id` và `tstzrange(starts_at, ends_at, '[)')`. Suất đã hủy nhường lại khung giờ cho suất mới.
+- Khi mở bán, trigger tính `capacity_at_sale` từ ghế trong phòng đang hoạt động, với ghế đôi tính hai chỗ. Trigger giữ nguyên sức chứa, phòng, phim, giờ chiếu, định dạng và ID sau lần mở bán đầu tiên. Suất hủy trước khi mở bán có sức chứa `NULL`.
+- `cinema_report_showtimes` là view trong Core, mỗi dòng một suất. View cung cấp UUID suất và phim, tên phim, UUID/mã/tên rạp và phòng, giờ bắt đầu/kết thúc, định dạng, trạng thái và sức chứa lúc mở bán.
+- Seed báo cáo có ba suất đã hoàn tất trong ngày **05–06/12/2026** theo giờ Việt Nam, mỗi suất có sức chứa 10 khi chạy với sơ đồ ghế mẫu. [UUID và cách chạy](../../services/core/src/modules/cinemas/README.md).
+
+### Chính — lấy dữ liệu lấp đầy trong Core
+
+Dùng UUID `cinema_id` để áp dụng phạm vi rạp của manager và dùng `starts_at` để lọc kỳ báo cáo. Mốc lọc chuyển từ ngày theo `Asia/Ho_Chi_Minh` sang hai thời điểm có múi giờ, lấy đầu mút bắt đầu và loại đầu mút kết thúc.
+
+Ví dụ truy vấn Knex raw sau khi ghép bảng đặt chỗ của Thái. Hai tham số `from_at` và `to_at` là các mốc đã đổi sang thời điểm có múi giờ. Truy vấn quản lý rạp cần thêm điều kiện `cinema_id` theo quyền ở CTE đầu.
+
+```sql
+WITH showtime_scope AS (
+  SELECT *
+  FROM cinema_report_showtimes
+  WHERE starts_at >= :from_at
+    AND starts_at < :to_at
+    AND status IN ('on_sale', 'started', 'completed')
+    AND capacity_at_sale > 0
+), sold AS (
+  SELECT s.showtime_id, SUM(bs.seat_count) AS sold_places
+  FROM showtime_scope AS s
+  JOIN bookings AS b
+    ON b.showtime_id = s.showtime_id::text AND b.status = 'confirmed'
+  JOIN booking_seats AS bs
+    ON bs.booking_id = b.id AND bs.showtime_id = b.showtime_id AND bs.is_active
+  GROUP BY s.showtime_id
+)
+SELECT s.cinema_id,
+       s.cinema_name,
+       COALESCE(SUM(sold.sold_places), 0) AS sold_places,
+       SUM(s.capacity_at_sale) AS capacity,
+       ROUND(100.0 * COALESCE(SUM(sold.sold_places), 0)
+             / NULLIF(SUM(s.capacity_at_sale), 0), 2) AS occupancy_pct
+FROM showtime_scope AS s
+LEFT JOIN sold ON sold.showtime_id = s.showtime_id
+GROUP BY s.cinema_id, s.cinema_name;
+```
+
+Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi suất được tính một lần. Nhánh đặt chỗ hiện dùng ID mẫu `demo-showtime-01` và `demo-showtime-02`. Khi ghép seed, Thái cần dùng UUID suất thật của Core và đối chiếu UUID ghế theo phòng. Hai suất mẫu gợi ý cho lần ghép là UUID đuôi `0701` và `0702` trong README.
+
+## Giá và combo dự kiến
+
+| Bảng          | Cột và quan hệ đề xuất                                                                                                                                                                                            | Ràng buộc và chỉ mục                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `price_rules` | `showtime_id uuid` FK đến `showtimes`, `seat_type varchar(8)`, `price_vnd integer`, timestamps                                                                                                                    | PK `(showtime_id, seat_type)`. Cột bắt buộc. Giá là số nguyên VND không âm cho một mục chọn. Giá ghế đôi trả cho cả cặp. |
+| `combos`      | `id uuid` PK, `cinema_id uuid` FK đến `cinemas`, `code varchar(32)`, `name varchar(120)`, `description text DEFAULT ''`, `image_url text NULL`, `price_vnd integer`, `is_active boolean DEFAULT true`, timestamps | FK `ON DELETE RESTRICT`. Unique `(cinema_id, code)`. Giá là số nguyên VND không âm.                                      |
+
+- Luồng API dự kiến là `draft → on_sale → started → completed`. Điều kiện hủy và kiểm tra đủ giá khi mở bán cần ghép với mô-đun đặt chỗ. Dùng `ends_at` làm mốc phòng sẵn sàng theo thời lượng đã chốt, kể cả thời gian dọn phòng nếu nhóm chọn.
 - Mô-đun rạp cung cấp giá áp dụng phía server. Mô-đun đặt chỗ lưu bản chụp giá ghế/combo lúc tạo đơn để thay đổi giá sau đó không làm đổi đơn cũ.
 
 ## Hợp đồng đề xuất để tích hợp

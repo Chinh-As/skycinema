@@ -1,6 +1,6 @@
 # cinemas
 
-Backend tuần 1 cho cụm rạp, phòng chiếu và sơ đồ ghế vật lý. [Tài liệu CSDL](../../../../../docs/database/cinemas.md) có ERD và hợp đồng đề xuất cho lịch chiếu, giá và tích hợp đặt chỗ tuần 2.
+Backend cho cụm rạp, phòng chiếu, sơ đồ ghế vật lý và dữ liệu suất chiếu phục vụ báo cáo. [Tài liệu CSDL](../../../../../docs/database/cinemas.md) có ERD, truy vấn lấp đầy mẫu và hợp đồng dự kiến cho API lịch chiếu.
 
 ## Chạy local
 
@@ -30,4 +30,12 @@ API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, t�
 
 - Migration `202612070002_cinemas_rooms_seats.cjs` tạo các bảng `cinemas`, `rooms` và `seats`.
 - Seed `004_cinemas_demo.cjs` tạo rạp `DEMO-CINEMA` (`00000000-0000-4000-8000-000000000401`) và phòng `ROOM-01` (`00000000-0000-4000-8000-000000000501`). Phòng có 8 mục ghế gồm 3 thường, 3 VIP và 2 ghế đôi, tổng sức chứa 10. Chạy lại seed giữ nguyên ID và các chỉnh sửa đã lưu.
+- Migration `202612070003_showtime_reporting.cjs` tạo bảng `showtimes` và view `cinema_report_showtimes`. Khóa ngoại dùng bảng `movies` từ migration của An.
+- Seed `005_showtimes_reporting_demo.cjs` chạy sau seed phim và phòng để tạo ba suất đã hoàn tất. Chạy lại seed giữ nguyên các suất đã tạo.
 - Chạy `npm test -- tests/cinemas.test.ts`. Đặt `CINEMAS_TEST_DATABASE_URL` trỏ đến PostgreSQL 17 dành cho kiểm thử để chạy ca tích hợp. Bộ test tạo rồi dọn một schema riêng. CI cấp sẵn database kiểm thử. Nếu biến chưa được đặt, lệnh chỉ chạy ca kiểm tra quyền truy cập và OpenAPI.
+
+| UUID suất                              | Phim         | Giờ Việt Nam     | Sức chứa khi mở bán |
+| -------------------------------------- | ------------ | ---------------- | ------------------- |
+| `00000000-0000-4000-8000-000000000701` | Mùa Hoa Đá   | 05/12/2026 14:00 | 10                  |
+| `00000000-0000-4000-8000-000000000702` | Qua Tầng Mây | 05/12/2026 19:00 | 10                  |
+| `00000000-0000-4000-8000-000000000703` | Mùa Hoa Đá   | 06/12/2026 14:00 | 10                  |
