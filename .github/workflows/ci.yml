@@ -3,6 +3,20 @@ on: [push, pull_request]
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      cinemas-test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: cinemas_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U test -d cinemas_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -12,6 +26,8 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run test:coverage
+        env:
+          CINEMAS_TEST_DATABASE_URL: postgresql://test:test@localhost:${{ job.services.cinemas-test-db.ports[5432] }}/cinemas_test
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
       - uses: actions/upload-artifact@v4
