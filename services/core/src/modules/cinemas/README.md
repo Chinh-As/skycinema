@@ -1,6 +1,6 @@
 # cinemas
 
-Backend cho cụm rạp, phòng chiếu, sơ đồ ghế vật lý và dữ liệu suất chiếu phục vụ báo cáo. [Tài liệu CSDL](../../../../../docs/database/cinemas.md) có ERD, truy vấn lấp đầy mẫu và hợp đồng dự kiến cho API lịch chiếu.
+Backend cho cụm rạp, phòng chiếu, sơ đồ ghế vật lý và dữ liệu suất chiếu phục vụ đặt chỗ và báo cáo. [Tài liệu CSDL](../../../../../docs/database/cinemas.md) có ERD, truy vấn lấp đầy mẫu và hợp đồng tích hợp.
 
 ## Chạy local
 
@@ -25,6 +25,16 @@ Các đường dẫn tương đối với `/api/v1/cinemas`.
 | GET        | `/{cinemaId}/rooms/{roomId}/seats` | Lấy sơ đồ ghế vật lý của đúng phòng và rạp.                             |
 
 API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, tối đa 100) và trả `{ data, pagination: { page, pageSize, total } }`. POST trả 201 và header `Location`. PATCH cần ít nhất một trường cho phép. Dữ liệu sai trả 400, thiếu quyền truy cập local trả 401, không tìm thấy trả 404, mã bị trùng trả 409.
+
+## Tích hợp đặt chỗ
+
+`GET /api/v1/showtimes/{showtimeId}/seat-layout` cấp UUID suất, UUID ghế và giá theo suất cho mô-đun đặt chỗ. Ví dụ chạy local với suất mở bán từ seed `006`.
+
+```text
+http://localhost:3001/api/v1/showtimes/00000000-0000-4000-8000-000000000704/seat-layout
+```
+
+Đặt `CINEMAS_API_BASE_URL=http://localhost:3001` ở tiến trình đặt chỗ và dùng nguyên UUID tìm được trong phản hồi khi gọi API giữ ghế. Ghế đôi có một UUID, `seatCount: 2` và giá cho cả cặp. Seed `006` cấp ngày tương lai trong lần tạo suất mẫu đầu tiên và giữ nguyên dữ liệu khi chạy lại.
 
 ## Dữ liệu và kiểm thử
 

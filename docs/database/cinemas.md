@@ -4,7 +4,7 @@
 - Database: **Core**.
 - Tuần 1 triển khai `cinemas`, `rooms` và `seats`.
 - Đã bổ sung `showtimes` và nguồn dữ liệu cho báo cáo lấp đầy.
-- API nghiệp vụ suất chiếu, `price_rules` và `combos` thuộc phần triển khai tiếp theo.
+- Đã bổ sung API đọc sơ đồ ghế theo suất và quy tắc giá theo loại ghế để tích hợp đặt chỗ. API quản lý suất, giá và combo thuộc phần triển khai tiếp theo.
 
 ## ERD
 
@@ -75,14 +75,14 @@ LEFT JOIN sold ON sold.showtime_id = s.showtime_id
 GROUP BY s.cinema_id, s.cinema_name;
 ```
 
-Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi suất được tính một lần. Nhánh đặt chỗ hiện dùng ID mẫu `demo-showtime-01` và `demo-showtime-02`. Khi ghép seed, Thái cần dùng UUID suất thật của Core và đối chiếu UUID ghế theo phòng. Hai suất mẫu gợi ý cho lần ghép là UUID đuôi `0701` và `0702` trong README.
+Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi suất được tính một lần. Khi chuẩn bị đơn mẫu đã xác nhận cho báo cáo, lấy UUID suất lịch sử từ seed `005` và UUID ghế từ phòng đó. Lưu các UUID này ở `bookings.showtime_id`, `booking_seats.showtime_id` và `booking_seats.seat_id`.
 
-## Giá và combo dự kiến
+## Giá và combo
 
-| Bảng          | Cột và quan hệ đề xuất                                                                                                                                                                                            | Ràng buộc và chỉ mục                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `price_rules` | `showtime_id uuid` FK đến `showtimes`, `seat_type varchar(8)`, `price_vnd integer`, timestamps                                                                                                                    | PK `(showtime_id, seat_type)`. Cột bắt buộc. Giá là số nguyên VND không âm cho một mục chọn. Giá ghế đôi trả cho cả cặp. |
-| `combos`      | `id uuid` PK, `cinema_id uuid` FK đến `cinemas`, `code varchar(32)`, `name varchar(120)`, `description text DEFAULT ''`, `image_url text NULL`, `price_vnd integer`, `is_active boolean DEFAULT true`, timestamps | FK `ON DELETE RESTRICT`. Unique `(cinema_id, code)`. Giá là số nguyên VND không âm.                                      |
+| Bảng          | Cột và quan hệ đề xuất                                                                                                                                                                                            | Ràng buộc và chỉ mục                                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `price_rules` | `showtime_id uuid` FK đến `showtimes`, `seat_type varchar(8)`, `price_vnd integer`, timestamps                                                                                                                    | Đã triển khai để đọc sơ đồ theo suất. FK `ON DELETE CASCADE`, PK `(showtime_id, seat_type)`. Giá là số nguyên VND không âm cho một mục chọn. Giá ghế đôi trả cho cả cặp. |
+| `combos`      | `id uuid` PK, `cinema_id uuid` FK đến `cinemas`, `code varchar(32)`, `name varchar(120)`, `description text DEFAULT ''`, `image_url text NULL`, `price_vnd integer`, `is_active boolean DEFAULT true`, timestamps | Đề xuất. FK `ON DELETE RESTRICT`. Unique `(cinema_id, code)`. Giá là số nguyên VND không âm.                                                                             |
 
 - Luồng API dự kiến là `draft → on_sale → started → completed`. Điều kiện hủy và kiểm tra đủ giá khi mở bán cần ghép với mô-đun đặt chỗ. Dùng `ends_at` làm mốc phòng sẵn sàng theo thời lượng đã chốt, kể cả thời gian dọn phòng nếu nhóm chọn.
 - Mô-đun rạp cung cấp giá áp dụng phía server. Mô-đun đặt chỗ lưu bản chụp giá ghế/combo lúc tạo đơn để thay đổi giá sau đó không làm đổi đơn cũ.
@@ -97,11 +97,12 @@ Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi su�
 - Trả `{ data: [...], pagination: { page, pageSize, total } }`. Mỗi suất gồm `id`, `movieId`, `cinemaId`, `cinemaName`, `roomId`, `roomName`, `format`, `startsAtIso`, `endsAtIso`, `status`, `minPriceVnd` và `onlineBookingClosed`. Mốc ngừng bán tính từ giờ server và giờ bắt đầu.
 - Dùng UUID của bảng phim từ nhánh của An. Nhóm cần review các tham số và trường hiển thị trước khi triển khai endpoint.
 
-### Thái — sơ đồ ghế và giá
+### Thái — dùng UUID suất và ghế từ Core
 
 - Tuần 1 có `GET /api/v1/cinemas/{cinemaId}/rooms/{roomId}/seats` trả `{ data: { cinemaId, roomId, capacity, rows, seats } }`. Mỗi nhóm ghế có `id`, `code`, `row`, `col`, `type`, `seatCount` và `pairId` với ghế đôi. `pairId` bằng UUID của mục ghế đôi. Phòng chưa có ghế trả mảng rỗng và sức chứa 0.
-- Endpoint tuần 2 dự kiến `GET /api/v1/showtimes/{showtimeId}/seat-layout`, khớp đường dẫn mà nhánh đặt chỗ đã dự trù. Trả `{ data: { showtimeId, movieId, movieTitle, ageRating, formatLabel, durationMinutes, cinemaId, cinemaName, roomName, startsAtIso, rows, seats } }`. Mỗi ghế có thêm `priceVnd` là giá nguyên VND cho một mục chọn, kể cả cả cặp. Suất không tồn tại trả 404.
-- Cần chốt với Thái cách truyền trạng thái suất khi tích hợp. Mô-đun đặt chỗ phải kiểm tra quyền bán và hạn giữ từ dữ liệu Core trước khi tạo giữ ghế.
+- Cấu hình `CINEMAS_API_BASE_URL` ở Core chạy mô-đun đặt chỗ để `CinemasApiSeatLayoutProvider` gọi `GET /api/v1/showtimes/{showtimeId}/seat-layout`. API trả `{ data: { showtimeId, movieId, movieTitle, ageRating, formatLabel, durationMinutes, cinemaId, cinemaName, roomName, startsAtIso, rows, seats } }`. Mỗi ghế có `priceVnd` lấy từ bảng giá của chính suất, kể cả giá cho cả cặp ghế đôi.
+- Dùng UUID đúng như Core trả về khi mở trang chọn ghế, giữ ghế và ghi `showtime_id`/`seat_id`. Seed `006` có suất đang mở bán với UUID `00000000-0000-4000-8000-000000000704`. Mục ghế đôi `C1-C2` có UUID `00000000-0000-4000-8000-000000000607` và `seatCount: 2`. Các ID `demo-showtime-*` và `seat-*` thuộc luồng mock hiện tại của Thái. Seed đơn tích hợp cần chạy sau seed phim, rạp/phòng và suất.
+- API cấp sơ đồ cho suất trong tương lai đang mở bán, phim/rạp/phòng đang hoạt động và giá đã cấu hình đủ. Mô-đun đặt chỗ vẫn kiểm tra mốc dừng bán online trước 15 phút, hạn giữ và quyền thao tác.
 
 ### Nhật — quyền quản lý
 
@@ -110,4 +111,4 @@ Các API tuần 1 quản lý dữ liệu rạp/phòng và đọc bố trí phòn
 ## Bàn giao tuần 1 — 08/12/2026
 
 - Migration và seed thuộc [Core](../../services/core/README.md). API, dữ liệu mẫu và lệnh test nằm trong [README mô-đun rạp](../../services/core/src/modules/cinemas/README.md).
-- Hợp đồng lịch chiếu, sơ đồ theo suất và quy tắc giá là đề xuất đối chiếu với nhánh Phim và Đặt chỗ. Xác nhận của An, Thái và leader vẫn cần qua review.
+- Hợp đồng lịch chiếu công khai và quy tắc tích hợp cần được An, Thái và leader review.
