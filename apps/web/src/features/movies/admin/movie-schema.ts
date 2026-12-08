@@ -13,6 +13,9 @@ export const MOVIE_STATUS_LABELS: Record<
   inactive: 'Ngừng hoạt động',
 };
 
+export const FEATURED_RANK_MAX = 20;
+const FEATURED_RANK_MESSAGE = `Thứ tự nổi bật từ 1 đến ${FEATURED_RANK_MAX}`;
+
 const IMAGE_URL = /^(https?:\/\/|\/)\S+$/;
 const HTTP_URL = /^https?:\/\/\S+$/;
 
@@ -60,8 +63,8 @@ export const movieInputSchema = z.object({
   featuredRank: z
     .number({ error: 'Thứ tự nổi bật là số' })
     .int('Thứ tự nổi bật là số nguyên')
-    .min(1, 'Thứ tự nổi bật từ 1 đến 99')
-    .max(99, 'Thứ tự nổi bật từ 1 đến 99')
+    .min(1, FEATURED_RANK_MESSAGE)
+    .max(FEATURED_RANK_MAX, FEATURED_RANK_MESSAGE)
     .nullable(),
 });
 

@@ -15,6 +15,7 @@ import { PosterArt } from '../components/poster';
 import type { Genre } from '../types';
 import type { AdminMovie } from './admin-movies-api';
 import {
+  FEATURED_RANK_MAX,
   MOVIE_STATUSES,
   MOVIE_STATUS_LABELS,
   movieFormSchema,
@@ -219,6 +220,8 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
       placeholder?: string;
       className?: string;
       type?: string;
+      min?: number;
+      max?: number;
     } = {},
   ) => (
     <Field
@@ -232,6 +235,8 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
           {...controlProps}
           {...register(name)}
           type={options.type}
+          min={options.min}
+          max={options.max}
           placeholder={options.placeholder}
         />
       )}
@@ -334,6 +339,8 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
       {text('trailerUrl', 'URL trailer', { placeholder: 'Đang cập nhật' })}
       {text('featuredRank', 'Thứ tự nổi bật', {
         type: 'number',
+        min: 1,
+        max: FEATURED_RANK_MAX,
         placeholder: 'Không nổi bật',
       })}
     </form>

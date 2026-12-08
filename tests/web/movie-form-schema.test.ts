@@ -64,8 +64,20 @@ describe('movie form schema', () => {
       genreIds: 'Chọn ít nhất một thể loại',
       posterUrl: 'Đường dẫn ảnh bắt đầu bằng http(s):// hoặc /',
       trailerUrl: 'URL trailer bắt đầu bằng http:// hoặc https://',
-      featuredRank: 'Thứ tự nổi bật từ 1 đến 99',
+      featuredRank: 'Thứ tự nổi bật từ 1 đến 20',
     });
+  });
+
+  it('keeps featured rank within the database range 1-20', () => {
+    expect(
+      movieFormSchema.parse({ ...validForm, featuredRank: '20' }).featuredRank,
+    ).toBe(20);
+    expect(errorsOf({ ...validForm, featuredRank: '21' })).toEqual({
+      featuredRank: 'Thứ tự nổi bật từ 1 đến 20',
+    });
+    expect(
+      movieFormSchema.parse({ ...validForm, featuredRank: '  ' }).featuredRank,
+    ).toBeNull();
   });
 
   it('rejects out-of-range durations and too many genres', () => {
