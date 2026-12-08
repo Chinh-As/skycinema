@@ -175,9 +175,9 @@ _(PK `movies.id`, `genres.id`, `movie_genres (movie_id, genre_id)` và UNIQUE `g
 ## 7. Migration và seed
 
 - Migration: [`services/core/migrations/202612070001_movies_schema.cjs`](../../services/core/migrations/202612070001_movies_schema.cjs) — extension `unaccent`, `pg_trgm`, hàm `immutable_unaccent`, 3 bảng, CHECK và index ở Mục 4–5. `down` xóa bảng theo thứ tự ngược và xóa hàm, giữ lại extension vì các mô-đun khác có thể dùng.
-- Seed: [`services/core/seeds/003_movies_demo.cjs`](../../services/core/seeds/003_movies_demo.cjs) — 7 thể loại, 12 phim (9 phim nổi bật, 1 nháp, 1 ngừng hoạt động), 15 liên kết. Dùng id cố định và `onConflict().merge()` nên chạy lại nhiều lần không lỗi; ngày khởi chiếu tính theo ngày chạy seed để luôn có cả phim đang chiếu và sắp chiếu.
+- Seed: [`services/core/seeds/003_movies_demo.cjs`](../../services/core/seeds/003_movies_demo.cjs) — 7 thể loại, 12 phim (9 phim nổi bật, 1 nháp, 1 ngừng hoạt động), 15 liên kết. Seed chỉ thêm dữ liệu còn thiếu, không sửa hay xóa dữ liệu đã có (vì container chạy seed mỗi lần khởi động): thể loại và phim dùng id cố định với `onConflict().ignore()`; liên kết thể loại chỉ được tạo cho phim vừa thêm mới (lấy từ `RETURNING id`). Ngày khởi chiếu tính theo ngày chạy seed lần đầu để DB mới luôn có cả phim đang chiếu và sắp chiếu; các lần chạy sau không đổi ngày. Muốn về lại dữ liệu demo gốc: xóa DB (hoặc volume Docker) rồi migrate + seed lại.
 - Chạy: `npm run db:migrate -w @skycinema/core`, sau đó `npm run db:seed -w @skycinema/core`.
-- Đã kiểm tra trên PostgreSQL 17: migrate → rollback → migrate lại; seed chạy 2 lần; các CHECK/UNIQUE/FK chặn dữ liệu sai; tìm "dem qua" ra "Đêm Qua Phố" và `EXPLAIN` dùng `idx_movies_search_text_trgm`; giả lập `showtimes` với FK RESTRICT thì xóa phim có suất bị chặn.
+- Đã kiểm tra trên PostgreSQL 17: migrate → rollback → migrate lại; seed chạy lại nhiều lần vẫn giữ phim/thể loại/liên kết admin đã sửa, phim bị xóa thì được thêm lại, trùng `slug` thể loại không lỗi; các CHECK/UNIQUE/FK chặn dữ liệu sai; tìm "dem qua" ra "Đêm Qua Phố" và `EXPLAIN` dùng `idx_movies_search_text_trgm`; giả lập `showtimes` với FK RESTRICT thì xóa phim có suất bị chặn.
 - Tuần sau: API phim/thể loại, schema zod trong `packages/contracts`, hàm kiểm tra phim cho mô-đun suất chiếu.
 
 ---

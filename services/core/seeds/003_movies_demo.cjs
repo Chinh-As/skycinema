@@ -183,10 +183,10 @@ exports.seed = async function (knex) {
           slug: genre.slug,
         })),
       )
-      .onConflict('id')
-      .merge(['name', 'slug', 'updated_at']);
+      .onConflict()
+      .ignore();
 
-    await trx('movies')
+    const insertedMovies = await trx('movies')
       .insert(
         MOVIES.map((movie) => ({
           id: movieId(movie.n),
@@ -199,27 +199,36 @@ exports.seed = async function (knex) {
           featured_rank: movie.featuredRank,
         })),
       )
-      .onConflict('id')
-      .merge([
-        'title',
-        'description',
-        'duration_minutes',
-        'release_date',
-        'age_rating',
-        'status',
-        'featured_rank',
-        'updated_at',
-      ]);
+      .onConflict()
+      .ignore()
+      .returning('id');
 
-    const seededMovieIds = MOVIES.map((movie) => movieId(movie.n));
-    await trx('movie_genres').whereIn('movie_id', seededMovieIds).del();
-    await trx('movie_genres').insert(
-      MOVIES.flatMap((movie) =>
+    const newMovieIds = new Set(insertedMovies.map((row) => row.id));
+    if (newMovieIds.size === 0) return;
+
+    const existingGenreIds = new Set(
+      await trx('genres')
+        .whereIn(
+          'id',
+          GENRES.map((genre) => genreId(genre.n)),
+        )
+        .pluck('id'),
+    );
+
+    const links = MOVIES.filter((movie) => newMovieIds.has(movieId(movie.n)))
+      .flatMap((movie) =>
         movie.genres.map((n) => ({
           movie_id: movieId(movie.n),
           genre_id: genreId(n),
         })),
-      ),
-    );
+      )
+      .filter((link) => existingGenreIds.has(link.genre_id));
+
+    if (links.length === 0) return;
+
+    await trx('movie_genres')
+      .insert(links)
+      .onConflict(['movie_id', 'genre_id'])
+      .ignore();
   });
 };
