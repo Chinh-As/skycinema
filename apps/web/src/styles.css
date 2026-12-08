@@ -191,6 +191,7 @@
 
 @layer base {
   html {
+    scroll-padding-top: 96px;
     font-family: var(--font-sans);
     color: var(--foreground);
     background: var(--background);

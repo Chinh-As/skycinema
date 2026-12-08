@@ -11,7 +11,7 @@ import { cn } from '../../lib/utils';
 export type PopoverTriggerProps = {
   ref: RefObject<HTMLButtonElement | null>;
   'aria-expanded': boolean;
-  'aria-controls': string;
+  'aria-controls': string | undefined;
   onClick: () => void;
 };
 
@@ -73,7 +73,7 @@ export function Popover({
       {renderTrigger({
         ref: triggerRef,
         'aria-expanded': open,
-        'aria-controls': panelId,
+        'aria-controls': open ? panelId : undefined,
         onClick: () => setOpen((current) => !current),
       })}
       {open && (
