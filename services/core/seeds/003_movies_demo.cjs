@@ -206,23 +206,35 @@ exports.seed = async function (knex) {
     const newMovieIds = new Set(insertedMovies.map((row) => row.id));
     if (newMovieIds.size === 0) return;
 
-    const existingGenreIds = new Set(
-      await trx('genres')
-        .whereIn(
-          'id',
-          GENRES.map((genre) => genreId(genre.n)),
-        )
-        .pluck('id'),
-    );
+    const storedGenres = await trx('genres')
+      .whereIn(
+        'slug',
+        GENRES.map((genre) => genre.slug),
+      )
+      .orWhereIn(
+        'id',
+        GENRES.map((genre) => genreId(genre.n)),
+      )
+      .select('id', 'slug');
+    const idBySlug = new Map(storedGenres.map((row) => [row.slug, row.id]));
+    const storedIds = new Set(storedGenres.map((row) => row.id));
+
+    const resolveGenreId = (n) => {
+      const genre = GENRES.find((item) => item.n === n);
+      const fixedId = genreId(n);
+      return (
+        idBySlug.get(genre.slug) ?? (storedIds.has(fixedId) ? fixedId : null)
+      );
+    };
 
     const links = MOVIES.filter((movie) => newMovieIds.has(movieId(movie.n)))
       .flatMap((movie) =>
         movie.genres.map((n) => ({
           movie_id: movieId(movie.n),
-          genre_id: genreId(n),
+          genre_id: resolveGenreId(n),
         })),
       )
-      .filter((link) => existingGenreIds.has(link.genre_id));
+      .filter((link) => link.genre_id !== null);
 
     if (links.length === 0) return;
 
