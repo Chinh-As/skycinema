@@ -80,6 +80,8 @@
   --page-top: #9ccbe6;
   --page-bottom: #e7f2f8;
   --page-veil: rgb(245 249 251 / 0.5);
+  --orbit-halo: rgb(255 250 232 / 0.95);
+  --sun-tint: rgb(255 246 214 / 0.6);
 }
 
 [data-sky='dawn'],
@@ -97,6 +99,8 @@
   --page-top: #c4c6e4;
   --page-bottom: #f9e3d3;
   --page-veil: rgb(251 246 241 / 0.55);
+  --orbit-halo: rgb(255 214 214 / 0.9);
+  --sun-tint: rgb(255 214 220 / 0.6);
 }
 
 [data-sky='dusk'] {
@@ -105,6 +109,8 @@
   --page-top: #c2b4d8;
   --page-bottom: #f7d3bb;
   --page-veil: rgb(251 246 241 / 0.6);
+  --orbit-halo: rgb(255 196 140 / 0.85);
+  --sun-tint: rgb(255 200 140 / 0.6);
 }
 
 [data-sky='day'] {
@@ -406,8 +412,202 @@ dialog.ui-assistant {
 }
 
 [data-hero-paused='true'] .hero-anim,
-[data-motion='paused'] .hero-anim {
+[data-motion='paused'] .hero-anim,
+[data-motion='paused'] .sky-anim,
+[data-motion='paused'] .sky-particle {
   animation-play-state: paused;
+}
+
+.sky-light {
+  background: radial-gradient(
+    circle at 90% 4%,
+    rgb(255 246 206 / 0.8) 0%,
+    rgb(255 246 206 / 0.28) 16%,
+    transparent 40%
+  );
+}
+
+[data-sky='dawn'] .sky-light {
+  background: radial-gradient(
+    ellipse 70% 55% at 4% 100%,
+    rgb(255 196 206 / 0.6) 0%,
+    rgb(255 196 206 / 0.2) 45%,
+    transparent 75%
+  );
+}
+
+[data-sky='dusk'] .sky-light {
+  background: radial-gradient(
+    ellipse 90% 45% at 50% 108%,
+    rgb(255 168 98 / 0.55) 0%,
+    rgb(255 168 98 / 0.18) 50%,
+    transparent 80%
+  );
+}
+
+.sky-float {
+  animation: sky-float 10s ease-in-out infinite alternate;
+}
+
+.sky-kite {
+  animation: sky-kite 7s ease-in-out infinite alternate;
+}
+
+.sky-petal {
+  opacity: 0;
+  border-radius: 80% 0 80% 0;
+  background: linear-gradient(135deg, #fde3ea, #f2a7bd);
+  animation: sky-petal-drift 24s linear infinite;
+}
+
+.sky-star {
+  opacity: 0.45;
+  background: #fff7e6;
+  box-shadow: 0 0 6px 1px rgb(255 240 210 / 0.7);
+  animation: sky-twinkle 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-float,
+  .sky-kite,
+  .sky-petal,
+  .sky-star {
+    animation: none;
+  }
+}
+
+@keyframes sky-float {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(6px, -14px, 0);
+  }
+}
+
+@keyframes sky-kite {
+  from {
+    transform: rotate(-5deg) translateY(0);
+  }
+  to {
+    transform: rotate(5deg) translateY(-6px);
+  }
+}
+
+@keyframes sky-petal-drift {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0;
+  }
+  8%,
+  85% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(-18vw, 112vh, 0) rotate(320deg);
+    opacity: 0;
+  }
+}
+
+@keyframes sky-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.15);
+  }
+}
+
+.orbit-halo {
+  background: radial-gradient(
+    circle,
+    var(--orbit-halo) 0%,
+    color-mix(in srgb, var(--orbit-halo) 45%, transparent) 38%,
+    transparent 70%
+  );
+}
+
+@keyframes orbit-halo-in {
+  from {
+    opacity: 0;
+    scale: 0.85;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+.sunlit-glow,
+.sunlit-sheen {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 250ms ease-out;
+}
+
+.sunlit-glow {
+  background: radial-gradient(
+    circle at var(--sun-x, 30%) var(--sun-y, 18%),
+    var(--sun-tint) 0%,
+    transparent 58%
+  );
+  mix-blend-mode: screen;
+}
+
+.sunlit-sheen {
+  overflow: hidden;
+}
+
+.sunlit-sheen::before {
+  content: '';
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: -60%;
+  width: 45%;
+  background: linear-gradient(
+    100deg,
+    transparent,
+    rgb(255 255 255 / 0.38),
+    transparent
+  );
+  transform: skewX(-12deg);
+}
+
+.group:hover .sunlit-glow,
+.group:focus-within .sunlit-glow {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .group:hover .sunlit-sheen,
+  .group:focus-within .sunlit-sheen {
+    opacity: 1;
+  }
+
+  .group:hover .sunlit-sheen::before,
+  .group:focus-within .sunlit-sheen::before {
+    animation: sunlit-sweep 900ms ease-out forwards;
+  }
+}
+
+[data-motion='paused'] .sunlit-sheen {
+  display: none;
+}
+
+@keyframes sunlit-sweep {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 440% 0;
+  }
 }
 
 .sky-particle {

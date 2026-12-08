@@ -24,7 +24,7 @@ export function CustomerLayout() {
     overlayMode === true || (overlayMode === 'below-lg' && !desktop);
 
   return (
-    <div className="relative isolate flex min-h-dvh flex-col text-foreground">
+    <div className="relative isolate flex min-h-dvh flex-col overflow-x-clip text-foreground">
       <SkyBackdrop />
       <a
         href="#content"

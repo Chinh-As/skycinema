@@ -21,6 +21,13 @@
           mode = 'day';
         }
         document.documentElement.setAttribute('data-sky', mode);
+        try {
+          if (localStorage.getItem('skycinema.motion') === 'paused') {
+            document.documentElement.setAttribute('data-motion', 'paused');
+          }
+        } catch (error) {
+          document.documentElement.removeAttribute('data-motion');
+        }
         if (location.pathname === '/') {
           var wide = window.matchMedia('(min-width: 768px)').matches;
           var base = '/images/hero/hero-' + mode;

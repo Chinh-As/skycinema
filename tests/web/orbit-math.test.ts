@@ -46,7 +46,7 @@ describe('orbit-math', () => {
     const step = stepDegrees(9);
     const radius = orbitRadius(layout, step);
     const arc = radius * ((step * Math.PI) / 180);
-    expect(arc).toBeCloseTo(layout.cardWidth * 1.12, 5);
+    expect(arc).toBeCloseTo(layout.cardWidth * layout.gap, 5);
   });
 
   it('shows the front card at the configured scale', () => {

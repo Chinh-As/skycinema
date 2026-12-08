@@ -80,7 +80,7 @@ export default function HomePage() {
         <HeroIntro />
       </HeroSky>
       <div className="page-container pb-14 md:pb-16">
-        <PosterOrbit className="mx-auto mt-8 max-w-[880px] md:mt-12" />
+        <PosterOrbit className="mt-8 md:mt-12" />
         <QuickBooking id={QUICK_BOOKING_ID} className="mt-10 md:mt-12" />
         <HomeMovieTabs className="mt-11 md:mt-14" />
       </div>

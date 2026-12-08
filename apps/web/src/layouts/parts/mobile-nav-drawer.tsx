@@ -3,6 +3,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { usePreviewSession } from '../../app/preview-session-context';
 import { Button } from '../../components/ui/button';
 import { Drawer } from '../../components/ui/drawer';
+import { MotionToggle } from '../../components/sky/motion-toggle';
 import { SkyModeOptions } from '../../components/sky/sky-mode-options';
 import { cn } from '../../lib/utils';
 import { AccountAvatar } from './account-menu';
@@ -58,6 +59,7 @@ export function MobileNavDrawer({
         legendHidden={false}
         legendClassName={sectionTitle}
       />
+      <MotionToggle className="mt-1" />
 
       <div className="my-5 border-t border-border" />
       <section aria-labelledby="drawer-account">

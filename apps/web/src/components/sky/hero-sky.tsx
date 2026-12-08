@@ -2,12 +2,15 @@ import { Pause, Play } from 'lucide-react';
 import {
   useEffect,
   useRef,
-  useState,
   type CSSProperties,
   type ReactNode,
   type RefObject,
 } from 'react';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
+import {
+  setMotionPaused,
+  useMotionPaused,
+} from '../../theme/motion-preference';
 import {
   SKY_MODES,
   useSkyMode,
@@ -118,19 +121,18 @@ type HeroSkyProps = {
 };
 
 export function HeroSky({ labelledBy, children }: HeroSkyProps) {
-  const [paused, setPaused] = useState(false);
+  const paused = useMotionPaused();
   const { mode } = useSkyMode();
   const reduced = useReducedMotion();
   const heroRef = useRef<HTMLElement>(null);
 
   usePrefetchOtherSkies(mode);
-  useHeroScroll(heroRef, reduced);
+  useHeroScroll(heroRef, reduced || paused);
 
   return (
     <section
       ref={heroRef}
       aria-labelledby={labelledBy}
-      data-motion={paused ? 'paused' : undefined}
       className="relative isolate h-[440px] overflow-hidden max-lg:[mask-image:linear-gradient(to_bottom,black_82%,transparent)] bg-linear-to-b from-[#3f7fae] to-[#d4e8f2] md:h-[380px] lg:mx-5 lg:mt-4 lg:h-[440px] lg:rounded-[28px] xl:h-[500px] lg:shadow-float dawn:from-[#5b5d97] dawn:to-[#f2c4a8] dusk:from-[#26244a] dusk:to-[#df7c4e]"
     >
       <picture>
@@ -206,9 +208,9 @@ export function HeroSky({ labelledBy, children }: HeroSkyProps) {
       {!reduced && (
         <button
           type="button"
-          onClick={() => setPaused((value) => !value)}
+          onClick={() => setMotionPaused(!paused)}
           aria-pressed={paused}
-          aria-label="Tạm dừng hiệu ứng bầu trời"
+          aria-label="Tạm dừng hiệu ứng chuyển động"
           className="absolute bottom-5 left-4 inline-flex size-10 items-center justify-center rounded-full bg-navy/55 text-cream ring-1 ring-white/20 backdrop-blur transition-colors duration-150 hover:bg-navy/75 md:left-8 lg:bottom-5 lg:left-5"
         >
           {paused ? (

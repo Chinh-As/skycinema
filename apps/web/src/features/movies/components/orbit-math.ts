@@ -5,16 +5,18 @@ export type OrbitLayout = {
   cardHeight: number;
   perspective: number;
   frontScale: number;
+  gap: number;
 };
 
 export const ORBIT_LAYOUTS = {
   wide: {
-    stageWidth: 700,
-    stageHeight: 380,
-    cardWidth: 176,
-    cardHeight: 264,
-    perspective: 500,
-    frontScale: 0.68,
+    stageWidth: 1000,
+    stageHeight: 400,
+    cardWidth: 184,
+    cardHeight: 276,
+    perspective: 540,
+    frontScale: 0.66,
+    gap: 1.04,
   },
   narrow: {
     stageWidth: 520,
@@ -23,6 +25,7 @@ export const ORBIT_LAYOUTS = {
     cardHeight: 285,
     perspective: 500,
     frontScale: 0.85,
+    gap: 1.12,
   },
 } as const satisfies Record<string, OrbitLayout>;
 
@@ -30,7 +33,6 @@ export type OrbitLayoutName = keyof typeof ORBIT_LAYOUTS;
 
 export const NARROW_BELOW_PX = 560;
 
-const CARD_GAP_FACTOR = 1.12;
 const FULL_OPACITY_DEG = 58;
 const HIDDEN_DEG = 82;
 
@@ -54,7 +56,7 @@ export function targetFor(index: number, position: number, count: number) {
 }
 
 export function orbitRadius(layout: OrbitLayout, step: number) {
-  return (layout.cardWidth * CARD_GAP_FACTOR) / ((step * Math.PI) / 180);
+  return (layout.cardWidth * layout.gap) / ((step * Math.PI) / 180);
 }
 
 export function orbitDepth(layout: OrbitLayout, radius: number) {

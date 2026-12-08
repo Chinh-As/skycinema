@@ -1,3 +1,4 @@
+import { MotionToggle } from '../../components/sky/motion-toggle';
 import { Popover } from '../../components/ui/popover';
 import {
   SKY_MODE_ICONS,
@@ -11,7 +12,7 @@ export function SkyModeMenu() {
 
   return (
     <Popover
-      panelClassName="w-60"
+      panelClassName="w-72"
       renderTrigger={(trigger) => (
         <button
           {...trigger}
@@ -24,11 +25,15 @@ export function SkyModeMenu() {
       )}
     >
       {(close) => (
-        <SkyModeOptions
-          onSelected={(via) => {
-            if (via === 'pointer') close();
-          }}
-        />
+        <>
+          <SkyModeOptions
+            onSelected={(via) => {
+              if (via === 'pointer') close();
+            }}
+          />
+          <div className="my-1 border-t border-border" />
+          <MotionToggle />
+        </>
       )}
     </Popover>
   );

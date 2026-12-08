@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router-dom';
+import { Sunlit } from '../../../components/sky/sunlit';
 import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Button } from '../../../components/ui/button';
 import { useDemoState } from '../../../hooks/use-demo-state';
@@ -17,6 +18,7 @@ import { usePageVisible } from '../../../hooks/use-page-visible';
 import { useReducedMotion } from '../../../hooks/use-reduced-motion';
 import { formatDuration } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
+import { useMotionPaused } from '../../../theme/motion-preference';
 import { useFeaturedMovies } from '../hooks/use-movies';
 import {
   ORBIT_INTRO_MS,
@@ -42,10 +44,11 @@ import { TrailerDialog } from './trailer-dialog';
 
 const AUTOPLAY_MS = 5000;
 const INTRO_SESSION_KEY = 'skycinema.orbit-intro';
-const EAGER_RANGE = 2;
+const EAGER_RANGE = 3;
+const FRONT_LIFT_PX = 10;
 
 const FRAME_CLASS =
-  'relative aspect-[700/380] @max-[559px]:aspect-[520/380] [mask-image:linear-gradient(to_right,transparent,black_7%,black_93%,transparent)]';
+  'relative aspect-[1000/400] overflow-x-clip @max-[559px]:aspect-[520/380] [mask-image:linear-gradient(to_right,transparent,black_7%,black_93%,transparent)]';
 const PANEL_CLASS =
   'rounded-panel border border-border bg-card p-4 text-foreground shadow-panel md:p-5';
 
@@ -146,6 +149,7 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
   const count = movies.length;
   const reduced = useReducedMotion();
   const pageVisible = usePageVisible();
+  const motionPaused = useMotionPaused();
 
   const [paused, setPaused] = useState(false);
   const [layoutName, setLayoutName] = useState<OrbitLayoutName>('wide');
@@ -179,7 +183,13 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
           opacity *= Math.min(progress * 1.6, 1);
         }
         if (!projectCard(layout, radius, depth, angle).onStage) opacity = 0;
-        node.style.transform = `translate(-50%, -50%) translateZ(${depth.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg) translateZ(${(-radius).toFixed(1)}px)`;
+        const distance = Math.min(Math.abs(offset), 3);
+        const lift = (1 - Math.min(distance, 1)) * FRONT_LIFT_PX;
+        node.style.transform = `translate(-50%, -50%) translateY(${(-lift).toFixed(2)}px) translateZ(${depth.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg) translateZ(${(-radius).toFixed(1)}px)`;
+        node.style.filter =
+          distance < 0.01
+            ? 'none'
+            : `brightness(${(1 - distance * 0.07).toFixed(3)}) saturate(${(1 - distance * 0.12).toFixed(3)})`;
         node.style.opacity = opacity.toFixed(3);
         node.style.visibility = opacity < 0.01 ? 'hidden' : 'visible';
         node.style.zIndex = String(Math.round(Math.abs(angle) * 10));
@@ -189,7 +199,7 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
   );
 
   const pxPerCard = useCallback(
-    () => layout.cardWidth * 1.12 * layout.frontScale * scaleRef.current,
+    () => layout.cardWidth * layout.gap * layout.frontScale * scaleRef.current,
     [layout],
   );
 
@@ -242,6 +252,7 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
 
   const autoplay =
     !paused &&
+    !motionPaused &&
     !reduced &&
     !hovered &&
     !focused &&
@@ -309,6 +320,11 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
             )}
           >
             <div
+              key={activeIndex}
+              aria-hidden="true"
+              className="orbit-halo pointer-events-none absolute top-1/2 left-1/2 aspect-square w-[34%] max-w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full motion-safe:animate-[orbit-halo-in_600ms_ease-out] @max-[559px]:w-[70%]"
+            />
+            <div
               ref={stageRef}
               className="absolute top-1/2 left-1/2 origin-center"
               style={{
@@ -350,11 +366,20 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
                       height: layout.cardHeight,
                     }}
                   >
-                    <Poster
-                      movie={movie}
-                      loading={near ? 'eager' : 'lazy'}
-                      className="size-full shadow-[0_22px_36px_-14px_rgb(9_26_45/0.6)] ring-1 ring-black/5 transition-transform duration-200 motion-safe:group-hover:-translate-y-1"
-                    />
+                    <Sunlit
+                      className={cn(
+                        'size-full rounded-poster transition-[translate,box-shadow] duration-200 motion-safe:group-hover:-translate-y-1',
+                        front
+                          ? 'shadow-[0_26px_44px_-14px_rgb(9_26_45/0.65)] ring-2 ring-cream group-hover:shadow-[0_32px_52px_-16px_rgb(21_87_129/0.6)]'
+                          : 'shadow-[0_22px_36px_-14px_rgb(9_26_45/0.6)] ring-1 ring-white/40',
+                      )}
+                    >
+                      <Poster
+                        movie={movie}
+                        loading={near ? 'eager' : 'lazy'}
+                        className="size-full"
+                      />
+                    </Sunlit>
                   </Link>
                 );
               })}
@@ -365,7 +390,7 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
         <div
           className={cn(
             PANEL_CLASS,
-            'mt-3 flex flex-col gap-4 md:flex-row md:items-end md:justify-between',
+            'mx-auto mt-3 flex max-w-[880px] flex-col gap-4 md:flex-row md:items-end md:justify-between',
           )}
         >
           <div
