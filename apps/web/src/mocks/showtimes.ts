@@ -100,5 +100,5 @@ export const SHOWTIMES: Showtime[] = [...FIXED, ...generate()]
   .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
   .map((showtime, index) => ({
     ...showtime,
-    id: `demo-showtime-${String(index + 1).padStart(3, '0')}`,
+    id: `demo-showtime-${String(index + 1).padStart(2, '0')}`,
   }));
