@@ -3,6 +3,7 @@ import type {
   Cinema,
   CinemaRoom,
   CinemaRoomSeats,
+  CinemaShowtimeLayout,
   CinemasListQuery,
   CreateCinema,
   CreateCinemaRoom,
@@ -30,6 +31,26 @@ interface SeatRow {
   row_label: string;
   column_number: number;
   seat_type: PhysicalSeat['type'];
+}
+
+interface ShowtimeLayoutRow {
+  showtime_id: string;
+  room_id: string;
+  movie_id: string;
+  movie_title: string;
+  age_rating: string;
+  format: string;
+  duration_minutes: number;
+  cinema_id: string;
+  cinema_name: string;
+  room_name: string;
+  starts_at: Date;
+}
+
+interface PriceRuleRow {
+  showtime_id: string;
+  seat_type: PhysicalSeat['type'];
+  price_vnd: number;
 }
 
 function commonDto(row: Omit<RoomRow, 'cinema_id'>) {
@@ -61,6 +82,12 @@ function seatDto(row: SeatRow): PhysicalSeat {
   return row.seat_type === 'couple'
     ? { ...location, type: 'couple', seatCount: 2, pairId: row.id }
     : { ...location, type: row.seat_type, seatCount: 1 };
+}
+
+function roomSeats(db: Knex, roomId: string) {
+  return db<SeatRow>('seats')
+    .where({ room_id: roomId })
+    .orderByRaw('length(row_label), row_label, column_number');
 }
 
 function databaseFields({
@@ -161,14 +188,74 @@ export function createCinemasRepository(db: Knex) {
       return db.transaction(async (trx) => {
         if (!(await rooms(trx, cinemaId).where({ id: roomId }).first('id')))
           return undefined;
-        const rows = await trx<SeatRow>('seats')
-          .where({ room_id: roomId })
-          .orderByRaw('length(row_label), row_label, column_number');
+        const rows = await roomSeats(trx, roomId);
         const seats = rows.map(seatDto);
         return {
           cinemaId,
           roomId,
           capacity: seats.reduce((sum, seat) => sum + seat.seatCount, 0),
+          rows: [...new Set(seats.map((seat) => seat.row))],
+          seats,
+        };
+      }, readSnapshot);
+    },
+    getShowtimeSeatLayout(
+      showtimeId: string,
+    ): Promise<CinemaShowtimeLayout | undefined> {
+      return db.transaction(async (trx) => {
+        const showtime = await trx<ShowtimeLayoutRow>('showtimes as s')
+          .join('rooms as r', 's.room_id', 'r.id')
+          .join('cinemas as c', 'r.cinema_id', 'c.id')
+          .join('movies as m', 's.movie_id', 'm.id')
+          .where({
+            's.id': showtimeId,
+            's.status': 'on_sale',
+            'r.is_active': true,
+            'c.is_active': true,
+            'm.status': 'active',
+          })
+          .where('s.starts_at', '>', trx.fn.now())
+          .first({
+            showtime_id: 's.id',
+            room_id: 'r.id',
+            movie_id: 'm.id',
+            movie_title: 'm.title',
+            age_rating: 'm.age_rating',
+            format: 's.format',
+            duration_minutes: 'm.duration_minutes',
+            cinema_id: 'c.id',
+            cinema_name: 'c.name',
+            room_name: 'r.name',
+            starts_at: 's.starts_at',
+          });
+        if (!showtime) return undefined;
+
+        const physicalSeats = await roomSeats(trx, showtime.room_id);
+        const prices = await trx<PriceRuleRow>('price_rules')
+          .where({ showtime_id: showtimeId })
+          .select('seat_type', 'price_vnd');
+        const priceByType = new Map(
+          prices.map(({ seat_type, price_vnd }) => [seat_type, price_vnd]),
+        );
+        const seats: CinemaShowtimeLayout['seats'] = [];
+        for (const seat of physicalSeats) {
+          const priceVnd = priceByType.get(seat.seat_type);
+          if (priceVnd === undefined) return undefined;
+          seats.push({ ...seatDto(seat), priceVnd });
+        }
+        if (seats.length === 0) return undefined;
+
+        return {
+          showtimeId: showtime.showtime_id,
+          movieId: showtime.movie_id,
+          movieTitle: showtime.movie_title,
+          ageRating: showtime.age_rating,
+          formatLabel: showtime.format,
+          durationMinutes: showtime.duration_minutes,
+          cinemaId: showtime.cinema_id,
+          cinemaName: showtime.cinema_name,
+          roomName: showtime.room_name,
+          startsAtIso: showtime.starts_at.toISOString(),
           rows: [...new Set(seats.map((seat) => seat.row))],
           seats,
         };

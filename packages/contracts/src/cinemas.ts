@@ -99,6 +99,33 @@ export const cinemaRoomSeatsResponseSchema = z.object({
   }),
 });
 
+export const cinemaShowtimeLayoutParamsSchema = z.object({
+  showtimeId: id.refine((value) => value === value.toLowerCase()),
+});
+
+const priceVnd = z.number().int().nonnegative();
+const pricedSeatSchema = z.discriminatedUnion('type', [
+  physicalSeatSchema.options[0].extend({ priceVnd }),
+  physicalSeatSchema.options[1].extend({ priceVnd }),
+]);
+
+export const cinemaShowtimeLayoutResponseSchema = z.object({
+  data: z.object({
+    showtimeId: id,
+    movieId: id,
+    movieTitle: z.string().min(1),
+    ageRating: z.string().min(1),
+    formatLabel: z.string().min(1),
+    durationMinutes: z.number().int().positive(),
+    cinemaId: id,
+    cinemaName: name,
+    roomName: name,
+    startsAtIso: z.iso.datetime(),
+    rows: z.array(seatLocation.row).min(1),
+    seats: z.array(pricedSeatSchema).min(1),
+  }),
+});
+
 export type CinemasListQuery = z.infer<typeof cinemasListQuerySchema>;
 export type CreateCinema = z.infer<typeof createCinemaSchema>;
 export type UpdateCinema = z.infer<typeof updateCinemaSchema>;
@@ -110,3 +137,6 @@ export type CinemaRoomSeats = z.infer<
   typeof cinemaRoomSeatsResponseSchema
 >['data'];
 export type PhysicalSeat = z.infer<typeof physicalSeatSchema>;
+export type CinemaShowtimeLayout = z.infer<
+  typeof cinemaShowtimeLayoutResponseSchema
+>['data'];

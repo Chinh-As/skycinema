@@ -12,7 +12,10 @@ import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
 import { createCinemasDevAccess } from './modules/cinemas/cinemas-access';
-import { createCinemasRouter } from './modules/cinemas/cinemas.router';
+import {
+  createCinemasRouter,
+  createShowtimeLayoutRouter,
+} from './modules/cinemas/cinemas.router';
 
 export function createApp({
   database = db,
@@ -83,6 +86,7 @@ export function createApp({
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
+  app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },

@@ -4,6 +4,7 @@ import { ZodError } from 'zod';
 import {
   cinemaParamsSchema,
   cinemaRoomParamsSchema,
+  cinemaShowtimeLayoutParamsSchema,
   cinemasListQuerySchema,
   createCinemaRoomSchema,
   createCinemaSchema,
@@ -158,5 +159,39 @@ export function createCinemasRouter(db: Knex, authorize: RequestHandler) {
   });
 
   router.use(handleCinemaError);
+  return router;
+}
+
+export function createShowtimeLayoutRouter(db: Knex) {
+  const router = Router();
+  const cinemas = createCinemasRepository(db);
+
+  router.get('/:showtimeId/seat-layout', async (req, res) => {
+    const params = cinemaShowtimeLayoutParamsSchema.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Mã suất chiếu phải là UUID viết thường',
+        },
+        requestId: String(req.id),
+      });
+      return;
+    }
+
+    const layout = await cinemas.getShowtimeSeatLayout(params.data.showtimeId);
+    if (!layout) {
+      res.status(404).json({
+        error: {
+          code: 'SHOWTIME_NOT_FOUND',
+          message: 'Không tìm thấy sơ đồ cho suất đang mở bán',
+        },
+        requestId: String(req.id),
+      });
+      return;
+    }
+    res.json({ data: layout });
+  });
+
   return router;
 }

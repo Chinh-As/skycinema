@@ -7,6 +7,8 @@ import {
   cinemaRoomResponseSchema,
   cinemaRoomsListResponseSchema,
   cinemaRoomSeatsResponseSchema,
+  cinemaShowtimeLayoutParamsSchema,
+  cinemaShowtimeLayoutResponseSchema,
   cinemasListQuerySchema,
   cinemasListResponseSchema,
   createCinemaRoomSchema,
@@ -164,4 +166,17 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       },
     });
   }
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/showtimes/{showtimeId}/seat-layout',
+    tags: ['Cinemas'],
+    summary: 'Sơ đồ ghế và giá của suất đang mở bán',
+    request: { params: cinemaShowtimeLayoutParamsSchema },
+    responses: {
+      200: json('Sơ đồ ghế theo suất', cinemaShowtimeLayoutResponseSchema),
+      400: json('Mã suất chiếu không hợp lệ', errorSchema),
+      404: json('Suất không có sơ đồ đủ điều kiện mở bán', errorSchema),
+    },
+  });
 }
