@@ -1,3 +1,4 @@
+import { SkyBackdrop } from '../components/sky/sky-backdrop';
 import { Menu } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -59,13 +60,14 @@ export function AdminLayout() {
     nav?.item.label ?? getHandle(matches.at(-1))?.title ?? 'Quản trị';
 
   return (
-    <div className="min-h-dvh bg-background text-foreground lg:grid lg:grid-cols-[212px_minmax(0,1fr)]">
+    <div className="relative isolate min-h-dvh text-foreground lg:grid lg:grid-cols-[212px_minmax(0,1fr)]">
       <a
         href="#content"
         className="sr-only rounded-control bg-card px-4 py-3 font-semibold text-foreground shadow-float focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50"
       >
         Đến nội dung chính
       </a>
+      <SkyBackdrop quiet />
       <aside className="surface-dark hidden bg-navy text-white lg:block">
         <div className="sticky top-0 h-dvh overflow-y-auto px-4 py-6">
           <AdminNav tone="dark" />

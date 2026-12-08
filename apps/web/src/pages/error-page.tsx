@@ -1,5 +1,6 @@
 import { Link, isRouteErrorResponse, useRouteError } from 'react-router-dom';
 import { Logo } from '../components/brand/logo';
+import { SkyBackdrop } from '../components/sky/sky-backdrop';
 import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
 
@@ -8,9 +9,10 @@ export function ErrorPage() {
   const notFound = isRouteErrorResponse(error) && error.status === 404;
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <div className="relative isolate flex min-h-dvh flex-col text-foreground">
+      <SkyBackdrop />
       <title>Không thể mở trang · SkyCinema</title>
-      <header className="border-b border-border bg-card">
+      <header className="border-b border-border bg-card/85 backdrop-blur">
         <div className="page-container flex h-[72px] items-center">
           <Link
             to="/"

@@ -34,7 +34,7 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
         overlay ? 'fixed inset-x-0' : 'sticky',
         transparent
           ? 'surface-dark border-b border-transparent bg-linear-to-b from-navy/55 to-transparent text-white'
-          : 'border-b border-border bg-card/95 text-foreground backdrop-blur',
+          : 'border-b border-white/60 bg-card/80 text-foreground shadow-[0_1px_0_rgb(16_47_80/0.04)] backdrop-blur-md',
       )}
     >
       <div className="page-container flex h-[72px] items-center gap-8">

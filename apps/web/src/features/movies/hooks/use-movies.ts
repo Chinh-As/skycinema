@@ -42,10 +42,14 @@ export function useMovie(
   });
 }
 
-export function useFeaturedMovies() {
+export function useFeaturedMovies({ demoState = null }: DemoOption = {}) {
   return useQuery({
-    queryKey: movieKeys.featured(),
-    queryFn: moviesApi.featured,
+    queryKey: demoState
+      ? [...movieKeys.featured(), { demo: demoState }]
+      : movieKeys.featured(),
+    queryFn: () =>
+      demoState ? demoResponse(demoState, []) : moviesApi.featured(),
+    retry: demoState ? false : undefined,
   });
 }
 

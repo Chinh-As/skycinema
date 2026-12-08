@@ -47,7 +47,7 @@ export const routes: RouteObject[] = [
         index: true,
         handle: {
           title: 'Trang chủ',
-          headerOverlay: true,
+          headerOverlay: 'below-lg',
         } satisfies RouteHandle,
         lazy: async () => ({
           Component: (await import('./features/movies/pages/home-page'))

@@ -1,19 +1,19 @@
+import { Pause, Play } from 'lucide-react';
 import {
   useEffect,
   useRef,
+  useState,
   type CSSProperties,
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Link } from 'react-router-dom';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
-import { cn } from '../../lib/utils';
 import {
   SKY_MODES,
   useSkyMode,
   type SkyMode,
 } from '../../theme/sky-mode-context';
-import { Button } from '../ui/button';
+import { SkyParticles } from './sky-particles';
 
 const WIDE_QUERY = '(min-width: 768px)';
 
@@ -112,7 +112,13 @@ function DepthLayer({
   );
 }
 
-export function HeroSky() {
+type HeroSkyProps = {
+  labelledBy: string;
+  children: ReactNode;
+};
+
+export function HeroSky({ labelledBy, children }: HeroSkyProps) {
+  const [paused, setPaused] = useState(false);
   const { mode } = useSkyMode();
   const reduced = useReducedMotion();
   const heroRef = useRef<HTMLElement>(null);
@@ -123,8 +129,9 @@ export function HeroSky() {
   return (
     <section
       ref={heroRef}
-      aria-labelledby="hero-title"
-      className="relative isolate h-[425px] overflow-hidden bg-linear-to-b from-[#3f7fae] to-[#d4e8f2] md:h-[334px] lg:h-[420px] xl:h-[482px] dawn:from-[#5b5d97] dawn:to-[#f2c4a8] dusk:from-[#26244a] dusk:to-[#df7c4e]"
+      aria-labelledby={labelledBy}
+      data-motion={paused ? 'paused' : undefined}
+      className="relative isolate h-[440px] overflow-hidden max-lg:[mask-image:linear-gradient(to_bottom,black_82%,transparent)] bg-linear-to-b from-[#3f7fae] to-[#d4e8f2] md:h-[380px] lg:mx-5 lg:mt-4 lg:h-[440px] lg:rounded-[28px] xl:h-[500px] lg:shadow-float dawn:from-[#5b5d97] dawn:to-[#f2c4a8] dusk:from-[#26244a] dusk:to-[#df7c4e]"
     >
       <picture>
         <source
@@ -170,6 +177,7 @@ export function HeroSky() {
             decoding="async"
             className="hero-anim absolute top-[57%] left-[6%] w-[24%] opacity-0 motion-safe:animate-[hero-birds_42s_linear_6s_infinite] md:top-[60%] md:left-[30%] md:w-[10%]"
           />
+          <SkyParticles />
         </DepthLayer>
 
         <DepthLayer depth={14}>
@@ -188,28 +196,28 @@ export function HeroSky() {
         </DepthLayer>
 
         <div className="absolute inset-x-0 top-0 h-[62%] bg-linear-to-b from-navy/45 via-navy/15 to-transparent md:hidden" />
-        <div className="absolute inset-y-0 left-0 hidden w-[60%] bg-linear-to-r from-navy/35 via-navy/10 to-transparent md:block" />
-        <div className="absolute inset-x-0 bottom-0 h-16 bg-linear-to-b from-transparent to-background md:h-20" />
+        <div className="absolute inset-y-0 left-0 hidden w-[60%] bg-linear-to-r from-navy/40 via-navy/10 to-transparent md:block" />
       </div>
 
-      <div className="page-container surface-dark pt-[84px] md:pt-[92px] lg:pt-[112px] xl:pt-[124px]">
-        <h1
-          id="hero-title"
-          className={cn(
-            'font-display text-[53px] leading-[1.1] text-cream md:text-[63px] xl:text-[87px]',
-            '[text-shadow:0_2px_24px_rgb(16_47_80/0.35)]',
-          )}
-        >
-          SkyCinema
-        </h1>
-        <Button
-          asChild
-          size="lg"
-          className="mt-6 shadow-float ring-1 ring-white/15 md:mt-7 xl:mt-10"
-        >
-          <Link to="/showtimes">Xem lịch chiếu</Link>
-        </Button>
+      <div className="page-container surface-dark flex h-full flex-col justify-center pt-[72px] pb-10 lg:pt-0 lg:pb-0">
+        {children}
       </div>
+
+      {!reduced && (
+        <button
+          type="button"
+          onClick={() => setPaused((value) => !value)}
+          aria-pressed={paused}
+          aria-label="Tạm dừng hiệu ứng bầu trời"
+          className="absolute bottom-5 left-4 inline-flex size-10 items-center justify-center rounded-full bg-navy/55 text-cream ring-1 ring-white/20 backdrop-blur transition-colors duration-150 hover:bg-navy/75 md:left-8 lg:bottom-5 lg:left-5"
+        >
+          {paused ? (
+            <Play aria-hidden="true" className="size-4" />
+          ) : (
+            <Pause aria-hidden="true" className="size-4" />
+          )}
+        </button>
+      )}
     </section>
   );
 }

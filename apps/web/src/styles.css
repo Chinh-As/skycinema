@@ -2,8 +2,7 @@
 @import '@fontsource/be-vietnam-pro/vietnamese-400.css';
 @import '@fontsource/be-vietnam-pro/latin-600.css';
 @import '@fontsource/be-vietnam-pro/vietnamese-600.css';
-@import '@fontsource/noto-serif-display/latin-500.css';
-@import '@fontsource/noto-serif-display/vietnamese-500.css';
+@import '@fontsource-variable/fraunces/opsz.css';
 @import 'tailwindcss';
 
 @custom-variant day (&:where([data-sky='day'], [data-sky='day'] *));
@@ -12,7 +11,8 @@
 
 @theme inline {
   --font-sans: 'Be Vietnam Pro', system-ui, sans-serif;
-  --font-display: 'Noto Serif Display', Georgia, 'Times New Roman', serif;
+  --font-display: 'Fraunces Variable', Georgia, 'Times New Roman', serif;
+  --font-display--font-variation-settings: 'wght' 540;
 
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
@@ -30,6 +30,9 @@
   --color-ring: var(--ring);
   --color-sky-from: var(--sky-from);
   --color-sky-to: var(--sky-to);
+  --color-page-top: var(--page-top);
+  --color-page-bottom: var(--page-bottom);
+  --color-page-veil: var(--page-veil);
 
   --color-navy: #102f50;
   --color-cream: #fff9ea;
@@ -67,20 +70,23 @@
   --border: #cad9e1;
   --field: #7a90a0;
   --muted: #f0f4f6;
-  --muted-foreground: #465f71;
+  --muted-foreground: #33495a;
   --accent: #e4f1f8;
-  --accent-foreground: #155781;
+  --accent-foreground: #124e75;
   --highlight: #155781;
   --ring: #155781;
   --sky-from: #abd4ea;
   --sky-to: #e0f0f7;
+  --page-top: #9ccbe6;
+  --page-bottom: #e7f2f8;
+  --page-veil: rgb(245 249 251 / 0.5);
 }
 
 [data-sky='dawn'],
 [data-sky='dusk'] {
   --background: #fbf6f1;
   --accent: #fce9dd;
-  --accent-foreground: #9a4a26;
+  --accent-foreground: #7a3a1d;
   --highlight: #ae582f;
   --ring: #ae582f;
 }
@@ -88,11 +94,17 @@
 [data-sky='dawn'] {
   --sky-from: #c7cde6;
   --sky-to: #f8dccb;
+  --page-top: #c4c6e4;
+  --page-bottom: #f9e3d3;
+  --page-veil: rgb(251 246 241 / 0.55);
 }
 
 [data-sky='dusk'] {
   --sky-from: #ccc0db;
   --sky-to: #f9d7c0;
+  --page-top: #c2b4d8;
+  --page-bottom: #f7d3bb;
+  --page-veil: rgb(251 246 241 / 0.6);
 }
 
 [data-sky='day'] {
@@ -301,6 +313,15 @@ dialog.ui-assistant {
   }
 }
 
+@keyframes backdrop-drift {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(14vw);
+  }
+}
+
 @keyframes cloud-drift {
   from {
     translate: 0 0;
@@ -384,8 +405,71 @@ dialog.ui-assistant {
   }
 }
 
-[data-hero-paused='true'] .hero-anim {
+[data-hero-paused='true'] .hero-anim,
+[data-motion='paused'] .hero-anim {
   animation-play-state: paused;
+}
+
+.sky-particle {
+  --particle-opacity: 0.5;
+  opacity: 0;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.9);
+  box-shadow: 0 0 8px 2px rgb(255 255 255 / 0.45);
+  animation-name: sky-particle-rise;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+[data-sky='dawn'] .sky-particle {
+  --particle-opacity: 0.6;
+  border-radius: 80% 0 80% 0;
+  background: linear-gradient(135deg, #fde3ea, #f2a7bd);
+  box-shadow: none;
+  animation-name: sky-petal-fall;
+}
+
+[data-sky='dusk'] .sky-particle {
+  --particle-opacity: 0.55;
+  background: radial-gradient(circle, #ffe2b0 0%, #f6a15e 70%);
+  box-shadow: 0 0 10px 3px rgb(246 161 94 / 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-particle {
+    animation: none;
+    display: none;
+  }
+}
+
+@keyframes sky-particle-rise {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: var(--particle-opacity);
+  }
+  100% {
+    transform: translate3d(-70px, -150px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes sky-petal-fall {
+  0% {
+    transform: translate3d(0, -40px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: var(--particle-opacity);
+  }
+  100% {
+    transform: translate3d(-120px, 150px, 0) rotate(260deg);
+    opacity: 0;
+  }
 }
 
 @keyframes balloon-bob {

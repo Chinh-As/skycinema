@@ -11,12 +11,7 @@ export function SkyBand({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        'relative isolate overflow-hidden bg-linear-to-b from-sky-from to-sky-to',
-        className,
-      )}
-    >
+    <div className={cn('relative isolate overflow-hidden', className)}>
       <img
         src="/images/sky/cloud-02.webp"
         alt=""

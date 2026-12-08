@@ -3,7 +3,7 @@ import type { PlaceholderRoute } from './route-owners';
 
 export type RouteHandle = {
   title?: string;
-  headerOverlay?: boolean;
+  headerOverlay?: boolean | 'below-lg';
   placeholder?: PlaceholderRoute & { area: 'customer' | 'admin' };
 };
 

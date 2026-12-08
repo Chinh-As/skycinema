@@ -27,7 +27,13 @@ function groupByDay(showtimes: ShowtimeWithMovie[]) {
   return [...groups.entries()];
 }
 
-export function QuickBooking({ className }: { className?: string }) {
+export function QuickBooking({
+  id,
+  className,
+}: {
+  id?: string;
+  className?: string;
+}) {
   const navigate = useNavigate();
   const ids = useId();
   const [cinemaId, setCinemaId] = useState('');
@@ -84,9 +90,10 @@ export function QuickBooking({ className }: { className?: string }) {
 
   return (
     <section
+      id={id}
       aria-labelledby={`${ids}-title`}
       className={cn(
-        'rounded-panel border border-border bg-card p-4 shadow-panel md:p-5 lg:p-6',
+        'scroll-mt-24 rounded-panel border border-border bg-card p-4 shadow-panel md:p-5 lg:p-6',
         className,
       )}
     >

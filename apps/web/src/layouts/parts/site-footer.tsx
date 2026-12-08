@@ -4,7 +4,7 @@ import { CUSTOMER_NAV } from './nav-items';
 
 export function SiteFooter() {
   return (
-    <footer className="relative isolate overflow-hidden border-t border-border">
+    <footer className="relative isolate overflow-hidden border-t border-white/60">
       <div
         aria-hidden="true"
         className="absolute inset-0 -z-10 bg-cover bg-bottom"
