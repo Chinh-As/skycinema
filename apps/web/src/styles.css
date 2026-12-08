@@ -77,9 +77,10 @@
   --ring: #155781;
   --sky-from: #abd4ea;
   --sky-to: #e0f0f7;
-  --page-top: #9ccbe6;
-  --page-bottom: #e7f2f8;
-  --page-veil: rgb(245 249 251 / 0.5);
+  --page-top: #82bce2;
+  --page-bottom: #d4eefa;
+  --page-veil: rgb(245 249 251 / 0.76);
+  --page-reading-light: #abbdcc;
   --orbit-halo: rgb(255 250 232 / 0.95);
   --sun-tint: rgb(255 246 214 / 0.6);
 }
@@ -96,9 +97,10 @@
 [data-sky='dawn'] {
   --sky-from: #c7cde6;
   --sky-to: #f8dccb;
-  --page-top: #c4c6e4;
-  --page-bottom: #f9e3d3;
-  --page-veil: rgb(251 246 241 / 0.55);
+  --page-top: #afbfe3;
+  --page-bottom: #f8cbbe;
+  --page-veil: rgb(255 244 239 / 0.76);
+  --page-reading-light: #c9bbc3;
   --orbit-halo: rgb(255 214 214 / 0.9);
   --sun-tint: rgb(255 214 220 / 0.6);
 }
@@ -106,9 +108,10 @@
 [data-sky='dusk'] {
   --sky-from: #ccc0db;
   --sky-to: #f9d7c0;
-  --page-top: #c2b4d8;
-  --page-bottom: #f7d3bb;
-  --page-veil: rgb(251 246 241 / 0.6);
+  --page-top: #aa98c7;
+  --page-bottom: #f2b185;
+  --page-veil: rgb(255 244 234 / 0.8);
+  --page-reading-light: #c9bac8;
   --orbit-halo: rgb(255 196 140 / 0.85);
   --sun-tint: rgb(255 200 140 / 0.6);
 }
@@ -418,6 +421,23 @@ dialog.ui-assistant {
   animation-play-state: paused;
 }
 
+.sky-reading-light {
+  background-color: var(--page-reading-light);
+  mix-blend-mode: lighten;
+}
+
+@keyframes sky-cloud-near {
+  to {
+    transform: translate(-7%, -2%);
+  }
+}
+
+@keyframes sky-birds-glide {
+  to {
+    transform: translate(18%, -12%);
+  }
+}
+
 .sky-light {
   background: radial-gradient(
     circle at 90% 4%,
@@ -538,6 +558,105 @@ dialog.ui-assistant {
   to {
     opacity: 1;
     scale: 1;
+  }
+}
+
+.movie-card:has(:focus-visible) {
+  --cloud-opacity: 1;
+  --cloud-spread: 0px;
+  --poster-pose: perspective(1000px) translate3d(0, -3.8px, 22px)
+    rotateX(-1.5deg);
+  --cloud-duration: 250ms;
+}
+
+@media (hover: hover) {
+  .movie-card:hover {
+    --cloud-opacity: 1;
+    --cloud-spread: 0px;
+    --poster-pose: perspective(1000px) translate3d(0, -3.8px, 22px)
+      rotateX(-1.5deg);
+    --cloud-duration: 250ms;
+  }
+}
+
+.movie-card-cloud-bank {
+  position: absolute;
+  z-index: -1;
+  inset: 48% clamp(-56px, -4vw, -18px) -9px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--cloud-opacity, 0);
+  background: url('/images/sky/cloud-02.webp') center bottom / 76% 26% no-repeat;
+  mask-image:
+    linear-gradient(transparent, black 14%),
+    linear-gradient(
+      to right,
+      transparent,
+      black 10px,
+      black calc(100% - 10px),
+      transparent
+    );
+  mask-composite: intersect;
+}
+
+.movie-card-cloud-bank::before,
+.movie-card-cloud-bank::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  width: 99%;
+  height: 70%;
+  transform: rotate(var(--bank-angle));
+}
+
+.movie-card-cloud-bank::before {
+  --bank-angle: -72deg;
+  left: -43%;
+  bottom: 14%;
+  background-image: url('/images/sky/cloud-02.webp');
+}
+
+.movie-card-cloud-bank::after {
+  --bank-angle: 72deg;
+  right: -43%;
+  bottom: 12%;
+  background-image: url('/images/sky/cloud-03.webp');
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='paused']) {
+    .movie-card-cloud-bank {
+      transition: opacity var(--cloud-duration, 200ms) ease-out;
+    }
+
+    .movie-card-cloud-bank::before,
+    .movie-card-cloud-bank::after {
+      transition: transform var(--cloud-duration, 200ms) ease-out;
+    }
+
+    .movie-card-cloud-bank::before {
+      transform: translate(
+          calc(-1 * var(--cloud-spread, 8px)),
+          var(--cloud-spread, 8px)
+        )
+        rotate(var(--bank-angle));
+    }
+
+    .movie-card-cloud-bank::after {
+      transform: translate(var(--cloud-spread, 8px), var(--cloud-spread, 8px))
+        rotate(var(--bank-angle));
+    }
+
+    .movie-card-poster {
+      transform-origin: top center;
+      transform: var(
+        --poster-pose,
+        perspective(1000px) translate3d(0, 0, 0) rotateX(0deg)
+      );
+      transition: transform var(--cloud-duration, 200ms) ease-out;
+    }
   }
 }
 

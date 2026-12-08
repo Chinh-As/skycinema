@@ -4,14 +4,21 @@ import type { SkyMode } from '../../theme/sky-mode-context';
 type Placed = {
   top: string;
   left: string;
-  size: number;
+  size: number | string;
   delay: number;
   duration: number;
   wideOnly?: boolean;
 };
 
 const BALLOONS: (Placed & { color: string })[] = [
-  { top: '22%', left: '6%', size: 26, delay: 0, duration: 9, color: '#e9816b' },
+  {
+    top: '37%',
+    left: '3%',
+    size: 'clamp(32px, 4vw, 42px)',
+    delay: 0,
+    duration: 9,
+    color: '#e9816b',
+  },
   {
     top: '64%',
     left: '91%',
@@ -172,6 +179,12 @@ export function SkyObjects({ mode }: { mode: SkyMode }) {
 
   return (
     <>
+      <img
+        src="/images/sky/birds.webp"
+        alt=""
+        decoding="async"
+        className="sky-anim absolute bottom-[28%] left-[2%] w-[clamp(88px,10vw,152px)] opacity-70 motion-safe:animate-[sky-birds-glide_24s_ease-out_both]"
+      />
       {STARS.map((star) => (
         <span
           key={`${star.top}-${star.left}`}

@@ -20,7 +20,7 @@ export function MovieGrid({
   className?: string;
 }) {
   return (
-    <ul className={cn(MOVIE_GRID_CLASSES, className)}>
+    <ul className={cn(MOVIE_GRID_CLASSES, 'isolate', className)}>
       {movies.map((movie) => (
         <li key={movie.id} className="flex">
           <MovieCard movie={movie} linkState={linkState} className="w-full" />

@@ -82,7 +82,7 @@ export function SkyBackdrop({ quiet = false }: { quiet?: boolean }) {
           alt=""
           decoding="async"
           fetchPriority="low"
-          className="absolute inset-0 size-full scale-110 object-cover opacity-45 blur-2xl"
+          className="absolute inset-0 size-full scale-110 object-cover opacity-25 blur-2xl"
         />
       </picture>
       {!quiet && (
@@ -103,31 +103,32 @@ export function SkyBackdrop({ quiet = false }: { quiet?: boolean }) {
               className="sky-anim absolute top-[16%] -left-[18%] w-[70%] opacity-45 motion-safe:animate-[backdrop-drift_140s_ease-in-out_infinite_alternate] md:w-[40%]"
             />
           </ParallaxLayer>
-          <ParallaxLayer depth={200}>
-            <img
-              src="/images/sky/cloud-01.webp"
-              alt=""
-              decoding="async"
-              className="sky-anim absolute top-[62%] -right-[14%] w-[80%] -scale-x-100 opacity-35 motion-safe:animate-[backdrop-drift_180s_ease-in-out_infinite_alternate-reverse] md:w-[46%]"
-            />
-          </ParallaxLayer>
         </>
       )}
       <div
         className={cn(
-          'absolute inset-0 bg-page-veil',
-          quiet && 'bg-background/80',
+          'absolute inset-0',
+          quiet ? 'bg-background/80' : 'bg-page-veil',
         )}
       />
       {!quiet && (
         <>
           <div className="sky-light absolute inset-0" />
+          <ParallaxLayer depth={120}>
+            <img
+              src="/images/sky/cloud-03.webp"
+              alt=""
+              decoding="async"
+              className="sky-anim absolute top-[60%] -right-[27%] w-[65%] opacity-85 motion-safe:animate-[sky-cloud-near_80s_ease-in-out_infinite_alternate] md:-right-[9%] md:w-[36%]"
+            />
+          </ParallaxLayer>
           <ParallaxLayer depth={70}>
             <SkyObjects mode={mode} />
           </ParallaxLayer>
         </>
       )}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,transparent_55%,rgb(16_47_80/0.08)_100%)]" />
+      {!quiet && <div className="sky-reading-light absolute inset-0" />}
     </div>
   );
 }

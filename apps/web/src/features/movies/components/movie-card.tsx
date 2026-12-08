@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom';
-import { Sunlit } from '../../../components/sky/sunlit';
 import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Button } from '../../../components/ui/button';
 import { Skeleton } from '../../../components/ui/skeleton';
@@ -28,25 +27,19 @@ export function MovieCard({
   const nowShowing = movie.releaseState === 'now-showing';
 
   return (
-    <article
-      className={cn(
-        'group flex flex-col transition-transform duration-200 ease-out motion-safe:hover:-translate-y-1',
-        className,
-      )}
-    >
+    <article className={cn('movie-card flex flex-col', className)}>
       <Link
         to={detailPath}
         state={linkState}
         tabIndex={-1}
         aria-hidden="true"
-        className="block rounded-poster shadow-[0_14px_28px_-16px_rgb(16_47_80/0.6)] ring-1 ring-white/50 transition-shadow duration-300 group-hover:shadow-[0_24px_44px_-18px_rgb(21_87_129/0.55)]"
+        className="movie-card-clouds relative block rounded-poster"
       >
-        <Sunlit className="rounded-poster">
-          <Poster
-            movie={movie}
-            imageClassName="transition-transform duration-300 ease-out motion-safe:group-hover:scale-[1.03]"
-          />
-        </Sunlit>
+        <span className="movie-card-cloud-bank" />
+        <Poster
+          movie={movie}
+          className="movie-card-poster shadow-[0_14px_28px_-16px_rgb(16_47_80/0.6)] ring-1 ring-white/50"
+        />
       </Link>
       <Heading className="mt-3 text-sm leading-snug font-semibold md:text-base xl:text-xl">
         <Link
