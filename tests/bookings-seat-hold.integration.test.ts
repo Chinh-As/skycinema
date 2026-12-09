@@ -545,15 +545,14 @@ describe('PgBookingsRepository post-lock wall-clock checks', () => {
   });
 });
 
-// Live PostgreSQL 17 integration suite — mandatory in CI / REQUIRE_PG_TESTS=1, or whenever a real PG URL is set
-const pgUrl = process.env.CORE_TEST_DATABASE_URL || process.env.DATABASE_URL;
+// Live PostgreSQL 17 integration suite — strictly requires dedicated CORE_TEST_DATABASE_URL (never falls back to DATABASE_URL)
+const pgUrl = process.env.CORE_TEST_DATABASE_URL?.trim();
 const requirePgTests =
   process.env.REQUIRE_PG_TESTS === '1' ||
   process.env.REQUIRE_PG_TESTS === 'true' ||
   process.env.CI === 'true';
-const hasRealPgUrl =
-  Boolean(pgUrl) && !pgUrl!.includes('test:test@localhost:5432/test');
-const shouldRunPgSuite = requirePgTests || hasRealPgUrl;
+const hasDedicatedPgUrl = Boolean(pgUrl);
+const shouldRunPgSuite = requirePgTests || hasDedicatedPgUrl;
 
 describe.skipIf(!shouldRunPgSuite)(
   'Bookings Seat Hold (Live PostgreSQL 17 Integration)',
@@ -563,9 +562,9 @@ describe.skipIf(!shouldRunPgSuite)(
     let pgApp: ReturnType<typeof createApp> | null = null;
 
     beforeAll(async () => {
-      if (!hasRealPgUrl || !pgUrl) {
+      if (!pgUrl) {
         throw new Error(
-          'CORE_TEST_DATABASE_URL (or a non-dummy DATABASE_URL) is required when PostgreSQL integration tests are enabled.',
+          'CORE_TEST_DATABASE_URL is required when PostgreSQL integration tests are enabled (DATABASE_URL is intentionally ignored to protect dev databases).',
         );
       }
       pgDb = await createPgTestDb(pgUrl);

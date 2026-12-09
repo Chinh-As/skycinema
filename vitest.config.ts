@@ -5,9 +5,7 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     env: {
       NODE_ENV: 'test',
-      DATABASE_URL:
-        process.env.DATABASE_URL ||
-        'postgresql://test:test@localhost:5432/test',
+      DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
       LOG_LEVEL: 'silent',
     },
     coverage: {
