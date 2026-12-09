@@ -5,6 +5,7 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { healthSchema } from '@skycinema/contracts';
+import { registerCinemasOpenApi } from './modules/cinemas/cinemas.openapi';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
 registry.registerPath({
@@ -27,6 +28,7 @@ registry.registerPath({
     503: { description: 'Database unavailable' },
   },
 });
+registerCinemasOpenApi(registry);
 export const openapi = new OpenApiGeneratorV31(
   registry.definitions,
 ).generateDocument({
