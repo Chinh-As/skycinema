@@ -68,7 +68,7 @@ export class PgBookingsRepository implements BookingsRepository {
     actor: BookingActor | null,
   ): Promise<ShowtimeOccupancySnapshot> {
     const nowRes = await this.db.raw<{ rows: Array<{ server_now: Date }> }>(
-      'SELECT NOW() AS server_now',
+      'SELECT clock_timestamp() AS server_now',
     );
     const serverNow = new Date(nowRes.rows[0].server_now);
 
@@ -169,8 +169,21 @@ export class PgBookingsRepository implements BookingsRepository {
 
     try {
       return await this.db.transaction(async (trx) => {
+        // Lock holder key then each requested seat in sorted order to prevent deadlocks
+        const lockKeys = [
+          `${showtimeId}:holder:${actorKey(actor)}`,
+          ...seatIds.map((id) => `${showtimeId}:seat:${id}`),
+        ].sort();
+        for (const key of lockKeys) {
+          await trx.raw(
+            'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
+            [key],
+          );
+        }
+
+        // Read wall-clock time strictly AFTER lock acquisition so wait duration is accounted for
         const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
-          'SELECT NOW() AS server_now',
+          'SELECT clock_timestamp() AS server_now',
         );
         const serverNow = new Date(nowRes.rows[0].server_now);
 
@@ -186,16 +199,11 @@ export class PgBookingsRepository implements BookingsRepository {
         const expiresAt = new Date(
           Math.min(serverNow.getTime() + HOLD_DURATION_MS, cutoffMs),
         );
-
-        // Lock holder key then each requested seat in sorted order to prevent deadlocks
-        const lockKeys = [
-          `${showtimeId}:holder:${actorKey(actor)}`,
-          ...seatIds.map((id) => `${showtimeId}:seat:${id}`),
-        ].sort();
-        for (const key of lockKeys) {
-          await trx.raw(
-            'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
-            [key],
+        if (expiresAt.getTime() <= serverNow.getTime()) {
+          throw new BookingsError(
+            409,
+            'ONLINE_SALES_CLOSED',
+            'Suất chiếu đã ngừng bán vé trực tuyến (trong vòng 15 phút trước giờ chiếu).',
           );
         }
 
@@ -379,11 +387,6 @@ export class PgBookingsRepository implements BookingsRepository {
     actor: BookingActor | null,
   ): Promise<ReleaseHoldResult> {
     return this.db.transaction(async (trx) => {
-      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
-        'SELECT NOW() AS server_now',
-      );
-      const serverNow = new Date(nowRes.rows[0].server_now);
-
       const hold = await trx('seat_holds')
         .where('id', holdId)
         .forUpdate()
@@ -430,6 +433,12 @@ export class PgBookingsRepository implements BookingsRepository {
           status: hold.status as 'released' | 'expired',
         };
       }
+
+      // Read wall-clock time strictly AFTER acquiring the FOR UPDATE row lock
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
 
       const expiresAt = new Date(hold.expires_at);
       const nextStatus: 'released' | 'expired' =
