@@ -3,6 +3,20 @@ on: [push, pull_request]
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      core-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: sky_core
+          POSTGRES_USER: sky_core
+          POSTGRES_PASSWORD: ci_core_test_only
+        ports:
+          - 5541:5432
+        options: >-
+          --health-cmd="pg_isready -U sky_core -d sky_core"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -12,6 +26,9 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run test:coverage
+        env:
+          CORE_TEST_DATABASE_URL: postgresql://sky_core:ci_core_test_only@127.0.0.1:5541/sky_core
+          REQUIRE_PG_TESTS: '1'
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
       - uses: actions/upload-artifact@v4

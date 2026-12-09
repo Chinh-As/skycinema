@@ -364,9 +364,7 @@ export class InMemoryBookingsRepository implements BookingsRepository {
   }
 }
 
-export async function createPgTestDb(
-  connectionUrl: string,
-): Promise<Knex | null> {
+export async function createPgTestDb(connectionUrl: string): Promise<Knex> {
   const db = knexFactory({
     client: 'pg',
     connection: connectionUrl,
@@ -381,18 +379,24 @@ export async function createPgTestDb(
     },
   });
 
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
       db.raw('SELECT 1'),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('DB connection timeout')), 1500),
-      ),
+      new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(
+          () => reject(new Error('DB connection timeout')),
+          5000,
+        );
+      }),
     ]);
     await db.migrate.latest();
     return db;
-  } catch {
+  } catch (err) {
     await db.destroy().catch(() => undefined);
-    return null;
+    throw err;
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
   }
 }
 

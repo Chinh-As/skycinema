@@ -1,13 +1,20 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  buildAdminAudienceSummary,
   calculateCheckoutTotalVnd,
   calculateCombosSubtotalVnd,
   canCancelBooking,
+  clearLiveHoldHandoff,
+  isLiveHoldExpired,
   maskEmail,
   maskFullName,
+  readLiveHoldHandoff,
+  recipientSchema,
+  saveLiveHoldHandoff,
   validateTicketForCheckIn,
   type BookingRecord,
   type ComboItem,
+  type LiveHoldCheckoutHandoff,
 } from '../apps/web/src/features/bookings/bookings-logic';
 
 const sampleCombos: ComboItem[] = [
@@ -183,5 +190,147 @@ describe('bookings business logic', () => {
     );
     expect(missRes.ok).toBe(false);
     if (!missRes.ok) expect(missRes.reason).toBe('NOT_FOUND');
+  });
+
+  describe('LiveHoldCheckoutHandoff & AdminAudience helpers', () => {
+    beforeEach(() => {
+      const store = new Map<string, string>();
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          sessionStorage: {
+            getItem: (key: string) => store.get(key) ?? null,
+            setItem: (key: string, val: string) => {
+              store.set(key, val);
+            },
+            removeItem: (key: string) => {
+              store.delete(key);
+            },
+          },
+        },
+      });
+    });
+
+    it('persists, reads, clears, and checks expiry for LiveHoldCheckoutHandoff', () => {
+      const handoff: LiveHoldCheckoutHandoff = {
+        holdId: 'hold-uuid-01',
+        showtimeId: 'demo-showtime-01',
+        movieTitle: 'Đào, Phở và Piano',
+        ageRating: 'T13',
+        format: '2D Phụ đề',
+        cinemaName: 'SkyCinema Nguyễn Trãi',
+        roomName: 'Phòng 03',
+        startsAtIso: '2026-12-20T19:30:00+07:00',
+        seats: [
+          { id: 'seat-E5', code: 'E5', seatType: 'VIP', priceVnd: 95_000 },
+        ],
+        ticketSubtotalVnd: 95_000,
+        expiresAtIso: '2026-12-20T12:05:00.000Z',
+        serverTimeOffsetMs: 2_000,
+        source: 'live-hold',
+      };
+
+      saveLiveHoldHandoff(handoff);
+      expect(readLiveHoldHandoff('hold-uuid-01')).toEqual(handoff);
+      expect(readLiveHoldHandoff('other-hold')).toBeNull();
+
+      const beforeExpiryMs = Date.parse('2026-12-20T12:04:50.000Z');
+      expect(isLiveHoldExpired(handoff, beforeExpiryMs)).toBe(false);
+
+      const atServerExpiryMs = Date.parse('2026-12-20T12:04:58.000Z');
+      expect(isLiveHoldExpired(handoff, atServerExpiryMs)).toBe(true);
+
+      clearLiveHoldHandoff('hold-uuid-01');
+      expect(readLiveHoldHandoff('hold-uuid-01')).toBeNull();
+    });
+
+    it('builds AdminAudienceSummary with accurate attendance stats', () => {
+      const checkedInBooking: BookingRecord = {
+        ...baseBooking,
+        bookingId: 'b2',
+        bookingCode: 'SKC-20261220-2222',
+        ticketCode: 'TK-CHECKED',
+        checkInStatus: 'checked_in',
+        checkedInAtIso: '2026-12-20T19:00:00+07:00',
+      };
+      const cancelledBooking: BookingRecord = {
+        ...baseBooking,
+        bookingId: 'b3',
+        bookingCode: 'SKC-20261220-3333',
+        ticketCode: null,
+        status: 'cancelled',
+      };
+
+      const summary = buildAdminAudienceSummary('showtime-1', [
+        baseBooking,
+        checkedInBooking,
+        cancelledBooking,
+      ]);
+      expect(summary).not.toBeNull();
+      expect(summary?.totalTickets).toBe(2);
+      expect(summary?.checkedInCount).toBe(1);
+      expect(summary?.pendingCount).toBe(1);
+      expect(summary?.checkInRatePercent).toBe(50);
+      expect(summary?.attendees.map((a) => a.ticketCode)).toEqual([
+        'TK-9A4F-7C2E',
+        'TK-CHECKED',
+      ]);
+    });
+  });
+
+  describe('recipientSchema validation', () => {
+    it('accepts valid Vietnamese recipient details with 0 or +84 phone prefix', () => {
+      expect(
+        recipientSchema.safeParse({
+          fullName: 'Nguyễn Anh Thái',
+          email: 'khachhang@skycinema.vn',
+          phone: '0901234567',
+        }).success,
+      ).toBe(true);
+
+      expect(
+        recipientSchema.safeParse({
+          fullName: '  Nguyễn Anh Thái  ',
+          email: 'khachhang@skycinema.vn',
+          phone: '+84901234567',
+        }).success,
+      ).toBe(true);
+    });
+
+    it('rejects empty name, invalid email, and malformed phone with Vietnamese errors', () => {
+      const invalidName = recipientSchema.safeParse({
+        fullName: 'A',
+        email: 'khachhang@skycinema.vn',
+        phone: '0901234567',
+      });
+      expect(invalidName.success).toBe(false);
+      if (!invalidName.success) {
+        expect(invalidName.error.issues[0]?.message).toContain(
+          'tối thiểu 2 ký tự',
+        );
+      }
+
+      const invalidEmail = recipientSchema.safeParse({
+        fullName: 'Nguyễn Anh Thái',
+        email: 'not-an-email',
+        phone: '0901234567',
+      });
+      expect(invalidEmail.success).toBe(false);
+      if (!invalidEmail.success) {
+        expect(invalidEmail.error.issues[0]?.message).toContain('email');
+      }
+
+      const invalidPhone = recipientSchema.safeParse({
+        fullName: 'Nguyễn Anh Thái',
+        email: 'khachhang@skycinema.vn',
+        phone: '12345',
+      });
+      expect(invalidPhone.success).toBe(false);
+      if (!invalidPhone.success) {
+        expect(invalidPhone.error.issues[0]?.message).toContain(
+          'Số điện thoại',
+        );
+      }
+    });
   });
 });

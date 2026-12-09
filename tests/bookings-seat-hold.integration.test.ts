@@ -431,259 +431,390 @@ describe('Bookings Seat Hold API & Concurrency/Expiration (In-Memory Repository)
   });
 });
 
-// Optional live PostgreSQL 17 integration suite — runs automatically when core-db is reachable
-const pgUrl = process.env.CORE_TEST_DATABASE_URL || process.env.DATABASE_URL;
-const canAttemptPg =
-  Boolean(pgUrl) && !pgUrl?.includes('test:test@localhost:5432/test');
+describe('PgBookingsRepository post-lock wall-clock checks', () => {
+  it('acquires advisory locks before reading clock_timestamp() and rejects when post-lock time crosses online sales cutoff', async () => {
+    const events: string[] = [];
+    const postLockNow = new Date('2026-12-20T19:15:00.000Z');
+    const startsAt = new Date('2026-12-20T19:30:00.000Z'); // cutoff = 19:15:00Z -> expired after lock
 
-describe('Bookings Seat Hold (Live PostgreSQL 17 Integration)', () => {
-  let pgDb: Knex | null = null;
-  let pgApp: ReturnType<typeof createApp> | null = null;
+    const mockTrx = {
+      raw: async (sql: string) => {
+        if (sql.includes('pg_advisory_xact_lock')) {
+          events.push('lock');
+          return { rows: [] };
+        }
+        if (sql.includes('clock_timestamp()')) {
+          events.push('clock_timestamp');
+          return { rows: [{ server_now: postLockNow }] };
+        }
+        throw new Error(`Unexpected SQL: ${sql}`);
+      },
+    };
+    const mockDb = {
+      transaction: async <T>(fn: (trx: typeof mockTrx) => Promise<T>) =>
+        fn(mockTrx),
+    } as unknown as Knex;
 
-  beforeAll(async () => {
-    if (!canAttemptPg || !pgUrl) return;
-    pgDb = await createPgTestDb(pgUrl);
-    if (pgDb) {
-      pgApp = createApp({
-        bookingsRepository: new PgBookingsRepository(pgDb),
-        seatLayoutProvider: new SeededSeatLayoutProvider(),
-      });
-    }
-  });
-
-  const cleanupTestHolds = async () => {
-    if (!pgDb) return;
-    await pgDb('seat_holds')
-      .whereNotExists(function () {
-        this.select(1)
-          .from('bookings')
-          .whereRaw('bookings.seat_hold_id = seat_holds.id');
-      })
-      .del();
-  };
-
-  beforeEach(cleanupTestHolds);
-  afterEach(cleanupTestHolds);
-
-  afterAll(async () => {
-    if (pgDb) {
-      await pgDb.destroy();
-    }
-  });
-
-  it('runs concurrency Promise.all and zero-latency expiration against live PostgreSQL when available', async (ctx) => {
-    if (!pgDb || !pgApp) {
-      ctx.skip();
-      return;
-    }
-
-    const rA = await request(pgApp).get(
-      '/api/v1/showtimes/demo-showtime-01/seats',
-    );
-    const rB = await request(pgApp).get(
-      '/api/v1/showtimes/demo-showtime-01/seats',
-    );
-    const cookieA = extractGuestCookie(rA);
-    const cookieB = extractGuestCookie(rB);
-
-    const [c1, c2] = await Promise.all([
-      request(pgApp)
-        .post('/api/v1/showtimes/demo-showtime-01/holds')
-        .set('Cookie', cookieA)
-        .send({ seatIds: ['seat-E5', 'seat-E6'] }),
-      request(pgApp)
-        .post('/api/v1/showtimes/demo-showtime-01/holds')
-        .set('Cookie', cookieB)
-        .send({ seatIds: ['seat-E6', 'seat-E7'] }),
-    ]);
-
-    expect([c1.status, c2.status].sort()).toEqual([201, 409]);
-    const winner = c1.status === 201 ? c1 : c2;
-    const winnerHoldId = createSeatHoldResponseSchema.parse(winner.body).data
-      .holdId;
-
-    const activeCountRow = await pgDb('seat_hold_items')
-      .where({
-        showtime_id: 'demo-showtime-01',
-        seat_id: 'seat-E6',
-        is_active: true,
-      })
-      .count<{ count: string }[]>('* as count');
-    expect(Number(activeCountRow[0].count)).toBe(1);
-
-    await expireHoldForTestInPg(pgDb, winnerHoldId);
-
-    const afterExp = await request(pgApp).get(
-      '/api/v1/showtimes/demo-showtime-01/seats',
-    );
-    expect(
-      showtimeSeatsResponseSchema
-        .parse(afterExp.body)
-        .data.seats.find((s) => s.id === 'seat-E6')?.status,
-    ).toBe('available');
-
-    const retryHold = await request(pgApp)
-      .post('/api/v1/showtimes/demo-showtime-01/holds')
-      .set('Cookie', extractGuestCookie(afterExp))
-      .send({ seatIds: ['seat-E6'] });
-    expect(retryHold.status).toBe(201);
-  });
-
-  it('covers DELETE /api/v1/holds/:holdId (200 owner, 200 idempotent, 403 non-owner, 404 missing, 409 converted) against live PostgreSQL', async (ctx) => {
-    if (!pgDb || !pgApp) {
-      ctx.skip();
-      return;
-    }
-
-    const rA = await request(pgApp).get(
-      '/api/v1/showtimes/demo-showtime-01/seats',
-    );
-    const rB = await request(pgApp).get(
-      '/api/v1/showtimes/demo-showtime-01/seats',
-    );
-    const cookieA = extractGuestCookie(rA);
-    const cookieB = extractGuestCookie(rB);
-
-    const holdA = await request(pgApp)
-      .post('/api/v1/showtimes/demo-showtime-01/holds')
-      .set('Cookie', cookieA)
-      .send({ seatIds: ['seat-E5'] });
-    expect(holdA.status).toBe(201);
-    const holdAId = createSeatHoldResponseSchema.parse(holdA.body).data.holdId;
-
-    // Non-owner -> 403 HOLD_FORBIDDEN
-    const forbidden = await request(pgApp)
-      .delete(`/api/v1/holds/${holdAId}`)
-      .set('Cookie', cookieB);
-    expect(forbidden.status).toBe(403);
-    expect(errorSchema.parse(forbidden.body).error.code).toBe('HOLD_FORBIDDEN');
-
-    // Owner -> 200 released, seat-E5 active count drops to 0
-    const released1 = await request(pgApp)
-      .delete(`/api/v1/holds/${holdAId}`)
-      .set('Cookie', cookieA);
-    expect(released1.status).toBe(200);
-    expect(
-      releaseSeatHoldResponseSchema.parse(released1.body).data.status,
-    ).toBe('released');
-
-    const countAfterRelease = await pgDb('seat_hold_items')
-      .where({
-        showtime_id: 'demo-showtime-01',
-        seat_id: 'seat-E5',
-        is_active: true,
-      })
-      .count<{ count: string }[]>('* as count');
-    expect(Number(countAfterRelease[0].count)).toBe(0);
-
-    // Owner repeat -> idempotent 200 released
-    const released2 = await request(pgApp)
-      .delete(`/api/v1/holds/${holdAId}`)
-      .set('Cookie', cookieA);
-    expect(released2.status).toBe(200);
-    expect(
-      releaseSeatHoldResponseSchema.parse(released2.body).data.status,
-    ).toBe('released');
-
-    // Missing UUID -> 404 HOLD_NOT_FOUND
-    const missing = await request(pgApp)
-      .delete(`/api/v1/holds/${randomUUID()}`)
-      .set('Cookie', cookieA);
-    expect(missing.status).toBe(404);
-    expect(errorSchema.parse(missing.body).error.code).toBe('HOLD_NOT_FOUND');
-
-    // Converted hold -> 409 HOLD_ALREADY_CLOSED
-    const holdConv = await request(pgApp)
-      .post('/api/v1/showtimes/demo-showtime-01/holds')
-      .set('Cookie', cookieA)
-      .send({ seatIds: ['seat-E7'] });
-    expect(holdConv.status).toBe(201);
-    const holdConvId = createSeatHoldResponseSchema.parse(holdConv.body).data
-      .holdId;
-
-    await pgDb('seat_holds').where({ id: holdConvId }).update({
-      status: 'converted',
-      converted_at: pgDb.fn.now(),
+    const pgRepo = new PgBookingsRepository(mockDb);
+    await expect(
+      pgRepo.createOrReplaceHoldAtomic({
+        showtimeId: 'st-lock-test',
+        startsAt,
+        actor: {
+          holderType: 'guest',
+          userId: null,
+          guestSessionHash: 'hash-1',
+        },
+        seats: [
+          {
+            id: 'seat-A1',
+            code: 'A1',
+            row: 'A',
+            col: 1,
+            type: 'standard',
+            priceVnd: 75_000,
+            seatCount: 1,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'ONLINE_SALES_CLOSED',
     });
-    await pgDb('seat_hold_items')
-      .where({ hold_id: holdConvId })
-      .update({ is_active: false });
 
-    const convertedDelete = await request(pgApp)
-      .delete(`/api/v1/holds/${holdConvId}`)
-      .set('Cookie', cookieA);
-    expect(convertedDelete.status).toBe(409);
-    expect(errorSchema.parse(convertedDelete.body).error.code).toBe(
-      'HOLD_ALREADY_CLOSED',
-    );
+    expect(events).toEqual(['lock', 'lock', 'clock_timestamp']);
   });
 
-  it('covers same-holder atomic replacement and conflict rollback (T020) against live PostgreSQL', async (ctx) => {
-    if (!pgDb || !pgApp) {
-      ctx.skip();
-      return;
-    }
+  it('acquires FOR UPDATE lock before reading clock_timestamp() in releaseHold and marks status as expired when past hold expiry', async () => {
+    const events: string[] = [];
+    const updates: Array<Record<string, unknown>> = [];
+    const holdExpiresAt = new Date('2026-12-20T19:05:00.000Z');
+    const postLockNow = new Date('2026-12-20T19:05:00.500Z'); // waited past expiry while waiting for row lock
 
-    const rA = await request(pgApp).get(
-      '/api/v1/showtimes/demo-showtime-01/seats',
+    const mockTrxFn = Object.assign(
+      (table: string) => {
+        const builder = {
+          where: () => builder,
+          andWhere: () => builder,
+          forUpdate: () => {
+            events.push(`forUpdate:${table}`);
+            return builder;
+          },
+          first: async () => ({
+            id: 'hold-1',
+            holder_type: 'guest',
+            user_id: null,
+            guest_session_hash: 'hash-1',
+            status: 'active',
+            expires_at: holdExpiresAt.toISOString(),
+            released_at: null,
+          }),
+          update: async (payload: Record<string, unknown>) => {
+            updates.push(payload);
+            return 1;
+          },
+        };
+        return builder;
+      },
+      {
+        raw: async (sql: string) => {
+          if (sql.includes('clock_timestamp()')) {
+            events.push('clock_timestamp');
+            return { rows: [{ server_now: postLockNow }] };
+          }
+          throw new Error(`Unexpected SQL: ${sql}`);
+        },
+      },
     );
-    const rB = await request(pgApp).get(
-      '/api/v1/showtimes/demo-showtime-01/seats',
-    );
-    const cookieA = extractGuestCookie(rA);
-    const cookieB = extractGuestCookie(rB);
 
-    const holdA1 = await request(pgApp)
-      .post('/api/v1/showtimes/demo-showtime-01/holds')
-      .set('Cookie', cookieA)
-      .send({ seatIds: ['seat-A1'] });
-    expect(holdA1.status).toBe(201);
+    const mockDb = {
+      transaction: async <T>(fn: (trx: typeof mockTrxFn) => Promise<T>) =>
+        fn(mockTrxFn),
+    } as unknown as Knex;
 
-    // Valid replacement: seat-A1 released (0 active), seat-A2 held (1 active)
-    const holdA2 = await request(pgApp)
-      .post('/api/v1/showtimes/demo-showtime-01/holds')
-      .set('Cookie', cookieA)
-      .send({ seatIds: ['seat-A2'] });
-    expect(holdA2.status).toBe(201);
+    const pgRepo = new PgBookingsRepository(mockDb);
+    const res = await pgRepo.releaseHold('hold-1', {
+      holderType: 'guest',
+      userId: null,
+      guestSessionHash: 'hash-1',
+    });
 
-    const a1Active = await pgDb('seat_hold_items')
-      .where({
-        showtime_id: 'demo-showtime-01',
-        seat_id: 'seat-A1',
-        is_active: true,
-      })
-      .count<{ count: string }[]>('* as count');
-    const a2Active = await pgDb('seat_hold_items')
-      .where({
-        showtime_id: 'demo-showtime-01',
-        seat_id: 'seat-A2',
-        is_active: true,
-      })
-      .count<{ count: string }[]>('* as count');
-    expect(Number(a1Active[0].count)).toBe(0);
-    expect(Number(a2Active[0].count)).toBe(1);
-
-    // Actor B holds seat-E5
-    const holdB = await request(pgApp)
-      .post('/api/v1/showtimes/demo-showtime-01/holds')
-      .set('Cookie', cookieB)
-      .send({ seatIds: ['seat-E5'] });
-    expect(holdB.status).toBe(201);
-
-    // Actor A tries switching to seat-E5 -> 409 AND transaction rollback keeps seat-A2 intact
-    const conflictSwitch = await request(pgApp)
-      .post('/api/v1/showtimes/demo-showtime-01/holds')
-      .set('Cookie', cookieA)
-      .send({ seatIds: ['seat-E5'] });
-    expect(conflictSwitch.status).toBe(409);
-
-    const a2StillActive = await pgDb('seat_hold_items')
-      .where({
-        showtime_id: 'demo-showtime-01',
-        seat_id: 'seat-A2',
-        is_active: true,
-      })
-      .count<{ count: string }[]>('* as count');
-    expect(Number(a2StillActive[0].count)).toBe(1);
+    expect(events).toEqual(['forUpdate:seat_holds', 'clock_timestamp']);
+    expect(res.status).toBe('expired');
+    expect(updates[0]).toMatchObject({ status: 'expired' });
   });
 });
+
+// Live PostgreSQL 17 integration suite — mandatory in CI / REQUIRE_PG_TESTS=1, or whenever a real PG URL is set
+const pgUrl = process.env.CORE_TEST_DATABASE_URL || process.env.DATABASE_URL;
+const requirePgTests =
+  process.env.REQUIRE_PG_TESTS === '1' ||
+  process.env.REQUIRE_PG_TESTS === 'true' ||
+  process.env.CI === 'true';
+const hasRealPgUrl =
+  Boolean(pgUrl) && !pgUrl!.includes('test:test@localhost:5432/test');
+const shouldRunPgSuite = requirePgTests || hasRealPgUrl;
+
+describe.skipIf(!shouldRunPgSuite)(
+  'Bookings Seat Hold (Live PostgreSQL 17 Integration)',
+  () => {
+    const pgTestShowtimeId = `pg-test-showtime-${randomUUID()}`;
+    let pgDb: Knex | null = null;
+    let pgApp: ReturnType<typeof createApp> | null = null;
+
+    beforeAll(async () => {
+      if (!hasRealPgUrl || !pgUrl) {
+        throw new Error(
+          'CORE_TEST_DATABASE_URL (or a non-dummy DATABASE_URL) is required when PostgreSQL integration tests are enabled.',
+        );
+      }
+      pgDb = await createPgTestDb(pgUrl);
+      const baseProvided =
+        await new SeededSeatLayoutProvider().getShowtimeLayout(
+          'demo-showtime-01',
+        );
+      if (!baseProvided) {
+        throw new Error('Missing seeded template layout demo-showtime-01');
+      }
+      const isolatedLayout: ShowtimeLayout = {
+        ...baseProvided.layout,
+        showtimeId: pgTestShowtimeId,
+        startsAtIso: new Date(Date.now() + 2 * 60 * 60_000).toISOString(),
+      };
+      pgApp = createApp({
+        bookingsRepository: new PgBookingsRepository(pgDb),
+        seatLayoutProvider: new SeededSeatLayoutProvider([isolatedLayout]),
+      });
+    });
+
+    const cleanupTestHolds = async () => {
+      if (!pgDb) return;
+      await pgDb('seat_holds').where('showtime_id', pgTestShowtimeId).del();
+    };
+
+    beforeEach(cleanupTestHolds);
+    afterEach(cleanupTestHolds);
+
+    afterAll(async () => {
+      if (pgDb) {
+        await pgDb.destroy();
+      }
+    });
+
+    it('runs concurrency Promise.all and zero-latency expiration against live PostgreSQL when available', async () => {
+      if (!pgDb || !pgApp) {
+        throw new Error('PostgreSQL test app was not initialized');
+      }
+
+      const rA = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const rB = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const cookieA = extractGuestCookie(rA);
+      const cookieB = extractGuestCookie(rB);
+
+      const [c1, c2] = await Promise.all([
+        request(pgApp)
+          .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+          .set('Cookie', cookieA)
+          .send({ seatIds: ['seat-E5', 'seat-E6'] }),
+        request(pgApp)
+          .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+          .set('Cookie', cookieB)
+          .send({ seatIds: ['seat-E6', 'seat-E7'] }),
+      ]);
+
+      expect([c1.status, c2.status].sort()).toEqual([201, 409]);
+      const winner = c1.status === 201 ? c1 : c2;
+      const winnerHoldId = createSeatHoldResponseSchema.parse(winner.body).data
+        .holdId;
+
+      const activeCountRow = await pgDb('seat_hold_items')
+        .where({
+          showtime_id: pgTestShowtimeId,
+          seat_id: 'seat-E6',
+          is_active: true,
+        })
+        .count<{ count: string }[]>('* as count');
+      expect(Number(activeCountRow[0].count)).toBe(1);
+
+      await expireHoldForTestInPg(pgDb, winnerHoldId);
+
+      const afterExp = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      expect(
+        showtimeSeatsResponseSchema
+          .parse(afterExp.body)
+          .data.seats.find((s) => s.id === 'seat-E6')?.status,
+      ).toBe('available');
+
+      const retryHold = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', extractGuestCookie(afterExp))
+        .send({ seatIds: ['seat-E6'] });
+      expect(retryHold.status).toBe(201);
+    });
+
+    it('covers DELETE /api/v1/holds/:holdId (200 owner, 200 idempotent, 403 non-owner, 404 missing, 409 converted) against live PostgreSQL', async () => {
+      if (!pgDb || !pgApp) {
+        throw new Error('PostgreSQL test app was not initialized');
+      }
+
+      const rA = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const rB = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const cookieA = extractGuestCookie(rA);
+      const cookieB = extractGuestCookie(rB);
+
+      const holdA = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieA)
+        .send({ seatIds: ['seat-E5'] });
+      expect(holdA.status).toBe(201);
+      const holdAId = createSeatHoldResponseSchema.parse(holdA.body).data
+        .holdId;
+
+      // Non-owner -> 403 HOLD_FORBIDDEN
+      const forbidden = await request(pgApp)
+        .delete(`/api/v1/holds/${holdAId}`)
+        .set('Cookie', cookieB);
+      expect(forbidden.status).toBe(403);
+      expect(errorSchema.parse(forbidden.body).error.code).toBe(
+        'HOLD_FORBIDDEN',
+      );
+
+      // Owner -> 200 released, seat-E5 active count drops to 0
+      const released1 = await request(pgApp)
+        .delete(`/api/v1/holds/${holdAId}`)
+        .set('Cookie', cookieA);
+      expect(released1.status).toBe(200);
+      expect(
+        releaseSeatHoldResponseSchema.parse(released1.body).data.status,
+      ).toBe('released');
+
+      const countAfterRelease = await pgDb('seat_hold_items')
+        .where({
+          showtime_id: pgTestShowtimeId,
+          seat_id: 'seat-E5',
+          is_active: true,
+        })
+        .count<{ count: string }[]>('* as count');
+      expect(Number(countAfterRelease[0].count)).toBe(0);
+
+      // Owner repeat -> idempotent 200 released
+      const released2 = await request(pgApp)
+        .delete(`/api/v1/holds/${holdAId}`)
+        .set('Cookie', cookieA);
+      expect(released2.status).toBe(200);
+      expect(
+        releaseSeatHoldResponseSchema.parse(released2.body).data.status,
+      ).toBe('released');
+
+      // Missing UUID -> 404 HOLD_NOT_FOUND
+      const missing = await request(pgApp)
+        .delete(`/api/v1/holds/${randomUUID()}`)
+        .set('Cookie', cookieA);
+      expect(missing.status).toBe(404);
+      expect(errorSchema.parse(missing.body).error.code).toBe('HOLD_NOT_FOUND');
+
+      // Converted hold -> 409 HOLD_ALREADY_CLOSED
+      const holdConv = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieA)
+        .send({ seatIds: ['seat-E7'] });
+      expect(holdConv.status).toBe(201);
+      const holdConvId = createSeatHoldResponseSchema.parse(holdConv.body).data
+        .holdId;
+
+      await pgDb('seat_holds').where({ id: holdConvId }).update({
+        status: 'converted',
+        converted_at: pgDb.fn.now(),
+      });
+      await pgDb('seat_hold_items')
+        .where({ hold_id: holdConvId })
+        .update({ is_active: false });
+
+      const convertedDelete = await request(pgApp)
+        .delete(`/api/v1/holds/${holdConvId}`)
+        .set('Cookie', cookieA);
+      expect(convertedDelete.status).toBe(409);
+      expect(errorSchema.parse(convertedDelete.body).error.code).toBe(
+        'HOLD_ALREADY_CLOSED',
+      );
+    });
+
+    it('covers same-holder atomic replacement and conflict rollback (T020) against live PostgreSQL', async () => {
+      if (!pgDb || !pgApp) {
+        throw new Error('PostgreSQL test app was not initialized');
+      }
+
+      const rA = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const rB = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const cookieA = extractGuestCookie(rA);
+      const cookieB = extractGuestCookie(rB);
+
+      const holdA1 = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieA)
+        .send({ seatIds: ['seat-A1'] });
+      expect(holdA1.status).toBe(201);
+
+      // Valid replacement: seat-A1 released (0 active), seat-A2 held (1 active)
+      const holdA2 = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieA)
+        .send({ seatIds: ['seat-A2'] });
+      expect(holdA2.status).toBe(201);
+
+      const a1Active = await pgDb('seat_hold_items')
+        .where({
+          showtime_id: pgTestShowtimeId,
+          seat_id: 'seat-A1',
+          is_active: true,
+        })
+        .count<{ count: string }[]>('* as count');
+      const a2Active = await pgDb('seat_hold_items')
+        .where({
+          showtime_id: pgTestShowtimeId,
+          seat_id: 'seat-A2',
+          is_active: true,
+        })
+        .count<{ count: string }[]>('* as count');
+      expect(Number(a1Active[0].count)).toBe(0);
+      expect(Number(a2Active[0].count)).toBe(1);
+
+      // Actor B holds seat-E5
+      const holdB = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieB)
+        .send({ seatIds: ['seat-E5'] });
+      expect(holdB.status).toBe(201);
+
+      // Actor A tries switching to seat-E5 -> 409 AND transaction rollback keeps seat-A2 intact
+      const conflictSwitch = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieA)
+        .send({ seatIds: ['seat-E5'] });
+      expect(conflictSwitch.status).toBe(409);
+
+      const a2StillActive = await pgDb('seat_hold_items')
+        .where({
+          showtime_id: pgTestShowtimeId,
+          seat_id: 'seat-A2',
+          is_active: true,
+        })
+        .count<{ count: string }[]>('* as count');
+      expect(Number(a2StillActive[0].count)).toBe(1);
+    });
+  },
+);
