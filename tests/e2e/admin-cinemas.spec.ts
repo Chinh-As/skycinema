@@ -64,4 +64,26 @@ test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => 
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
   }
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  const header = page.getByRole('banner');
+  const logo = header.getByRole('link', { name: 'SkyCinema, về trang khách' });
+  await expect(logo).toBeVisible();
+  const menu = header.getByRole('button', { name: 'Mở menu quản trị' });
+  await menu.click();
+  const drawer = page.getByRole('dialog', { name: 'Menu quản trị' });
+  await expect(
+    drawer.getByRole('link', { name: 'Rạp', exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole('group', { name: 'Chế độ trời' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+
+  await logo.click();
+  await expect(page).toHaveURL((url) => url.pathname === '/');
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'SkyCinema' }),
+  ).toBeVisible();
 });

@@ -1,4 +1,3 @@
-import { SkyBackdrop } from '../components/sky/sky-backdrop';
 import { Menu } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -9,6 +8,10 @@ import {
   useMatches,
 } from 'react-router-dom';
 import { getHandle } from '../app/route-handle';
+import { Logo } from '../components/brand/logo';
+import { MotionToggle } from '../components/sky/motion-toggle';
+import { SkyBackdrop } from '../components/sky/sky-backdrop';
+import { SkyModeOptions } from '../components/sky/sky-mode-options';
 import { Drawer } from '../components/ui/drawer';
 import { AccountAvatar } from './parts/account-menu';
 import { AdminNav, findAdminNav } from './parts/admin-nav';
@@ -51,13 +54,21 @@ function AdminBreadcrumb() {
   );
 }
 
+function AdminAccountSummary() {
+  return (
+    <div className="flex items-center gap-3">
+      <AccountAvatar initials="QT" />
+      <span className="grid leading-tight">
+        <span className="text-sm font-semibold">Quản trị viên</span>
+        <span className="text-xs text-muted-foreground">Tài khoản mẫu</span>
+      </span>
+    </div>
+  );
+}
+
 export function AdminLayout() {
   const location = useLocation();
-  const matches = useMatches();
   const [menuOpen, setMenuOpen] = useState(false);
-  const nav = findAdminNav(location.pathname);
-  const shortTitle =
-    nav?.item.label ?? getHandle(matches.at(-1))?.title ?? 'Quản trị';
 
   return (
     <div className="relative isolate min-h-dvh text-foreground lg:grid lg:grid-cols-[212px_minmax(0,1fr)]">
@@ -75,33 +86,32 @@ export function AdminLayout() {
       </aside>
 
       <div className="flex min-h-dvh min-w-0 flex-col">
-        <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur">
-          <div className="flex h-[72px] items-center gap-3 px-4 md:px-8">
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              aria-label="Mở menu quản trị"
-              aria-expanded={menuOpen}
-              className="-ml-2 inline-flex size-11 items-center justify-center rounded-control transition-colors hover:bg-accent lg:hidden"
-            >
-              <Menu aria-hidden="true" className="size-6" />
-            </button>
-            <p className="text-lg font-semibold lg:hidden">{shortTitle}</p>
+        <header className="sticky top-0 z-30">
+          <div className="surface-dark border-b border-white/15 bg-linear-to-b from-navy to-primary-hover text-white lg:hidden">
+            <div className="page-container flex h-[72px] items-center justify-between gap-3">
+              <Link
+                to="/"
+                aria-label="SkyCinema, về trang khách"
+                className="inline-flex min-h-11 items-center rounded-control"
+              >
+                <Logo />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(true)}
+                aria-label="Mở menu quản trị"
+                aria-expanded={menuOpen}
+                className="-mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-white/10"
+              >
+                <Menu aria-hidden="true" className="size-6" />
+              </button>
+            </div>
+          </div>
+          <div className="hidden h-[72px] items-center gap-3 border-b border-border bg-card/95 px-8 backdrop-blur lg:flex">
             <AdminBreadcrumb />
             <div className="ml-auto flex items-center gap-2">
               <SkyModeMenu />
-              <div className="flex items-center gap-3">
-                <AccountAvatar initials="QT" />
-                <span className="grid leading-tight">
-                  <span className="text-sm font-semibold">
-                    <span className="sm:hidden">Quản trị</span>
-                    <span className="hidden sm:inline">Quản trị viên</span>
-                  </span>
-                  <span className="hidden text-xs text-muted-foreground sm:block">
-                    Tài khoản mẫu
-                  </span>
-                </span>
-              </div>
+              <AdminAccountSummary />
             </div>
           </div>
         </header>
@@ -127,9 +137,20 @@ export function AdminLayout() {
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         title="Menu quản trị"
-        side="left"
+        side="right"
       >
-        <AdminNav tone="light" onNavigate={() => setMenuOpen(false)} />
+        <div className="grid gap-6">
+          <AdminNav tone="light" onNavigate={() => setMenuOpen(false)} />
+          <div className="grid gap-3 border-t border-border pt-4">
+            <SkyModeOptions
+              legend="Chế độ trời"
+              legendHidden={false}
+              legendClassName="font-display text-2xl"
+            />
+            <MotionToggle />
+            <AdminAccountSummary />
+          </div>
+        </div>
       </Drawer>
       <ScrollRestoration getKey={(entry) => entry.pathname} />
     </div>
