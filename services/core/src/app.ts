@@ -10,7 +10,17 @@ import swaggerUi from 'swagger-ui-express';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
-export function createApp() {
+import {
+  createAuthRouter,
+  createKnexAuthRepository,
+  type AuthRepository,
+} from './modules/auth';
+
+export type CreateAppOptions = {
+  authRepository?: AuthRepository;
+};
+
+export function createApp(options: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -73,7 +83,8 @@ export function createApp() {
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
-  // Mount feature routers here. No authentication or business features are implemented yet.
+  const authRepository = options.authRepository ?? createKnexAuthRepository(db);
+  app.use('/api/v1/auth', createAuthRouter(authRepository));
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },

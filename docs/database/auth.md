@@ -228,7 +228,8 @@ _(Lưu ý: các cột `token_hash` trong `refresh_tokens` và `user_action_token
 
 ### 5.3. Quy tắc nghiệp vụ & Bảo mật
 
-- **Thời hạn & cơ chế token:**
+- **Thời hạn & cơ chế mật khẩu / token:**
+  - Mật khẩu kiểm tra tối thiểu 8 ký tự và **tối đa 72 byte UTF-8** (đúng giới hạn đầu vào của `bcrypt`, tránh cắt âm thầm với ký tự Unicode đa byte).
   - Access Token (JWT ký `HS256` bằng `jose`): **15 phút**, truyền qua header `Authorization: Bearer <token>`, không lưu trong DB.
   - Refresh Token: **7 ngày**, lưu trong cookie `HttpOnly; Secure (production); SameSite=Strict; Path=/api/v1/auth`, DB chỉ lưu `SHA-256(token)`.
   - Email Verification Token: **24 giờ**; Password Reset Token: **30 phút**. Mỗi lần cấp mới sẽ đặt `revoked_at = NOW()` cho các token cùng `purpose` chưa dùng trước đó.
@@ -258,7 +259,8 @@ _(Lưu ý: các cột `token_hash` trong `refresh_tokens` và `user_action_token
 ## 7. Migration và seed
 
 - **Migration Tuần 1 (đã tạo):** [202612040001_auth_schema.cjs](../../services/core/migrations/202612040001_auth_schema.cjs) — tạo 5 bảng bắt buộc (`roles`, `users`, `user_cinema_assignments`, `refresh_tokens`, `user_action_tokens`) kèm các ràng buộc và index ở Mục 5.
-- **Seed Tuần 1 (đã tạo, idempotent):** [002_auth_demo.cjs](../../services/core/seeds/002_auth_demo.cjs) — seed 4 vai trò và 4 tài khoản demo (`admin@skycinema.demo`, `manager@skycinema.demo`, `staff@skycinema.demo`, `customer@skycinema.demo`) cùng bản ghi phân công cụm rạp mẫu cho `manager` và `staff`.
+- **Seed Tuần 1 (đã tạo, không ghi đè):** [002_auth_demo.cjs](../../services/core/seeds/002_auth_demo.cjs) — chỉ thêm các vai trò/tài khoản demo (`admin@skycinema.demo`, `manager@skycinema.demo`, `staff@skycinema.demo`, `customer@skycinema.demo`) khi chưa tồn tại để không làm mất mật khẩu/vai trò/trạng thái khóa khi backend tự chạy seed lúc khởi động.
+- **Script reset demo tách riêng:** [reset-auth-demo.cjs](../../services/core/scripts/reset-auth-demo.cjs) (`npm run db:reset-demo -w @skycinema/core`) dùng khi cần khôi phục chủ động 4 tài khoản demo về trạng thái ban đầu.
 - **Phần để lại tuần sau:**
   - Migration bổ sung FK `user_cinema_assignments.cinema_id -> cinemas(id)` thực hiện sau khi mô-đun `cinemas` có migration bảng `cinemas`.
   - Migration tạo bảng `user_oauth_accounts` thực hiện ở **Tuần 4** cùng tính năng mở rộng Google Login.

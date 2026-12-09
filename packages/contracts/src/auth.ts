@@ -12,6 +12,12 @@ export const USER_STATUSES = [
 export const userStatusSchema = z.enum(USER_STATUSES);
 export type UserStatus = z.infer<typeof userStatusSchema>;
 
+export const MAX_PASSWORD_BYTES = 72;
+
+export function getUtf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
 export const emailSchema = z
   .string()
   .trim()
@@ -22,7 +28,10 @@ export const emailSchema = z
 export const passwordSchema = z
   .string()
   .min(8, 'Mật khẩu phải có ít nhất 8 ký tự')
-  .max(72, 'Mật khẩu tối đa 72 ký tự')
+  .refine(
+    (value) => getUtf8ByteLength(value) <= MAX_PASSWORD_BYTES,
+    'Mật khẩu tối đa 72 byte (UTF-8)',
+  )
   .regex(/[A-Z]/, 'Mật khẩu cần ít nhất 1 chữ cái viết hoa')
   .regex(/[a-z]/, 'Mật khẩu cần ít nhất 1 chữ cái viết thường')
   .regex(/[0-9]/, 'Mật khẩu cần ít nhất 1 chữ số');
@@ -70,7 +79,13 @@ export type RegisterFormValues = z.infer<typeof registerFormSchema>;
 
 export const loginRequestSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1, 'Vui lòng nhập mật khẩu').max(72),
+  password: z
+    .string()
+    .min(1, 'Vui lòng nhập mật khẩu')
+    .refine(
+      (value) => getUtf8ByteLength(value) <= MAX_PASSWORD_BYTES,
+      'Mật khẩu tối đa 72 byte (UTF-8)',
+    ),
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
@@ -104,7 +119,13 @@ export const updateProfileRequestSchema = z.object({
 export type UpdateProfileRequest = z.infer<typeof updateProfileRequestSchema>;
 
 export const changePasswordRequestSchema = z.object({
-  currentPassword: z.string().min(1, 'Vui lòng nhập mật khẩu hiện tại').max(72),
+  currentPassword: z
+    .string()
+    .min(1, 'Vui lòng nhập mật khẩu hiện tại')
+    .refine(
+      (value) => getUtf8ByteLength(value) <= MAX_PASSWORD_BYTES,
+      'Mật khẩu tối đa 72 byte (UTF-8)',
+    ),
   newPassword: passwordSchema,
 });
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
@@ -153,6 +174,11 @@ export const adminUsersQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 export type AdminUsersQuery = z.infer<typeof adminUsersQuerySchema>;
+
+export const registerResponseSchema = z.object({
+  data: authUserSchema,
+});
+export type RegisterResponse = z.infer<typeof registerResponseSchema>;
 
 export const authSessionResponseSchema = z.object({
   data: z.object({

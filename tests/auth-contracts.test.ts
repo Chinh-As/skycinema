@@ -3,7 +3,9 @@ import {
   adminCreateUserRequestSchema,
   adminUsersQuerySchema,
   authUserSchema,
+  getUtf8ByteLength,
   loginRequestSchema,
+  passwordSchema,
   registerFormSchema,
   registerRequestSchema,
   resetPasswordRequestSchema,
@@ -36,6 +38,44 @@ describe('Auth contracts', () => {
         password: 'PasswordOnly',
       }),
     ).toThrow();
+  });
+
+  it('enforces UTF-8 72-byte bcrypt limit for ASCII and Unicode passwords', () => {
+    const exactAscii72 = 'Aa1' + 'a'.repeat(69);
+    const overAscii73 = 'Aa1' + 'a'.repeat(70);
+    expect(getUtf8ByteLength(exactAscii72)).toBe(72);
+    expect(passwordSchema.safeParse(exactAscii72).success).toBe(true);
+    expect(passwordSchema.safeParse(overAscii73).success).toBe(false);
+
+    // 'ế' is 3 UTF-8 bytes: 3 + 23*3 = 72 bytes (only 26 characters!)
+    const unicode72Bytes = 'Aa1' + 'ế'.repeat(23);
+    const unicode75Bytes = 'Aa1' + 'ế'.repeat(24);
+    expect(unicode72Bytes.length).toBe(26);
+    expect(getUtf8ByteLength(unicode72Bytes)).toBe(72);
+    expect(getUtf8ByteLength(unicode75Bytes)).toBe(75);
+
+    expect(
+      registerRequestSchema.safeParse({
+        fullName: 'Nguyễn Văn A',
+        email: 'customer@skycinema.demo',
+        password: unicode72Bytes,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      registerRequestSchema.safeParse({
+        fullName: 'Nguyễn Văn A',
+        email: 'customer@skycinema.demo',
+        password: unicode75Bytes,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      loginRequestSchema.safeParse({
+        email: 'customer@skycinema.demo',
+        password: unicode75Bytes,
+      }).success,
+    ).toBe(false);
   });
 
   it('rejects mismatched confirmPassword in registerFormSchema', () => {

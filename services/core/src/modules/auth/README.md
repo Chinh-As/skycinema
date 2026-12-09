@@ -1,84 +1,80 @@
 # Mô-đun Auth & Users (`@skycinema/core`)
 
 - **Phụ trách:** Nguyễn Lê Đức Nhật (MSSV: `24120403`)
-- **Trạng thái:** Tuần 1 đã chốt đặc tả hợp đồng API, chính sách bảo mật, schema `zod 4` (`packages/contracts/src/auth.ts`) và migration/seed CSDL. API endpoints và middleware phân quyền sẽ được triển khai ở **Milestone 2 (Tuần 2)**.
+- **Trạng thái:** Đã triển khai API đăng ký, đăng nhập (JWT), lấy hồ sơ hiện tại (`/me`), bộ middleware phân quyền dùng chung và Swagger OpenAPI (`/docs`). Các luồng tiếp theo (xác thực email, refresh token cookie, quên/đặt lại mật khẩu, quản lý người dùng admin, Google OAuth) triển khai ở các đợt kế tiếp.
 
 ---
 
-## 1. Hợp đồng API dự kiến (`/api/v1`)
+## 1. Hợp đồng API (`/api/v1`)
 
 Mọi request/response đều dùng JSON theo chuẩn `packages/contracts` (`{ data, ... }` khi thành công, `{ error: { code, message, details? }, requestId }` khi lỗi).
 
-| Nhóm         | Method & Path                           | Quyền truy cập        | Mô tả ngắn                                                                   | Giai đoạn |
-| ------------ | --------------------------------------- | --------------------- | ---------------------------------------------------------------------------- | --------- |
-| Auth         | `POST /api/v1/auth/register`            | Public                | Đăng ký tài khoản `customer`, tạo token xác thực email và gửi mail           | Tuần 2    |
-| Auth         | `POST /api/v1/auth/verify-email`        | Public                | Kích hoạt tài khoản bằng token xác thực email                                | Tuần 2    |
-| Auth         | `POST /api/v1/auth/resend-verification` | Public (Rate limited) | Gửi lại email xác thực (vô hiệu hóa token cũ)                                | Tuần 2    |
-| Auth         | `POST /api/v1/auth/login`               | Public (Rate limited) | Đăng nhập, trả Access Token (JWT) và đặt cookie Refresh Token                | Tuần 2    |
-| Auth         | `POST /api/v1/auth/refresh`             | Refresh Cookie        | Xoay vòng Refresh Token (rotation) và cấp Access Token mới                   | Tuần 2    |
-| Auth         | `POST /api/v1/auth/logout`              | Refresh Cookie / Auth | Thu hồi Refresh Token hiện tại và xóa cookie                                 | Tuần 2    |
-| Auth         | `POST /api/v1/auth/forgot-password`     | Public (Rate limited) | Gửi email đặt lại mật khẩu (phản hồi chung tránh lộ tài khoản tồn tại)       | Tuần 2    |
-| Auth         | `POST /api/v1/auth/reset-password`      | Public                | Đặt lại mật khẩu mới bằng token, thu hồi toàn bộ phiên cũ                    | Tuần 2    |
-| Profile      | `GET /api/v1/users/me`                  | Authenticated         | Lấy thông tin người dùng hiện tại, vai trò và danh sách `cinemaIds` được gán | Tuần 2    |
-| Profile      | `PATCH /api/v1/users/me`                | Authenticated         | Cập nhật thông tin hồ sơ cơ bản (`fullName`, `phone`)                        | Tuần 2    |
-| Profile      | `POST /api/v1/users/me/change-password` | Authenticated         | Đổi mật khẩu (xác minh mật khẩu cũ trước khi lưu)                            | Tuần 2    |
-| Admin Users  | `GET /api/v1/admin/users`               | `admin`, `manager`    | Danh sách người dùng (tìm kiếm, lọc `role`/`status`/`cinemaId`, phân trang)  | Tuần 2    |
-| Admin Users  | `POST /api/v1/admin/users`              | `admin`, `manager`    | Tạo tài khoản nội bộ (`staff`, `manager`, ...) và gán cụm rạp                | Tuần 2    |
-| Admin Users  | `PATCH /api/v1/admin/users/:id`         | `admin`, `manager`    | Cập nhật thông tin, vai trò và cụm rạp gán                                   | Tuần 2    |
-| Admin Users  | `PATCH /api/v1/admin/users/:id/status`  | `admin`, `manager`    | Khóa hoặc mở khóa tài khoản (`active` / `locked`); thu hồi phiên khi khóa    | Tuần 2    |
-| Google OAuth | `GET /api/v1/auth/google`               | Public                | Khởi tạo luồng đăng nhập Google OAuth                                        | Tuần 4    |
-| Google OAuth | `GET /api/v1/auth/google/callback`      | Public                | Xử lý callback Google, tạo/liên kết user và phát hành JWT + Refresh Cookie   | Tuần 4    |
+| Nhóm         | Method & Path                           | Quyền truy cập        | Mô tả ngắn                                                                  | Trạng thái        |
+| ------------ | --------------------------------------- | --------------------- | --------------------------------------------------------------------------- | ----------------- |
+| Auth         | `POST /api/v1/auth/register`            | Public (Rate limited) | Đăng ký tài khoản `customer`, validate UTF-8 ≤ 72 byte và băm `bcrypt`      | **Đã triển khai** |
+| Auth         | `POST /api/v1/auth/login`               | Public (Rate limited) | Kiểm tra email/mật khẩu, trạng thái tài khoản và cấp JWT access token       | **Đã triển khai** |
+| Auth         | `GET /api/v1/auth/me`                   | Bearer JWT            | Trả thông tin tài khoản hiện tại từ JWT                                     | **Đã triển khai** |
+| Auth         | `POST /api/v1/auth/verify-email`        | Public                | Kích hoạt tài khoản bằng token xác thực email                               | Sắp triển khai    |
+| Auth         | `POST /api/v1/auth/resend-verification` | Public (Rate limited) | Gửi lại email xác thực (vô hiệu hóa token cũ)                               | Sắp triển khai    |
+| Auth         | `POST /api/v1/auth/refresh`             | Refresh Cookie        | Xoay vòng Refresh Token (rotation) và cấp Access Token mới                  | Sắp triển khai    |
+| Auth         | `POST /api/v1/auth/logout`              | Refresh Cookie / Auth | Thu hồi Refresh Token hiện tại và xóa cookie                                | Sắp triển khai    |
+| Auth         | `POST /api/v1/auth/forgot-password`     | Public (Rate limited) | Gửi email đặt lại mật khẩu (phản hồi chung tránh lộ tài khoản tồn tại)      | Sắp triển khai    |
+| Auth         | `POST /api/v1/auth/reset-password`      | Public                | Đặt lại mật khẩu mới bằng token, thu hồi toàn bộ phiên cũ                   | Sắp triển khai    |
+| Profile      | `PATCH /api/v1/users/me`                | Bearer JWT            | Cập nhật thông tin hồ sơ cơ bản (`fullName`, `phone`)                       | Sắp triển khai    |
+| Profile      | `POST /api/v1/users/me/change-password` | Bearer JWT            | Đổi mật khẩu (xác minh mật khẩu cũ trước khi lưu)                           | Sắp triển khai    |
+| Admin Users  | `GET /api/v1/admin/users`               | `admin`, `manager`    | Danh sách người dùng (tìm kiếm, lọc `role`/`status`/`cinemaId`, phân trang) | Sắp triển khai    |
+| Admin Users  | `POST /api/v1/admin/users`              | `admin`, `manager`    | Tạo tài khoản nội bộ (`staff`, `manager`, ...) và gán cụm rạp               | Sắp triển khai    |
+| Admin Users  | `PATCH /api/v1/admin/users/:id`         | `admin`, `manager`    | Cập nhật thông tin, vai trò và cụm rạp gán                                  | Sắp triển khai    |
+| Admin Users  | `PATCH /api/v1/admin/users/:id/status`  | `admin`, `manager`    | Khóa hoặc mở khóa tài khoản (`active` / `locked`); thu hồi phiên khi khóa   | Sắp triển khai    |
+| Google OAuth | `GET /api/v1/auth/google`               | Public                | Khởi tạo luồng đăng nhập Google OAuth                                       | Tuần 4 (Mở rộng)  |
+| Google OAuth | `GET /api/v1/auth/google/callback`      | Public                | Xử lý callback Google, tạo/liên kết user và phát hành JWT + Refresh Cookie  | Tuần 4 (Mở rộng)  |
 
 ---
 
-## 2. Chính sách bảo mật, Token TTL & Mã lỗi chuẩn
+## 2. Hướng dẫn sử dụng Middleware phân quyền cho các mô-đun khác
 
-### 2.1. Token & Cookie
+Các mô-đun trong `services/core/src/modules/*` import trực tiếp từ `'../auth'`:
 
-- **Access Token (JWT):** ký bằng `jose` (`HS256`), **TTL = 15 phút**, chứa `sub` (`userId`), `role`, `cinemaIds` (nếu có). Không lưu DB.
-- **Refresh Token:** chuỗi ngẫu nhiên 32 bytes (256-bit), **TTL = 7 ngày**, lưu DB dạng `SHA-256` hex; gửi client qua cookie:
-  - `HttpOnly: true`
-  - `Secure: true` khi `NODE_ENV === 'production'`
-  - `SameSite: 'strict'`
-  - `Path: '/api/v1/auth'`
-- **Email Verification Token:** **TTL = 24 giờ**, dùng 1 lần, lưu `SHA-256` trong `user_action_tokens`.
-- **Password Reset Token:** **TTL = 30 phút**, dùng 1 lần, lưu `SHA-256` trong `user_action_tokens`; sử dụng xong phải thu hồi toàn bộ `refresh_tokens` đang hoạt động của user.
-- **Rate Limit (dự kiến với `express-rate-limit`):**
-  - `/login`: tối đa 10 lần / 15 phút theo IP + email.
-  - `/register`, `/forgot-password`, `/resend-verification`: tối đa 5 lần / 15 phút theo IP.
+```ts
+import {
+  requireAuth,
+  optionalAuth,
+  requireRole,
+  requireCinemaScope,
+} from '../auth';
 
-### 2.2. Mã lỗi nghiệp vụ chuẩn (`error.code`)
+// Route cho cả Guest lẫn Customer (Guest không có req.auth, Customer có req.auth)
+router.post('/bookings', optionalAuth, handler);
 
-| HTTP | `error.code`               | Ý nghĩa                                                              |
-| ---- | -------------------------- | -------------------------------------------------------------------- |
-| 400  | `VALIDATION_ERROR`         | Dữ liệu đầu vào không khớp schema Zod                                |
-| 400  | `INVALID_OR_EXPIRED_TOKEN` | Token xác thực email / đặt lại mật khẩu không hợp lệ hoặc đã hết hạn |
-| 401  | `INVALID_CREDENTIALS`      | Sai email hoặc mật khẩu                                              |
-| 401  | `UNAUTHORIZED`             | Thiếu hoặc Access/Refresh token không hợp lệ                         |
-| 403  | `EMAIL_NOT_VERIFIED`       | Tài khoản chưa xác thực email                                        |
-| 403  | `ACCOUNT_LOCKED`           | Tài khoản đã bị quản trị viên khóa                                   |
-| 403  | `FORBIDDEN`                | Không đủ vai trò hoặc ngoài phạm vi cụm rạp được phân công           |
-| 404  | `USER_NOT_FOUND`           | Không tìm thấy người dùng                                            |
-| 409  | `EMAIL_ALREADY_EXISTS`     | Email đã được đăng ký trước đó                                       |
-| 429  | `RATE_LIMITED`             | Vượt quá giới hạn tần suất yêu cầu                                   |
+// Route chỉ cho Admin hoặc Manager
+router.post('/movies', requireAuth, requireRole('admin', 'manager'), handler);
 
----
-
-## 3. Ma trận phân quyền RBAC (5 vai trò)
-
-| Vai trò    | Đăng nhập | Phạm vi chính                                                                                            |
-| ---------- | --------- | -------------------------------------------------------------------------------------------------------- |
-| `guest`    | Không     | Xem phim/suất, giữ ghế, đặt vé vãng lai, thanh toán và tra cứu `/lookup` (không có bản ghi `users`)      |
-| `customer` | Có        | Đặt vé tự điền hồ sơ, xem lịch sử `/bookings`, hủy vé theo chính sách, quản lý `/profile`                |
-| `staff`    | Có        | Truy cập `/admin` phần danh sách khán giả và **check-in vé** thuộc `cinemaIds` được gán                  |
-| `manager`  | Có        | Vận hành rạp/suất/báo cáo và quản lý `staff` **trong phạm vi `cinemaIds` được gán**; không tự nâng quyền |
-| `admin`    | Có        | Toàn quyền quản trị hệ thống, phim, cụm rạp, báo cáo và quản lý tất cả người dùng/vai trò                |
+// Route kiểm tra phạm vi cụm rạp (Admin đi qua mọi rạp; Staff/Manager phải đúng cinemaIds)
+router.post(
+  '/cinemas/:cinemaId/check-in',
+  requireAuth,
+  requireRole('admin', 'manager', 'staff'),
+  requireCinemaScope((req) =>
+    typeof req.params.cinemaId === 'string' ? req.params.cinemaId : undefined,
+  ),
+  handler,
+);
+```
 
 ---
 
-## 4. Tài khoản demo phục vụ phát triển (Seed `002_auth_demo.cjs`)
+## 3. Biến môi trường, Chính sách mật khẩu & Seed/Reset Demo
 
-> **Lưu ý:** Chỉ sử dụng cho môi trường local/demo, không dùng mật khẩu thật của cá nhân.
+- **Biến môi trường JWT (`services/core/src/config.ts`):**
+  - `JWT_ACCESS_SECRET`: tối thiểu 32 ký tự (**bắt buộc** khi `NODE_ENV=production`).
+  - `JWT_ACCESS_TTL_SECONDS`: mặc định `900` (15 phút).
+- **Giới hạn mật khẩu (`bcrypt` 72 byte):** schema Zod kiểm tra độ dài UTF-8 tối đa **72 byte** (`getUtf8ByteLength`), tránh hiện tượng cắt byte âm thầm với mật khẩu Unicode.
+- **Seed không ghi đè & lệnh reset tách riêng:**
+  - `npm run db:seed -w @skycinema/core` (`seeds/002_auth_demo.cjs`) **chỉ tạo các tài khoản demo chưa tồn tại**, không ghi đè mật khẩu, vai trò hay trạng thái khóa đã chỉnh sửa.
+  - Khi cần khôi phục nguyên trạng 4 tài khoản demo về mật khẩu `SkyCinema@2026`, chạy tường minh:
+    ```cmd
+    npm run db:reset-demo -w @skycinema/core
+    ```
 
 | Vai trò    | Email                     | Mật khẩu demo    | Cụm rạp gán (UUID mẫu)                 |
 | ---------- | ------------------------- | ---------------- | -------------------------------------- |

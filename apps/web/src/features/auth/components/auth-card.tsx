@@ -16,9 +16,6 @@ export function AuthCard({
   return (
     <section className="mx-auto my-6 w-full max-w-md rounded-2xl border border-border bg-card p-6 sm:my-10 sm:p-8">
       <div className="mb-6">
-        <div className="mb-3 inline-flex items-center rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-sky-900">
-          Dữ liệu mẫu · Giao diện Tuần 1
-        </div>
         <h1 className="m-0! text-2xl! leading-snug! font-bold tracking-tight! text-foreground">
           {title}
         </h1>

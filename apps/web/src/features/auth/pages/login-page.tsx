@@ -1,5 +1,10 @@
-import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
+import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -9,28 +14,55 @@ import {
 } from '@skycinema/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ApiError } from '@/lib/api';
+import { loginAccount } from '../api';
+import { useAuth } from '../auth-context';
 import { AuthCard } from '../components/auth-card';
 import { PasswordField } from '../components/password-field';
 
+type LoginLocationState = {
+  registeredEmail?: string;
+  notice?: string;
+} | null;
+
 export function LoginPage() {
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { setSession } = useAuth();
+  const locationState = (location.state as LoginLocationState) ?? null;
   const safeReturnTo = sanitizeReturnTo(searchParams.get('returnTo'));
-  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
 
   const {
     register,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors },
   } = useForm<LoginRequest>({
     resolver: zodResolver(loginRequestSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: {
+      email: locationState?.registeredEmail ?? '',
+      password: '',
+    },
+  });
+
+  const loginMutation = useMutation({
+    mutationFn: loginAccount,
+    onSuccess: (response) => {
+      setSession(response.data);
+      navigate(safeReturnTo, { replace: true });
+    },
   });
 
   const onSubmit = (values: LoginRequest) => {
-    setPreviewNotice(
-      `Dữ liệu biểu mẫu hợp lệ cho ${values.email}. Ở Milestone 2, sau khi xác thực Core API thành công hệ thống sẽ điều hướng về "${safeReturnTo}".`,
-    );
+    loginMutation.mutate(values);
   };
+
+  const serverError =
+    loginMutation.error instanceof ApiError
+      ? loginMutation.error.message
+      : loginMutation.isError
+        ? 'Không thể đăng nhập lúc này. Vui lòng thử lại.'
+        : null;
 
   return (
     <AuthCard
@@ -53,6 +85,15 @@ export function LoginPage() {
         noValidate
         className="space-y-4"
       >
+        {locationState?.notice ? (
+          <div
+            role="status"
+            className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"
+          >
+            {locationState.notice}
+          </div>
+        ) : null}
+
         <div className="space-y-2">
           <label
             htmlFor="login-email"
@@ -98,18 +139,22 @@ export function LoginPage() {
           </Link>
         </div>
 
-        {previewNotice ? (
+        {serverError ? (
           <div
-            role="status"
-            className="rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900"
+            role="alert"
+            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800"
           >
-            {previewNotice}
+            {serverError}
           </div>
         ) : null}
 
         <div className="space-y-3 pt-1">
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
-            {isSubmitting ? 'Đang xử lý…' : 'Đăng nhập'}
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={loginMutation.isPending}
+          >
+            {loginMutation.isPending ? 'Đang đăng nhập…' : 'Đăng nhập'}
           </Button>
 
           <Button

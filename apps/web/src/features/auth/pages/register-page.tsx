@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -8,16 +8,18 @@ import {
 } from '@skycinema/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ApiError } from '@/lib/api';
+import { registerAccount } from '../api';
 import { AuthCard } from '../components/auth-card';
 import { PasswordField } from '../components/password-field';
 
 export function RegisterPage() {
-  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   const {
     register,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors },
   } = useForm<RegisterFormValues>({
     resolver: zodResolver(registerFormSchema),
     defaultValues: {
@@ -28,11 +30,33 @@ export function RegisterPage() {
     },
   });
 
+  const registerMutation = useMutation({
+    mutationFn: registerAccount,
+    onSuccess: (response) => {
+      navigate('/login', {
+        replace: true,
+        state: {
+          registeredEmail: response.data.email,
+          notice: 'Đăng ký thành công. Vui lòng đăng nhập để tiếp tục.',
+        },
+      });
+    },
+  });
+
   const onSubmit = (values: RegisterFormValues) => {
-    setPreviewNotice(
-      `Dữ liệu đăng ký hợp lệ cho ${values.fullName} (${values.email}). Ở Milestone 2, hệ thống sẽ tạo tài khoản, gửi email xác thực và chuyển sang /verify-email.`,
-    );
+    registerMutation.mutate({
+      fullName: values.fullName,
+      email: values.email,
+      password: values.password,
+    });
   };
+
+  const serverError =
+    registerMutation.error instanceof ApiError
+      ? registerMutation.error.message
+      : registerMutation.isError
+        ? 'Không thể tạo tài khoản lúc này. Vui lòng thử lại.'
+        : null;
 
   return (
     <AuthCard
@@ -116,7 +140,7 @@ export function RegisterPage() {
           label="Mật khẩu"
           autoComplete="new-password"
           placeholder="Nhập mật khẩu mới"
-          hint="Tối thiểu 8 ký tự, gồm chữ hoa, chữ thường và chữ số."
+          hint="Tối thiểu 8 ký tự, tối đa 72 byte (UTF-8), gồm chữ hoa, chữ thường và chữ số."
           error={errors.password?.message}
           registration={register('password')}
         />
@@ -130,17 +154,21 @@ export function RegisterPage() {
           registration={register('confirmPassword')}
         />
 
-        {previewNotice ? (
+        {serverError ? (
           <div
-            role="status"
-            className="rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900"
+            role="alert"
+            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800"
           >
-            {previewNotice}
+            {serverError}
           </div>
         ) : null}
 
-        <Button type="submit" className="w-full" disabled={isSubmitting}>
-          {isSubmitting ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={registerMutation.isPending}
+        >
+          {registerMutation.isPending ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
         </Button>
       </form>
     </AuthCard>
