@@ -399,3 +399,8 @@ Chưa có ngày cụ thể để quy đổi lịch tuần. Ưu tiên yêu cầu 
 - [API test mẫu](tests/scaffold.test.ts), [E2E khung](tests/e2e/scaffold.spec.ts).
 
 Khi nộp cần repo cấp quyền giảng viên và lịch sử commit/PR; README cài đặt/biến môi trường/tài khoản demo; URL cloud SPA/Swagger; báo cáo PDF về yêu cầu, kiến trúc, CSDL/API/frontend, bảo mật, kiểm thử/hiệu năng và quy trình; video tối đa 15 phút trình bày 5 luồng trên bản triển khai. Không đưa token hoặc khóa truy cập vào repository.
+
+## Bàn giao tuần 1 — Chính
+
+- [Sản phẩm, vị trí mã nguồn và hướng dẫn demo](docs/week-1-chinh.md).
+- Giao diện mẫu: `/payments?bookingRef=SKY-DEMO-0001` và `/payments/result?bookingRef=SKY-DEMO-0001`; đủ chờ/thành công/thất bại/hết hạn, chưa nối Core thật.

@@ -8,8 +8,13 @@ import pinoHttp from 'pino-http';
 import { randomUUID } from 'node:crypto';
 import swaggerUi from 'swagger-ui-express';
 import { env } from './config';
+import { PAYMENT_LOG_REDACT_PATHS } from './logging';
 import { db } from './db';
 import { openapi } from './openapi';
+import { createCallbackRouter } from './modules/callbacks/routes';
+import { createPaymentCompletionService } from './modules/callbacks/service';
+import { createPaymentRouter } from './modules/transactions/routes';
+import { createPaymentService } from './modules/transactions/service';
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -18,11 +23,7 @@ export function createApp() {
     pinoHttp({
       level: env.LOG_LEVEL,
       genReqId: () => randomUUID(),
-      redact: [
-        'req.headers.authorization',
-        'req.headers.cookie',
-        'res.headers["set-cookie"]',
-      ],
+      redact: PAYMENT_LOG_REDACT_PATHS,
     }),
   );
   app.use((req, res, next) => {
@@ -73,7 +74,28 @@ export function createApp() {
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
-  // Mount feature routers here. No authentication or business features are implemented yet.
+  app.use(
+    '/api/v1/payments/transactions',
+    createPaymentRouter({
+      secret: env.PAYMENT_SERVICE_SECRET,
+      service: createPaymentService({
+        database: db,
+        frontendUrl: env.PAYMENT_FRONTEND_URL,
+      }),
+    }),
+  );
+  app.use(
+    '/api/v1/payments',
+    createCallbackRouter({
+      secret: env.PAYMENT_SERVICE_SECRET,
+      simulationEnabled: env.PAYMENT_SIMULATION_ENABLED === 'true',
+      service: createPaymentCompletionService({
+        database: db,
+        maxAttempts: env.PAYMENT_CALLBACK_MAX_ATTEMPTS,
+      }),
+    }),
+  );
+  // Simulation remains internal only; no public checkout or automatic refund.
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },

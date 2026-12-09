@@ -27,8 +27,6 @@ export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
   { path: 'lookup', title: 'Tra cứu vé', owner: 'thai' },
   { path: 'bookings', title: 'Vé của tôi', owner: 'thai' },
   { path: 'bookings/:bookingId', title: 'Chi tiết vé', owner: 'thai' },
-  { path: 'payments', title: 'Thanh toán', owner: 'chinh' },
-  { path: 'payments/result', title: 'Kết quả thanh toán', owner: 'chinh' },
 ];
 
 export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [

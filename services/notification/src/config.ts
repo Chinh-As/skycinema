@@ -9,8 +9,38 @@ export const env = z
     DATABASE_URL: z.string().url(),
     CORS_ORIGIN: z.string().default('http://localhost:5173'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+    DEMO_EMAIL_ENABLED: z.enum(['true', 'false']).default('false'),
+    DEMO_EMAIL_API_KEY: z.string().default(''),
+    DEMO_PAYLOAD_KEY: z.string().default(''),
+    SMTP_HOST: z.string().default('localhost'),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+    SMTP_FROM: z.string().email().default('no-reply@skycinema.test'),
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
+  })
+  .superRefine((value, ctx) => {
+    if (value.DEMO_EMAIL_ENABLED === 'true') {
+      if (value.DEMO_EMAIL_API_KEY.length < 32)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DEMO_EMAIL_API_KEY'],
+          message: 'Demo API key requires at least 32 characters',
+        });
+      if (!/^[a-f0-9]{64}$/i.test(value.DEMO_PAYLOAD_KEY))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DEMO_PAYLOAD_KEY'],
+          message: 'Payload key requires 32 bytes in hex',
+        });
+      if (
+        !['localhost', '127.0.0.1', 'mailpit', '::1'].includes(value.SMTP_HOST)
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SMTP_HOST'],
+          message: 'Demo supports local Mailpit only',
+        });
+    }
   })
   .parse(process.env);
