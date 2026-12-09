@@ -1,11 +1,26 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, QrCode } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  QrCode,
+  Ticket,
+  Users,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { AdminPageHeader } from '@/components/admin/admin-page-header';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Pagination } from '@/components/ui/pagination';
+import { Select } from '@/components/ui/select';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { Table } from '@/components/ui/table';
+import { useToast } from '@/components/ui/toast-context';
+import { formatDate, formatPrice, formatTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { DEMO_CINEMAS } from '@/mocks/bookings';
 import { cancelBookingPreview, fetchBookingsList } from '../bookings-api';
 import {
@@ -14,12 +29,12 @@ import {
   type BookingStatus,
 } from '../bookings-logic';
 import { BookingStatusBadge } from '../components/booking-status-badge';
-import { formatShowtimeDateTime, formatVnd } from '../seat-map-logic';
 
 const PAGE_SIZE = 5;
 
 export default function AdminBookingsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const [queryInput, setQueryInput] = useState('');
   const [statusInput, setStatusInput] = useState<BookingStatus | 'all'>('all');
@@ -74,13 +89,17 @@ export default function AdminBookingsPage() {
     try {
       const res = await cancelBookingPreview(cancelTarget.bookingId);
       setCancelTarget(null);
-      setActionMessage(
-        `Đã cập nhật dữ liệu mẫu trong phiên xem trước: hủy đơn ${res.booking.bookingCode}${
-          res.refundedVnd > 0
-            ? ` (hoàn tiền giả lập ${formatVnd(res.refundedVnd)})`
-            : ''
-        }.`,
-      );
+      const msg = `Đã cập nhật dữ liệu mẫu trong phiên xem trước: hủy đơn ${res.booking.bookingCode}${
+        res.refundedVnd > 0
+          ? ` (hoàn tiền giả lập ${formatPrice(res.refundedVnd)})`
+          : ''
+      }.`;
+      setActionMessage(msg);
+      toast({
+        title: 'Đã hủy đơn (dữ liệu mẫu)',
+        description: msg,
+        variant: 'info',
+      });
       await queryClient.invalidateQueries({ queryKey: ['admin-bookings'] });
     } catch (error) {
       setActionError(
@@ -93,24 +112,42 @@ export default function AdminBookingsPage() {
 
   if (bookingsQuery.isPending) {
     return (
-      <div className="space-y-4" role="status">
-        <p className="text-sm font-semibold text-primary">
-          Đang tải danh sách đặt chỗ…
-        </p>
-        <div className="h-64 animate-pulse rounded-2xl border border-border bg-card" />
+      <div className="grid gap-6">
+        <title>Đặt chỗ · SkyCinema</title>
+        <AdminPageHeader title="Đặt chỗ" sampleData />
+        <SkeletonGroup
+          label="Đang tải danh sách đặt chỗ"
+          className="grid gap-4"
+        >
+          <Skeleton className="h-24 w-full rounded-panel" />
+          <Skeleton className="h-72 w-full rounded-panel" />
+        </SkeletonGroup>
       </div>
     );
   }
 
   if (bookingsQuery.isError) {
     return (
-      <section className="space-y-4 rounded-2xl border border-border bg-card p-6">
-        <h1 className="text-2xl font-bold text-foreground">Quản lý đặt chỗ</h1>
-        <p className="text-sm text-danger">Không thể tải dữ liệu đặt chỗ.</p>
-        <Button type="button" onClick={() => void bookingsQuery.refetch()}>
-          Thử lại
-        </Button>
-      </section>
+      <div className="grid gap-6">
+        <title>Đặt chỗ · SkyCinema</title>
+        <AdminPageHeader title="Đặt chỗ" sampleData />
+        <div className="rounded-panel border border-border bg-card shadow-panel">
+          <EmptyState
+            variant="error"
+            headingLevel={2}
+            title="Không thể tải dữ liệu đặt chỗ"
+            description="Vui lòng thử lại sau ít phút."
+            action={
+              <Button
+                type="button"
+                onClick={() => void bookingsQuery.refetch()}
+              >
+                Thử lại
+              </Button>
+            }
+          />
+        </div>
+      </div>
     );
   }
 
@@ -127,278 +164,336 @@ export default function AdminBookingsPage() {
     null;
 
   return (
-    <div className="sky-page-enter space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-extrabold leading-tight tracking-tight text-foreground sm:text-3xl">
-            Quản lý đặt chỗ
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Theo dõi đơn đặt vé, kiểm tra lịch sử trạng thái và hủy đơn đủ điều
-            kiện · Chế độ giao diện mẫu
-          </p>
-        </div>
-
-        <Button
-          asChild
-          variant="outline"
-          className="shrink-0 gap-2 self-start sm:self-center"
-        >
-          <Link to="/admin/check-in">
-            <QrCode className="h-4 w-4" aria-hidden="true" />
-            <span>Soát vé check-in</span>
-          </Link>
-        </Button>
-      </div>
+    <div className="grid min-w-0 gap-6">
+      <title>Đặt chỗ · SkyCinema</title>
+      <AdminPageHeader
+        title="Đặt chỗ"
+        sampleData
+        actions={
+          <Button asChild variant="outline">
+            <Link to="/admin/check-in">
+              <QrCode className="size-4" aria-hidden="true" />
+              <span>Soát vé check-in</span>
+            </Link>
+          </Button>
+        }
+      />
 
       {actionMessage && (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-xl border border-emerald-700/30 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900"
+          className="flex items-start gap-2.5 rounded-panel border border-status-active/30 bg-success-soft px-4 py-3 text-sm font-semibold text-success"
         >
-          <CheckCircle2
-            className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"
-            aria-hidden="true"
-          />
-          <p className="text-emerald-900">{actionMessage}</p>
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p>{actionMessage}</p>
         </div>
       )}
 
-      {/* Bộ lọc */}
       <section
         aria-label="Bộ lọc đặt chỗ"
-        className="rounded-2xl border border-border bg-card p-4 sm:p-5"
+        className="rounded-panel border border-border bg-card p-5 shadow-panel"
       >
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
-          <div className="flex-1 space-y-1.5">
-            <label
-              htmlFor="admin-booking-query"
-              className="block text-sm font-semibold text-foreground"
-            >
-              Tìm mã đặt chỗ, phim hoặc khách hàng
-            </label>
-            <Input
-              id="admin-booking-query"
-              type="text"
-              placeholder="VD: SKC-20261220-8F2K hoặc Đào..."
-              value={queryInput}
-              onChange={(e) => setQueryInput(e.target.value)}
-            />
-          </div>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
+          <Field
+            label="Tìm mã đặt chỗ, phim hoặc khách hàng"
+            className="flex-1"
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type="text"
+                placeholder="SKC-20261220-8F2K hoặc Đào…"
+                value={queryInput}
+                onChange={(e) => setQueryInput(e.target.value)}
+              />
+            )}
+          </Field>
 
-          <div className="w-full space-y-1.5 lg:w-48">
-            <label
-              htmlFor="admin-booking-status"
-              className="block text-sm font-semibold text-foreground"
-            >
-              Trạng thái
-            </label>
-            <select
-              id="admin-booking-status"
-              value={statusInput}
-              onChange={(e) =>
-                setStatusInput(e.target.value as BookingStatus | 'all')
-              }
-              className="min-h-11 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground"
-            >
-              <option value="all">Tất cả trạng thái</option>
-              <option value="holding">Đang giữ ghế</option>
-              <option value="pending_payment">Chờ thanh toán</option>
-              <option value="confirmed">Đã xác nhận</option>
-              <option value="cancelled">Đã hủy</option>
-              <option value="expired">Hết hạn</option>
-            </select>
-          </div>
+          <Field label="Trạng thái" className="w-full lg:w-48">
+            {(control) => (
+              <Select
+                {...control}
+                value={statusInput}
+                onChange={(e) =>
+                  setStatusInput(e.target.value as BookingStatus | 'all')
+                }
+              >
+                <option value="all">Tất cả trạng thái</option>
+                <option value="holding">Đang giữ ghế</option>
+                <option value="pending_payment">Chờ thanh toán</option>
+                <option value="confirmed">Đã xác nhận</option>
+                <option value="cancelled">Đã hủy</option>
+                <option value="expired">Hết hạn</option>
+              </Select>
+            )}
+          </Field>
 
-          <div className="w-full space-y-1.5 lg:w-52">
-            <label
-              htmlFor="admin-booking-cinema"
-              className="block text-sm font-semibold text-foreground"
-            >
-              Cụm rạp
-            </label>
-            <select
-              id="admin-booking-cinema"
-              value={cinemaInput}
-              onChange={(e) => setCinemaInput(e.target.value)}
-              className="min-h-11 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground"
-            >
-              <option value="all">Tất cả cụm rạp</option>
-              {DEMO_CINEMAS.map((c) => (
-                <option key={c.cinemaId} value={c.cinemaId}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Field label="Cụm rạp" className="w-full lg:w-52">
+            {(control) => (
+              <Select
+                {...control}
+                value={cinemaInput}
+                onChange={(e) => setCinemaInput(e.target.value)}
+              >
+                <option value="all">Tất cả cụm rạp</option>
+                {DEMO_CINEMAS.map((c) => (
+                  <option key={c.cinemaId} value={c.cinemaId}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
 
           <div className="flex shrink-0 items-center gap-2">
             <Button type="button" onClick={handleApplyFilter}>
               Áp dụng
             </Button>
-            <button
-              type="button"
-              onClick={handleResetFilter}
-              className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-muted-foreground hover:bg-sky-50 hover:text-foreground"
-            >
+            <Button type="button" variant="ghost" onClick={handleResetFilter}>
               Đặt lại
-            </button>
+            </Button>
           </div>
         </div>
       </section>
 
-      {/* Bảng danh sách + Panel chi tiết */}
-      <div className="flex flex-col gap-6 2xl:flex-row 2xl:items-start">
-        <div className="min-w-0 flex-1 space-y-3">
+      <div className="flex min-w-0 flex-col gap-6 2xl:flex-row 2xl:items-start">
+        <div className="min-w-0 flex-1 space-y-4">
           {pagedList.length === 0 ? (
-            <div className="space-y-3 rounded-2xl border border-border bg-card p-8 text-center">
-              <p className="text-base font-semibold text-foreground">
-                Không tìm thấy đơn đặt chỗ phù hợp
-              </p>
-              <p className="text-sm text-muted-foreground">
-                Thử đặt lại bộ lọc để xem toàn bộ danh sách mẫu.
-              </p>
-              <div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleResetFilter}
-                >
-                  Đặt lại bộ lọc
-                </Button>
-              </div>
+            <div className="rounded-panel border border-border bg-card shadow-panel">
+              <EmptyState
+                variant="empty"
+                headingLevel={2}
+                title="Không tìm thấy đơn đặt chỗ phù hợp"
+                description="Thử đặt lại bộ lọc để xem toàn bộ danh sách mẫu."
+                action={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleResetFilter}
+                  >
+                    Đặt lại bộ lọc
+                  </Button>
+                }
+              />
             </div>
           ) : (
-            <Table className="[&_th]:px-2 [&_td]:px-2">
-              <thead>
-                <tr>
-                  <th className="whitespace-nowrap">Mã đặt chỗ</th>
-                  <th>Phim &amp; suất</th>
-                  <th>Khách hàng</th>
-                  <th className="whitespace-nowrap">Ghế</th>
-                  <th className="whitespace-nowrap">Tổng tiền</th>
-                  <th className="whitespace-nowrap">Trạng thái</th>
-                  <th className="whitespace-nowrap">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
+            <>
+              <ul
+                aria-label="Danh sách đơn đặt chỗ trên thiết bị di động"
+                className="m-0 grid list-none gap-3 p-0 md:hidden"
+              >
                 {pagedList.map((booking) => {
-                  const { date, time } = formatShowtimeDateTime(
-                    booking.startsAtIso,
-                  );
                   const cancelEligible = canCancelBooking(
                     booking,
                     Date.now(),
                   ).allowed;
-                  const isSelected =
-                    selectedBooking?.bookingId === booking.bookingId;
-
                   return (
-                    <tr
+                    <li
                       key={booking.bookingId}
-                      className={isSelected ? 'bg-sky-50/80' : undefined}
+                      className="space-y-3 rounded-control border border-border bg-card p-4 text-sm shadow-panel"
                     >
-                      <td className="whitespace-nowrap font-bold text-primary tabular-nums">
-                        {booking.bookingCode}
-                      </td>
-                      <td>
-                        <div className="font-semibold text-foreground">
-                          {booking.movieTitle}
-                        </div>
-                        <div className="text-sm text-muted-foreground tabular-nums">
-                          <span>{booking.cinemaName}</span>
-                          <span className="block whitespace-nowrap">
-                            {date} · {time}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 font-semibold tracking-wider text-highlight tabular-nums">
+                          <span className="flex size-7 items-center justify-center rounded-control bg-accent">
+                            <Ticket
+                              className="size-4 text-highlight"
+                              aria-hidden="true"
+                            />
                           </span>
-                        </div>
-                      </td>
-                      <td className="text-sm text-foreground">
-                        <div>{booking.customerNameMasked}</div>
-                        <div className="text-muted-foreground">
-                          {booking.customerEmailMasked}
-                        </div>
-                      </td>
-                      <td className="font-semibold text-foreground">
-                        {booking.seats.map((s) => s.code).join(', ')}
-                      </td>
-                      <td className="whitespace-nowrap font-bold text-foreground tabular-nums">
-                        {formatVnd(booking.totalVnd)}
-                      </td>
-                      <td>
+                          <span>{booking.bookingCode}</span>
+                        </span>
                         <BookingStatusBadge status={booking.status} />
-                      </td>
-                      <td>
-                        <div className="flex flex-col items-start gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedBookingId(booking.bookingId)
-                            }
-                            className="inline-flex min-h-8 items-center whitespace-nowrap rounded-lg border border-border bg-card px-2.5 text-sm font-semibold text-foreground transition-[background-color] duration-150 hover:bg-sky-50"
+                      </div>
+                      <div>
+                        <p className="font-semibold text-foreground">
+                          {booking.movieTitle}
+                        </p>
+                        <p className="text-muted-foreground tabular-nums">
+                          {booking.cinemaName} ·{' '}
+                          {formatDate(booking.startsAtIso)}{' '}
+                          {formatTime(booking.startsAtIso)}
+                        </p>
+                      </div>
+                      <p className="text-muted-foreground">
+                        {booking.customerNameMasked} ·{' '}
+                        {booking.customerEmailMasked}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-foreground">
+                          Ghế: {booking.seats.map((s) => s.code).join(', ')}
+                        </span>
+                        <span className="font-semibold text-foreground tabular-nums">
+                          {formatPrice(booking.totalVnd)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() =>
+                            setSelectedBookingId(booking.bookingId)
+                          }
+                        >
+                          Chi tiết
+                        </Button>
+                        <Button asChild variant="ghost">
+                          <Link
+                            to={`/admin/showtimes/${booking.showtimeId}/audience`}
                           >
-                            Chi tiết
-                          </button>
-                          {cancelEligible && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActionError(null);
-                                setCancelTarget(booking);
-                              }}
-                              className="inline-flex min-h-8 items-center whitespace-nowrap rounded-lg border border-red-300 bg-card px-2.5 text-sm font-semibold text-danger transition-[background-color] duration-150 hover:bg-red-50"
-                            >
-                              Hủy
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                            Khán giả
+                          </Link>
+                        </Button>
+                        {cancelEligible && (
+                          <Button
+                            type="button"
+                            variant="danger"
+                            onClick={() => {
+                              setActionError(null);
+                              setCancelTarget(booking);
+                            }}
+                          >
+                            Hủy
+                          </Button>
+                        )}
+                      </div>
+                    </li>
                   );
                 })}
-              </tbody>
-            </Table>
+              </ul>
+
+              <div className="hidden md:block">
+                <Table className="[&_td]:px-3 [&_th]:px-3">
+                  <thead>
+                    <tr>
+                      <th scope="col" className="whitespace-nowrap">
+                        Mã đặt chỗ
+                      </th>
+                      <th scope="col">Phim &amp; suất</th>
+                      <th scope="col">Khách hàng</th>
+                      <th scope="col" className="whitespace-nowrap">
+                        Ghế
+                      </th>
+                      <th scope="col" className="whitespace-nowrap">
+                        Tổng tiền
+                      </th>
+                      <th scope="col" className="whitespace-nowrap">
+                        Trạng thái
+                      </th>
+                      <th scope="col" className="whitespace-nowrap">
+                        Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pagedList.map((booking) => {
+                      const cancelEligible = canCancelBooking(
+                        booking,
+                        Date.now(),
+                      ).allowed;
+                      const isSelected =
+                        selectedBooking?.bookingId === booking.bookingId;
+
+                      return (
+                        <tr
+                          key={booking.bookingId}
+                          className={cn(isSelected && 'bg-accent/55')}
+                        >
+                          <td className="whitespace-nowrap font-semibold text-highlight tabular-nums">
+                            {booking.bookingCode}
+                          </td>
+                          <td>
+                            <div className="font-semibold text-foreground">
+                              {booking.movieTitle}
+                            </div>
+                            <div className="text-sm text-muted-foreground tabular-nums">
+                              <span>{booking.cinemaName}</span>
+                              <span className="block whitespace-nowrap">
+                                {formatDate(booking.startsAtIso)} ·{' '}
+                                {formatTime(booking.startsAtIso)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="text-sm text-foreground">
+                            <div>{booking.customerNameMasked}</div>
+                            <div className="text-muted-foreground">
+                              {booking.customerEmailMasked}
+                            </div>
+                          </td>
+                          <td className="font-semibold text-foreground">
+                            {booking.seats.map((s) => s.code).join(', ')}
+                          </td>
+                          <td className="whitespace-nowrap font-semibold text-foreground tabular-nums">
+                            {formatPrice(booking.totalVnd)}
+                          </td>
+                          <td>
+                            <BookingStatusBadge status={booking.status} />
+                          </td>
+                          <td>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() =>
+                                  setSelectedBookingId(booking.bookingId)
+                                }
+                              >
+                                Chi tiết
+                              </Button>
+                              <Button asChild variant="ghost">
+                                <Link
+                                  to={`/admin/showtimes/${booking.showtimeId}/audience`}
+                                >
+                                  Khán giả
+                                </Link>
+                              </Button>
+                              {cancelEligible && (
+                                <Button
+                                  type="button"
+                                  variant="danger"
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setCancelTarget(booking);
+                                  }}
+                                >
+                                  Hủy
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </Table>
+              </div>
+            </>
           )}
 
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-border pt-3 text-sm text-muted-foreground tabular-nums">
-              <span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {totalPages > 1 && (
+              <span className="text-sm text-muted-foreground tabular-nums">
                 Trang {safePage} / {totalPages} · {list.length} đơn
               </span>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="min-h-10 px-3"
-                >
-                  Trước
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="min-h-10 px-3"
-                >
-                  Sau
-                </Button>
-              </div>
-            </div>
-          )}
+            )}
+            <Pagination
+              page={safePage}
+              pageCount={totalPages}
+              onPageChange={setPage}
+              label="Phân trang danh sách đặt chỗ"
+            />
+          </div>
         </div>
 
-        {/* Panel chi tiết đơn với timeline dọc */}
         {selectedBooking && (
           <aside
             aria-label="Chi tiết đơn đang chọn"
-            className="w-full space-y-5 rounded-2xl border border-border bg-card p-5 2xl:w-88 2xl:shrink-0"
+            className="w-full space-y-5 rounded-panel border border-border bg-card p-5 shadow-panel 2xl:w-88 2xl:shrink-0"
           >
             <div className="space-y-2">
               <p className="text-sm font-semibold text-muted-foreground">
                 Chi tiết vận hành
               </p>
-              <h2 className="text-xl font-bold tracking-wider text-primary tabular-nums">
+              <h2 className="font-display text-[22px] tracking-wide text-foreground tabular-nums">
                 {selectedBooking.bookingCode}
               </h2>
               <BookingStatusBadge status={selectedBooking.status} />
@@ -420,16 +515,16 @@ export default function AdminBookingsPage() {
                     : 'Chưa check-in'}
                 </strong>
               </p>
-              <p className="pt-1 font-bold text-foreground tabular-nums">
-                Tổng bản chụp giá: {formatVnd(selectedBooking.totalVnd)}
+              <p className="pt-1 font-semibold text-foreground tabular-nums">
+                Tổng bản chụp giá: {formatPrice(selectedBooking.totalVnd)}
               </p>
             </div>
 
             <div className="space-y-3 border-t border-border pt-4">
-              <p className="text-sm font-semibold text-foreground">
+              <h3 className="font-sans text-sm font-semibold text-foreground">
                 Lịch sử trạng thái
-              </p>
-              <ol className="relative m-0 list-none space-y-3 border-l border-sky-200 pl-4 text-sm">
+              </h3>
+              <ol className="relative m-0 list-none space-y-3 border-l border-border pl-4 text-sm">
                 {selectedBooking.statusHistory.map((entry) => (
                   <li
                     key={`${entry.atIso}-${entry.label}`}
@@ -437,11 +532,13 @@ export default function AdminBookingsPage() {
                   >
                     <span
                       aria-hidden="true"
-                      className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary ring-4 ring-card"
+                      className="absolute -left-[21px] top-1.5 size-2.5 rounded-full bg-highlight ring-4 ring-card"
                     />
-                    <p className="font-medium text-foreground">{entry.label}</p>
+                    <p className="font-semibold text-foreground">
+                      {entry.label}
+                    </p>
                     <p className="text-sm text-muted-foreground tabular-nums">
-                      {formatShowtimeDateTime(entry.atIso).time}
+                      {formatTime(entry.atIso)}
                     </p>
                   </li>
                 ))}
@@ -453,7 +550,8 @@ export default function AdminBookingsPage() {
                 <Link
                   to={`/admin/showtimes/${selectedBooking.showtimeId}/audience`}
                 >
-                  Xem khán giả suất này
+                  <Users className="size-4" aria-hidden="true" />
+                  <span>Xem khán giả của suất</span>
                 </Link>
               </Button>
             </div>
@@ -461,7 +559,6 @@ export default function AdminBookingsPage() {
         )}
       </div>
 
-      {/* Dialog hủy đặt chỗ từ quản trị */}
       <Dialog
         open={cancelTarget !== null}
         onClose={() => {
@@ -472,29 +569,9 @@ export default function AdminBookingsPage() {
             ? `Hủy đặt chỗ ${cancelTarget.bookingCode}`
             : 'Hủy đặt chỗ'
         }
-      >
-        {cancelTarget && (
-          <div className="space-y-4 text-sm text-muted-foreground">
-            <div className="flex items-start gap-2.5 rounded-xl bg-red-50 p-3.5 text-red-800">
-              <AlertTriangle
-                className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
-                aria-hidden="true"
-              />
-              <p className="text-red-800">
-                Xác nhận hủy đơn của {cancelTarget.customerNameMasked} (ghế{' '}
-                {cancelTarget.seats.map((s) => s.code).join(', ')}). Nếu đơn đã
-                thanh toán, hệ thống sẽ hoàn tiền giả lập{' '}
-                {formatVnd(cancelTarget.totalVnd)}.
-              </p>
-            </div>
-
-            {actionError && (
-              <p role="alert" className="text-sm font-medium text-danger">
-                {actionError}
-              </p>
-            )}
-
-            <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+        footer={
+          cancelTarget ? (
+            <>
               <Button
                 type="button"
                 variant="outline"
@@ -505,13 +582,40 @@ export default function AdminBookingsPage() {
               </Button>
               <Button
                 type="button"
+                variant="danger"
+                loading={isCancelling}
                 disabled={isCancelling}
                 onClick={() => void handleConfirmAdminCancel()}
-                className="bg-danger text-white hover:bg-red-800"
               >
                 {isCancelling ? 'Đang hủy…' : 'Xác nhận hủy'}
               </Button>
+            </>
+          ) : undefined
+        }
+      >
+        {cancelTarget && (
+          <div className="space-y-4 text-sm text-muted-foreground">
+            <div className="flex items-start gap-2.5 rounded-control bg-destructive-soft p-3.5 text-destructive">
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden="true"
+              />
+              <p>
+                Xác nhận hủy đơn của {cancelTarget.customerNameMasked} (ghế{' '}
+                {cancelTarget.seats.map((s) => s.code).join(', ')}). Nếu đơn đã
+                thanh toán, hệ thống sẽ hoàn tiền giả lập{' '}
+                {formatPrice(cancelTarget.totalVnd)}.
+              </p>
             </div>
+
+            {actionError && (
+              <p
+                role="alert"
+                className="text-sm font-semibold text-destructive"
+              >
+                {actionError}
+              </p>
+            )}
           </div>
         )}
       </Dialog>

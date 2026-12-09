@@ -179,7 +179,7 @@ export const routes: RouteObject[] = [
         handle: { title: 'Khán giả của suất' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
-            await import('./features/bookings/pages/admin-checkin-page')
+            await import('./features/bookings/pages/admin-audience-page')
           ).default,
         }),
       },
