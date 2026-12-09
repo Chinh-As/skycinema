@@ -1,15 +1,59 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" data-sky="day">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Khung phát triển SkyCinema" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='8' fill='%230369A1'/%3E%3Cpath d='M7 10.5C7 9.67 7.67 9 8.5 9H19.5C20.33 9 21 9.67 21 10.5V12.2C20.17 12.42 19.55 13.17 19.55 14C19.55 14.83 20.17 15.58 21 15.8V17.5C21 18.33 20.33 19 19.5 19H8.5C7.67 19 7 18.33 7 17.5V15.8C7.83 15.58 8.45 14.83 8.45 14C8.45 13.17 7.83 12.42 7 12.2V10.5Z' fill='%237DD3FC'/%3E%3C/svg%3E"
+    <meta
+      name="description"
+      content="SkyCinema: xem lịch chiếu, chọn phim và đặt vé tại chuỗi rạp SkyCinema."
     />
+    <meta name="theme-color" content="#102F50" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <title>SkyCinema</title>
+    <script>
+      (function () {
+        var mode = 'day';
+        try {
+          var saved = localStorage.getItem('skycinema.sky-mode');
+          if (saved === 'dawn' || saved === 'dusk') mode = saved;
+        } catch (error) {
+          mode = 'day';
+        }
+        document.documentElement.setAttribute('data-sky', mode);
+        try {
+          if (localStorage.getItem('skycinema.motion') === 'paused') {
+            document.documentElement.setAttribute('data-motion', 'paused');
+          }
+        } catch (error) {
+          document.documentElement.removeAttribute('data-motion');
+        }
+        if (location.pathname === '/') {
+          var wide = window.matchMedia('(min-width: 768px)').matches;
+          var base = '/images/hero/hero-' + mode;
+          var link = document.createElement('link');
+          link.rel = 'preload';
+          link.as = 'image';
+          link.setAttribute('fetchpriority', 'high');
+          link.setAttribute('imagesizes', '100vw');
+          link.setAttribute(
+            'imagesrcset',
+            wide
+              ? base +
+                  '-desktop-1280.webp 1280w, ' +
+                  base +
+                  '-desktop-1920.webp 1920w, ' +
+                  base +
+                  '-desktop-2560.webp 2560w'
+              : base +
+                  '-mobile-720.webp 720w, ' +
+                  base +
+                  '-mobile-1086.webp 1086w',
+          );
+          document.head.appendChild(link);
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

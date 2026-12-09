@@ -1,27 +1,43 @@
-import { createBrowserRouter, Link, useRouteError } from 'react-router-dom';
+import { createBrowserRouter, type RouteObject } from 'react-router-dom';
+import type { RouteHandle } from './app/route-handle';
+import {
+  ADMIN_PLACEHOLDERS,
+  CUSTOMER_PLACEHOLDERS,
+  type PlaceholderRoute,
+} from './app/route-owners';
 import { CustomerLayout } from './layouts/customer-layout';
-import { AdminLayout } from './layouts/admin-layout';
-function ErrorPage() {
-  useRouteError();
-  return (
-    <main className="shell mx-auto my-12 max-w-xl space-y-4">
-      <h1 className="text-2xl font-bold text-foreground">Không thể mở trang</h1>
-      <p className="text-base text-muted-foreground">
-        Vui lòng thử lại hoặc quay về trang chủ.
-      </p>
-      <Link
-        to="/"
-        className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-sky-800"
-      >
-        Về trang chủ
-      </Link>
-    </main>
-  );
-}
-const placeholder = async () => ({
-  Component: (await import('./pages/placeholder')).default,
+import { ErrorPage } from './pages/error-page';
+
+const ownerPlaceholder = async () => ({
+  Component: (await import('./pages/owner-placeholder')).default,
 });
-export const router = createBrowserRouter([
+
+function placeholderRoute(
+  route: PlaceholderRoute,
+  area: 'customer' | 'admin',
+): RouteObject {
+  const handle: RouteHandle = {
+    title: route.title,
+    placeholder: { ...route, area },
+  };
+  return route.path === ''
+    ? { index: true, handle, lazy: ownerPlaceholder }
+    : { path: route.path, handle, lazy: ownerPlaceholder };
+}
+
+const devRoutes: RouteObject[] = import.meta.env.DEV
+  ? [
+      {
+        path: '/_ui',
+        lazy: async () => ({
+          Component: (await import('./pages/ui-kit')).default,
+        }),
+      },
+    ]
+  : [];
+
+export const routes: RouteObject[] = [
+  ...devRoutes,
   {
     path: '/',
     Component: CustomerLayout,
@@ -29,12 +45,42 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
+        handle: {
+          title: 'Trang chủ',
+          headerOverlay: 'below-lg',
+        } satisfies RouteHandle,
         lazy: async () => ({
-          Component: (await import('./pages/home')).default,
+          Component: (await import('./features/movies/pages/home-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'movies',
+        handle: { title: 'Phim' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/pages/movies-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'movies/:movieId',
+        handle: { title: 'Chi tiết phim' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/pages/movie-detail-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'showtimes',
+        handle: { title: 'Lịch chiếu' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/pages/showtimes-page'))
+            .default,
         }),
       },
       {
         path: 'showtimes/:showtimeId/seats',
+        handle: { title: 'Chọn ghế' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
             await import('./features/bookings/pages/seat-selection-page')
@@ -43,6 +89,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'checkout/:bookingId',
+        handle: { title: 'Combo và thông tin' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (await import('./features/bookings/pages/checkout-page'))
             .default,
@@ -50,6 +97,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'lookup',
+        handle: { title: 'Tra cứu vé' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
             await import('./features/bookings/pages/ticket-lookup-page')
@@ -58,6 +106,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'bookings',
+        handle: { title: 'Vé của tôi' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
             await import('./features/bookings/pages/booking-history-page')
@@ -65,51 +114,51 @@ export const router = createBrowserRouter([
         }),
       },
       {
-        path: 'bookings/:id',
+        path: 'bookings/:bookingId',
+        handle: { title: 'Chi tiết vé' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
             await import('./features/bookings/pages/booking-detail-page')
           ).default,
         }),
       },
-      ...[
-        'movies',
-        'movies/:id',
-        'login',
-        'register',
-        'profile',
-        'payments',
-        'payments/result',
-      ].map((path) => ({ path, lazy: placeholder })),
+      ...CUSTOMER_PLACEHOLDERS.map((route) =>
+        placeholderRoute(route, 'customer'),
+      ),
       {
         path: '*',
-        element: (
-          <section className="mx-auto my-12 max-w-xl space-y-4 rounded-2xl border border-border bg-card p-6">
-            <h1 className="text-2xl font-bold text-foreground">
-              404 · Không tìm thấy trang
-            </h1>
-            <p className="text-base text-muted-foreground">
-              Đường dẫn bạn truy cập không tồn tại trong hệ thống.
-            </p>
-            <Link
-              to="/"
-              className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-sky-800"
-            >
-              Về trang chủ
-            </Link>
-          </section>
-        ),
+        lazy: async () => ({
+          Component: (await import('./pages/not-found')).default,
+        }),
       },
     ],
   },
   {
     path: '/admin',
-    Component: AdminLayout,
+    lazy: async () => ({
+      Component: (await import('./layouts/admin-layout')).AdminLayout,
+    }),
     errorElement: <ErrorPage />,
     children: [
-      { index: true, lazy: placeholder },
+      {
+        path: 'movies',
+        handle: { title: 'Phim' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/admin/admin-movies-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'genres',
+        handle: { title: 'Thể loại' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/movies/admin/admin-genres-page'))
+            .default,
+        }),
+      },
       {
         path: 'bookings',
+        handle: { title: 'Đặt chỗ' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
             await import('./features/bookings/pages/admin-bookings-page')
@@ -118,6 +167,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'check-in',
+        handle: { title: 'Soát vé' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
             await import('./features/bookings/pages/admin-checkin-page')
@@ -126,16 +176,16 @@ export const router = createBrowserRouter([
       },
       {
         path: 'showtimes/:showtimeId/audience',
+        handle: { title: 'Khán giả của suất' } satisfies RouteHandle,
         lazy: async () => ({
           Component: (
             await import('./features/bookings/pages/admin-checkin-page')
           ).default,
         }),
       },
-      ...['users', 'movies', 'cinemas', 'reports'].map((path) => ({
-        path,
-        lazy: placeholder,
-      })),
+      ...ADMIN_PLACEHOLDERS.map((route) => placeholderRoute(route, 'admin')),
     ],
   },
-]);
+];
+
+export const router = createBrowserRouter(routes);

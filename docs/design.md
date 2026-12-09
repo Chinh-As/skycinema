@@ -1,167 +1,400 @@
 # SkyCinema — Quy tắc giao diện chung
 
-Tài liệu này là chuẩn thiết kế để 5 thành viên triển khai và leader review frontend. Áp dụng cho trang khách hàng, admin, manager và staff. Mỗi người làm màn hình thuộc mô-đun mình nhưng dùng chung theme, layout và component.
+Tài liệu này mô tả **bộ giao diện chung đã có trong code** (`apps/web/src/`) và cách mỗi thành viên dựng màn hình của mình trên đó để 5 phần ghép lại đồng nhất. Áp dụng cho trang khách hàng, quản trị, manager và staff.
 
-Đây là quy ước giao diện của nhóm, không phải nguyên văn đề. Các yêu cầu tiếng Việt, responsive, WCAG AA, bàn phím, label/alt và phản hồi trạng thái vẫn phải đáp ứng theo đề. Tài liệu không có nghĩa các màn hình nghiệp vụ đã hoàn thành.
+- Nội dung từng màn hình, nút dẫn đi đâu: xem [Màn hình, nút điều hướng và hiệu ứng](screens-and-navigation.md). File đó nói **trang có gì**, file này nói **dựng bằng gì và theo quy tắc nào**.
+- Mọi quy tắc dưới đây đã có trong code, trừ chỗ ghi "chưa có". Nếu tài liệu và code lệch nhau, báo trong nhóm để sửa một trong hai.
+- Xem trực tiếp mọi component: chạy `npm run dev -w @skycinema/web`, mở `http://localhost:5173/_ui` (trang này chỉ có khi chạy dev).
 
-## Brief màn hình để dựng UI
+## Mục lục
 
-Xem [Màn hình, nút điều hướng và hiệu ứng](screens-and-navigation.md) để biết nội dung từng trang, nút dẫn đến đâu, route nào đã có khung và route nào cần thêm. Đây là brief dựng giao diện mẫu, không thay thế phần nghiệp vụ của thành viên.
+1. [Định hướng](#1-định-hướng) · 2. [Làm một trang mới trong 6 bước](#2-làm-một-trang-mới-trong-6-bước) · 3. [Màu](#3-màu) · 4. [Chữ](#4-chữ) · 5. [Khoảng cách, bo góc, bóng](#5-khoảng-cách-bo-góc-bóng) · 6. [Layout](#6-layout) · 7. [Component dùng chung](#7-component-dùng-chung) · 8. [Bầu trời và hiệu ứng](#8-bầu-trời-và-hiệu-ứng) · 9. [Trạng thái và phản hồi](#9-trạng-thái-và-phản-hồi) · 10. [Form](#10-form) · 11. [Định dạng tiền, ngày, giờ](#11-định-dạng-tiền-ngày-giờ) · 12. [Sơ đồ ghế và vé](#12-sơ-đồ-ghế-và-vé) · 13. [Accessibility](#13-accessibility) · 14. [Responsive](#14-responsive) · 15. [Thay đổi phần chung và review](#15-thay-đổi-phần-chung-và-review)
 
 ## 1. Định hướng
 
-- Phong cách sáng, sạch, hiện đại; nền trắng/xanh da trời nhạt.
-- Ưu tiên phim, suất chiếu và thao tác đặt vé; tránh trang trí gây khó đọc.
-- Không tự đổi theme, font, layout hoặc tạo component nền trùng chức năng trong từng mô-đun.
-- Giao diện tiếng Việt có dấu; tên biến, file, route và trường dữ liệu dùng tiếng Anh.
-- Giai đoạn đầu chỉ hỗ trợ theme sáng; dark mode không thuộc phạm vi đã chốt.
+- **Chủ đề Sky:** bầu trời có 3 chế độ **Bình minh / Ban ngày / Hoàng hôn** (mặc định Ban ngày). Người dùng đổi ở nút mặt trời trên header (mobile: trong menu). Chế độ áp dụng cho **toàn bộ web**, kể cả trang quản trị.
+- **Phim và đặt vé là nhân vật chính.** Hiệu ứng đậm chỉ có ở trang chủ (hero, vòng poster). Các trang nghiệp vụ (chọn ghế, thanh toán, quản trị) gọn, rõ, ít chuyển động.
+- Giao diện tiếng Việt có dấu. Tên biến, file, route, trường JSON tiếng Anh.
+- Chỉ có giao diện sáng; dark mode không thuộc phạm vi.
+- Không tự tạo theme, font, layout hoặc component nền trùng chức năng trong mô-đun của mình. Thiếu thì đề xuất thêm vào phần chung (mục 15).
 
-## 2. Bảng màu
+## 2. Làm một trang mới trong 6 bước
 
-| Vai trò                     | Màu       | Cách dùng                                                                        |
-| --------------------------- | --------- | -------------------------------------------------------------------------------- |
-| Nhận diện xanh da trời nhạt | `#7DD3FC` | Điểm nhấn, vùng minh họa, trang trí; không dùng chữ trắng nhỏ trên nền này       |
-| Nền trang                   | `#F0F9FF` | Token `background`                                                               |
-| Card/biểu mẫu               | `#FFFFFF` | Token `card`                                                                     |
-| Chữ chính                   | `#0F172A` | Token `foreground`                                                               |
-| Chữ phụ                     | `#475569` | Mô tả, thông tin phụ; không dùng cho nội dung quan trọng nếu quá nhỏ             |
-| Hành động chính             | `#0369A1` | Token `primary`: nút đặt vé, lưu, thanh toán, liên kết nổi bật                   |
-| Chữ trên nút chính          | `#FFFFFF` | Token `primary-foreground`                                                       |
-| Hover nút chính             | `#075985` | Tương ứng `sky-800` trong Button hiện tại                                        |
-| Vùng được chọn              | `#BAE6FD` | Token `accent`; dùng chữ tối `#0C4A6E` hoặc `foreground`                         |
-| Viền phân vùng              | `#CBD5E1` | Token `border`, dùng cho card/bảng; không mặc định đủ tương phản cho mọi control |
-| Thành công                  | `#15803D` | Biểu tượng/thông báo thành công kèm chữ                                          |
-| Cảnh báo                    | `#A16207` | Thời gian sắp hết, thao tác cần chú ý kèm chữ                                    |
-| Lỗi/nguy hiểm               | `#B91C1C` | Lỗi form, hủy/xóa; không dùng màu đỏ làm hành động chính thông thường            |
+Mọi route của nhóm đã có sẵn dưới dạng **trang trống** ("Phần của Thái (TV4), đang phát triển"), khai báo trong [route-owners.ts](../apps/web/src/app/route-owners.ts). Thay trang trống bằng trang thật như sau:
 
-Màu nhận diện nhạt khác với màu nút chính: nút cần đậm hơn để chữ dễ đọc. Kiểm tra tương phản thực tế; không coi việc có mã màu trong bảng là đã đạt WCAG AA. Chữ thường cần ít nhất 4.5:1, chữ lớn 3:1; ranh giới control quan trọng và trạng thái cần phân biệt theo yêu cầu accessibility phù hợp.
+1. **Tạo file trang** trong mô-đun của mình: `apps/web/src/features/<mô-đun>/pages/<tên>-page.tsx`, `export default`.
+2. **Bỏ dòng trang trống** của route đó trong `CUSTOMER_PLACEHOLDERS` hoặc `ADMIN_PLACEHOLDERS` (`app/route-owners.ts`).
+3. **Thêm route object** vào [router.tsx](../apps/web/src/router.tsx), trong `children` của layout khách (`/`) hoặc quản trị (`/admin`), dùng `lazy` để trang thành một chunk riêng:
 
-### Khai báo trong code
+   ```tsx
+   {
+     path: 'lookup',
+     handle: { title: 'Tra cứu vé' } satisfies RouteHandle,
+     lazy: async () => ({
+       Component: (await import('./features/bookings/pages/lookup-page')).default,
+     }),
+   },
+   ```
 
-- Theme hiện ở [styles.css](../apps/web/src/styles.css), ánh xạ qua Tailwind CSS variables.
-- Đã có các token `primary`, `primary-foreground`, `background`, `foreground`, `card`, `border`, `accent`.
-- Các màu nhận diện/chữ phụ/trạng thái trong bảng chưa có đủ token riêng. Khi cần, bổ sung tập trung trong theme qua PR; không giả định lớp như `text-success` đã tồn tại.
-- Dùng `bg-primary`, `text-primary-foreground`, `bg-background`, `bg-card`, `text-foreground`, `border-border`, `bg-accent` thay vì lặp mã hex trong từng trang.
-- Không đặt tên class chung như `.grid`, `header` cho style chỉ thuộc một tính năng mới vì có thể ảnh hưởng trang khác. Ưu tiên utility class hoặc class có phạm vi rõ.
+4. **Dựng trang** bằng khung chung: tiêu đề trang khách dùng `SkyBand`, trang quản trị dùng `AdminPageHeader`; nội dung trong `page-container`; control lấy từ `components/ui/`. Đặt `<title>` ngay trong component (React 19 tự đưa lên `<head>`).
+5. **Lấy dữ liệu** qua lớp `api/` + hook TanStack Query trong mô-đun (mẫu: `features/movies/api/` và `features/movies/hooks/`). SPA chỉ gọi REST của dịch vụ, không chạm CSDL.
+6. **Đủ trạng thái** loading / empty / error / success (mục 9), kiểm tra ở 360, 768, 1280 px (mục 14), rồi mở PR theo checklist (mục 15).
 
-## 3. Font và phân cấp chữ
-
-- Font **Be Vietnam Pro**, dự phòng `system-ui, sans-serif`; đã cài font local, không tự import thêm font từ CDN.
-- Dùng các độ đậm đã tải: 400 cho nội dung, 600 cho nhãn/nút/tiêu đề nhỏ, 800 cho thương hiệu/điểm nhấn.
-- Nội dung chính 16px, line-height khoảng 1.5–1.7; label/thông tin phụ tối thiểu 14px. Chữ 12px chỉ dùng metadata hoặc tagline không quan trọng.
-- Tiêu đề trang thông thường 24–32px; tiêu đề section 18–24px. Hero trang chủ có thể lớn hơn, co theo màn hình; không áp dụng cỡ hero cho mọi trang.
-- Một tiêu đề chính `h1` mỗi trang; `h2`, `h3` theo thứ bậc. Không chọn thẻ heading chỉ để lấy kích thước chữ.
-
-## 4. Khoảng cách và hình khối
-
-- Dùng thang spacing 4/8/12/16/24/32/48/64px. Với màn hình mới, ưu tiên bội số này để giữ nhịp nhất quán.
-- Khoảng cách giữa label và input 8px, giữa các trường 16–24px, giữa các section 24–32px.
-- Nội dung khách hàng có chiều rộng tối đa 1160px, căn giữa. Padding màn hình nhỏ 20px, màn hình lớn 24px.
-- Button/Input bo góc 8px; Dialog 12px; card 16px. Ưu tiên viền nhẹ, không lạm dụng đổ bóng.
-- Một số giá trị của trang khung hiện khác nhẹ, ví dụ gap 18px/card padding 26px; chuẩn hóa khi chỉnh component/layout chung, không tự sửa toàn bộ chỉ để làm tính năng riêng.
-
-## 5. Layout và responsive
-
-### Khách hàng
-
-- Dùng [CustomerLayout](../apps/web/src/layouts/customer-layout.tsx): header → nội dung → footer.
-- Màn hình tính năng không tự tạo một header/footer thứ hai.
-- Khi triển khai đặt vé, thể hiện các bước: suất/ghế → combo/thông tin → thanh toán → kết quả/vé; giữ ngữ cảnh suất và số tiền dễ thấy.
-- Poster có tỉ lệ/kích thước dự trữ, lazy loading khi phù hợp; tránh xô lệch bố cục.
-
-### Quản trị, manager và staff
-
-- Dùng [AdminLayout](../apps/web/src/layouts/admin-layout.tsx), sidebar desktop hiện rộng 250px.
-- Bố cục chung: tiêu đề và hành động chính → bộ lọc → bảng/nội dung → phân trang.
-- Chỉ hiển thị thao tác phù hợp vai trò sau khi tích hợp auth. Ẩn nút không thay thế phân quyền backend; layout hiện tại chưa có bảo vệ đăng nhập.
-- Bảng rộng cuộn trong vùng chứa, không làm toàn trang tràn ngang.
-
-### Mốc kiểm tra
-
-- Thiết kế mobile-first; kiểm tra trang khách hàng tại **360, 768 và 1280px**.
-- 360px: nội dung một cột, nút không tràn, không bị cắt label; header xuống dòng/menu gọn.
-- 768px: bố cục tablet, bộ lọc/nút được sắp lại hợp lý; trang quản trị dùng được.
-- 1280px: tận dụng nhiều cột nhưng giữ chiều rộng đọc phù hợp.
-- SeatMap có thể cuộn vùng riêng hoặc có điều khiển phù hợp; không thu nhỏ ghế đến mức khó chọn.
-- Các mốc trên là kích thước nghiệm thu, không bắt buộc mọi component có cùng số cột.
-
-## 6. Component dùng chung
-
-Thư mục: [components/ui](../apps/web/src/components/ui/). Hiện có Button, Input, Dialog và Table; các component dưới đây chưa có đủ triển khai.
-
-| Component                  | Quy tắc                                                                                                                                     |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Button                     | Dùng bản chung; `default` cho hành động chính, `outline` cho phụ. Một vùng thao tác ưu tiên một nút chính. Dùng Link/asChild khi điều hướng |
-| Input                      | Có label liên kết qua `htmlFor`/`id`; input lỗi có mô tả; không dùng placeholder thay label                                                 |
-| Dialog                     | Có tiêu đề, focus và thao tác đóng; dùng xác nhận trước hủy/xóa không hoàn tác; không dùng dialog cho mọi thông báo                         |
-| Table                      | Header rõ, dữ liệu phân trang; luôn có loading/empty/error state. DataTable lọc/sort/phân trang chưa được triển khai bởi Table cơ bản       |
-| Select/Pagination          | Khi phát sinh nhu cầu, thêm vào thư mục chung và review trước khi dùng nhiều mô-đun                                                         |
-| Badge/Alert/Toast/Skeleton | Chưa có bộ chung hoàn chỉnh; bổ sung dùng chung thay vì mỗi người tự tạo một bản                                                            |
-
-Ví dụ dùng Button hiện có:
+Trang khách mẫu (đã chạy typecheck với code hiện tại):
 
 ```tsx
-import { Button } from '@/components/ui/button';
+import { useState, type FormEvent } from 'react';
+import { SkyBand } from '../../../components/sky/sky-band';
+import { Button } from '../../../components/ui/button';
+import { EmptyState } from '../../../components/ui/empty-state';
+import { Field } from '../../../components/ui/field';
+import { Input } from '../../../components/ui/input';
 
-<div className="flex flex-wrap gap-3">
-  <Button type="submit" disabled={isSubmitting}>
-    {isSubmitting ? 'Đang lưu…' : 'Lưu thay đổi'}
-  </Button>
-  <Button type="button" variant="outline" onClick={onCancel}>
-    Quay lại
-  </Button>
-</div>;
+export default function LookupPage() {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(code.trim() ? null : 'Nhập mã vé, ví dụ SKY-8F2K91');
+  }
+
+  return (
+    <>
+      <title>Tra cứu vé · SkyCinema</title>
+      <SkyBand title="Tra cứu vé" />
+      <div className="page-container grid gap-8 py-8 md:py-10">
+        <form
+          noValidate
+          onSubmit={handleSubmit}
+          className="grid max-w-md gap-4 rounded-panel border border-border bg-card p-6 shadow-panel"
+        >
+          <Field
+            label="Mã vé"
+            hint="Mã có trong email xác nhận"
+            error={error}
+            required
+          >
+            {(control) => (
+              <Input
+                {...control}
+                name="code"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="SKY-8F2K91…"
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+              />
+            )}
+          </Field>
+          <Button type="submit" className="justify-self-start">
+            Tra cứu
+          </Button>
+        </form>
+        <EmptyState
+          headingLevel={2}
+          title="Chưa có kết quả"
+          description="Nhập mã vé để xem phim, rạp, suất và ghế."
+        />
+      </div>
+    </>
+  );
+}
 ```
 
-`isSubmitting` và `onCancel` do màn hình cung cấp. Không thêm một variant chưa tồn tại rồi sử dụng ngay; thay đổi API của component chung phải được review.
+Trang quản trị mẫu:
 
-## 7. Trạng thái và phản hồi
+```tsx
+import { Plus } from 'lucide-react';
+import { AdminPageHeader } from '../../../components/admin/admin-page-header';
+import { Badge } from '../../../components/ui/badge';
+import { Button } from '../../../components/ui/button';
+import { Table } from '../../../components/ui/table';
 
-- **Loading:** có mô tả hoặc skeleton, không để vùng trắng không giải thích; chỉ disable thao tác cần chặn, tránh gửi lặp.
-- **Empty:** nói rõ chưa có kết quả/dữ liệu, gợi ý bỏ lọc hoặc tạo mới nếu người dùng có quyền.
-- **Error:** tiếng Việt dễ hiểu, lỗi form cạnh trường; lỗi tải có cách thử lại. Không hiện stack trace, lỗi SQL hoặc khóa bí mật.
-- **Success:** xác nhận hành động bằng thông báo phù hợp, không chỉ đổi màu.
-- **Pending payment:** trang đang xác minh không tự hiển thị thành công. Kết quả lấy từ backend, không tin query string do client gửi.
-- **Giữ ghế:** bộ đếm phản ánh hạn do server cấp; hết hạn báo rõ và cập nhật lại trạng thái ghế.
-- Thông báo động dùng `role="status"` hoặc `role="alert"` phù hợp, không liên tục đọc lại bộ đếm mỗi giây qua trình đọc màn hình.
+export default function AdminCinemasPage() {
+  return (
+    <div className="grid gap-6">
+      <title>Rạp · SkyCinema</title>
+      <AdminPageHeader
+        title="Rạp"
+        actions={
+          <Button>
+            <Plus aria-hidden="true" />
+            Thêm rạp
+          </Button>
+        }
+      />
+      <Table>
+        <thead>
+          <tr>
+            <th scope="col">Tên rạp</th>
+            <th scope="col">Trạng thái</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>SkyCinema Quận 1</td>
+            <td>
+              <Badge tone="active">Đang hoạt động</Badge>
+            </td>
+          </tr>
+        </tbody>
+      </Table>
+    </div>
+  );
+}
+```
 
-## 8. SeatMap và vé
+`AdminPageHeader` mặc định hiện nhãn "Dữ liệu mẫu"; khi trang dùng API thật, truyền `sampleData={false}`.
 
-| Trạng thái ghế            | Hiển thị đề xuất                                    |
-| ------------------------- | --------------------------------------------------- |
-| Trống                     | Nền trắng, viền rõ và mã ghế                        |
-| Đang chọn bởi chính khách | Nền xanh đậm `primary`, chữ trắng và dấu chọn       |
-| Đang được người khác giữ  | Màu cảnh báo kèm ký hiệu khóa/nhãn, không chọn được |
-| Đã bán                    | Nền xám, dấu X hoặc nhãn đã bán, không chọn được    |
+## 3. Màu
 
-- Có chú giải trạng thái; thường/VIP/đôi được phân biệt bằng nhãn/biểu tượng hoặc hình khối, không chỉ màu.
-- Ghế chọn được là button có accessible name gồm mã ghế/loại/trạng thái; có focus và trạng thái chọn như `aria-pressed` phù hợp.
-- Mục tiêu vùng tương tác chính khoảng 44×44px; với sơ đồ lớn dùng vùng cuộn thay vì thu nhỏ mọi ghế.
-- Vé QR luôn kèm mã vé và thông tin phim/rạp/phòng/suất/ghế bằng chữ; có hướng dẫn check-in. Không mã hóa dữ liệu nhạy cảm trực tiếp vào QR.
-- Không dùng màu thành công hoặc trạng thái ghế trên client làm bằng chứng đã mua/được check-in; server xác nhận.
+Màu khai báo một chỗ trong [styles.css](../apps/web/src/styles.css): biến CSS theo `data-sky` trên `<html>`, ánh xạ sang Tailwind qua `@theme inline`. **Component chỉ dùng tên token** (`bg-primary`, `text-muted-foreground`...), không lặp mã hex. Nhờ vậy đổi chế độ trời thì cả trang đổi màu mà không sửa component.
 
-## 9. Accessibility và định dạng nội dung
+### Token theo chế độ trời
 
-- Tương phản WCAG AA, thao tác chính bằng bàn phím, focus nhìn thấy; không xóa outline mà không thay thế.
-- Ảnh nội dung có alt phù hợp; ảnh trang trí alt rỗng. Icon-only button có accessible name.
-- Form có label, hướng dẫn, thông báo lỗi liên kết và không xóa dữ liệu người dùng khi server trả lỗi.
-- Tôn trọng `prefers-reduced-motion` nếu thêm animation; không nháy hoặc chuyển động liên tục gây mất tập trung.
-- Dùng Intl với locale `vi-VN`; tiền VND, ngày dạng `20/12/2026`, giờ dạng `19:30`, timezone `Asia/Ho_Chi_Minh`.
-- Nội dung ngắn, cụ thể: “Đặt vé”, “Lưu thay đổi”, “Hủy đặt chỗ”; không để thuật ngữ kỹ thuật dành cho developer trong màn hình sản phẩm hoàn chỉnh.
+| Token (class Tailwind)           | Ban ngày              | Bình minh / Hoàng hôn | Dùng cho                                                    |
+| -------------------------------- | --------------------- | --------------------- | ----------------------------------------------------------- |
+| `primary` / `primary-foreground` | `#102F50` / trắng     | như Ban ngày          | Nút hành động chính (Đặt vé, Lưu, Thanh toán)               |
+| `primary-hover`                  | `#0B2440`             | như Ban ngày          | Hover nút chính (đã có trong `Button`)                      |
+| `background`                     | `#F5F9FB`             | `#FBF6F1`             | Nền phẳng khi không có bầu trời                             |
+| `foreground`                     | `#102F50`             | như Ban ngày          | Chữ chính                                                   |
+| `card`                           | `#FFFFFF`             | như Ban ngày          | Thẻ, form, bảng, popover                                    |
+| `muted` / `muted-foreground`     | `#F0F4F6` / `#33495A` | như Ban ngày          | Nền phụ, đầu bảng / chữ phụ                                 |
+| `accent` / `accent-foreground`   | `#E4F1F8` / `#124E75` | `#FCE9DD` / `#7A3A1D` | Vùng được chọn, hover / chữ nhấn, link                      |
+| `highlight`, `ring`              | `#155781`             | `#AE582F`             | Điểm nhấn, vạch mục đang chọn, viền focus                   |
+| `border`                         | `#CAD9E1`             | như Ban ngày          | Viền phân vùng (trang trí, **không** dùng làm viền control) |
+| `field`                          | `#7A90A0`             | như Ban ngày          | Viền ô nhập, nút `outline`, công tắc tắt                    |
 
-## 10. Cách áp dụng và review
+### Màu cố định (không đổi theo chế độ)
 
-- Leader quản lý theme/layout và duyệt thay đổi component chung; mỗi người chịu trách nhiệm UI mô-đun mình.
-- Thay đổi mã màu, font, token hoặc props component chung: gửi PR, mô tả lý do và cập nhật tài liệu này cùng code liên quan.
-- Quy tắc mới chưa có trong code phải được bổ sung vào theme/component trước khi nhiều người dùng. Không coi tài liệu là bằng chứng đã triển khai.
-- Với trang mới, gửi ảnh tại 360/768/1280px và cách kiểm tra tương tác; ưu tiên review một màn hình mẫu sớm thay vì chờ xong mô-đun.
+| Token                                                  | Mã                              | Dùng cho                                           |
+| ------------------------------------------------------ | ------------------------------- | -------------------------------------------------- |
+| `navy`, `cream`                                        | `#102F50`, `#FFF9EA`            | Chữ/nút trên nền tối (hero), viền poster đang chọn |
+| `destructive`, `destructive-hover`, `destructive-soft` | `#B91C1C`, `#991B1B`, `#FDECEC` | Lỗi, xoá, huỷ                                      |
+| `success`, `success-soft`                              | `#15803D`, `#E7F5EC`            | Thành công (luôn kèm chữ/biểu tượng)               |
+| `status-active` / `-soft`                              | `#185B48` / `#E1F2E9`           | Trạng thái hoạt động                               |
+| `status-draft` / `-soft`                               | `#76551C` / `#FBEFD2`           | Nháp, **cảnh báo** (sắp hết giờ giữ ghế)           |
+| `status-inactive` / `-soft`                            | `#505D67` / `#EDF0F2`           | Ngừng hoạt động                                    |
+| `locked` / `locked-foreground`                         | `#DCE5EB` / `#556876`           | Không chọn được (ghế đã bán, mục khoá)             |
+
+### Tương phản đã đo (WCAG 2.2)
+
+| Cặp                                                | Ban ngày                    | Bình minh / Hoàng hôn |
+| -------------------------------------------------- | --------------------------- | --------------------- |
+| `foreground` trên `background` / `card`            | 12,8 / 13,6                 | 12,7 / 13,6           |
+| `muted-foreground` trên `card` / `muted`           | 9,4 / 8,5                   | 9,4 / 8,5             |
+| `accent-foreground` trên `accent`                  | 7,7                         | 7,3                   |
+| `highlight` trên `card`                            | 7,7                         | 5,0                   |
+| `primary-foreground` trên `primary`                | 13,6                        | 13,6                  |
+| `destructive` / `success` trên `card`              | 6,5 / 5,0                   | 6,5 / 5,0             |
+| Badge: active / draft / inactive / locked / danger | 6,9 / 6,0 / 5,9 / 4,5 / 5,7 | như Ban ngày          |
+| `field` trên `card` (viền control)                 | 3,3                         | 3,3                   |
+
+Chữ thường cần ≥ 4,5:1, chữ lớn và viền control ≥ 3:1. Chữ đặt thẳng lên nền trời (không có thẻ trắng) đã được đo ở vùng nền tối nhất, ≥ 4,59:1. Thêm cặp màu mới thì tự đo, không suy ra từ bảng.
+
+### Khi cần màu riêng cho một chế độ
+
+Dùng variant `day:`, `dawn:`, `dusk:` (ví dụ `dusk:from-[#26244a]`). Chỉ dùng cho minh hoạ; màu chữ và nút luôn đi qua token.
+
+## 4. Chữ
+
+| Vai trò             | Font, class                                             | Cỡ                               |
+| ------------------- | ------------------------------------------------------- | -------------------------------- |
+| Nội dung, nhãn, nút | **Be Vietnam Pro** 400 / 600 (`font-sans`, mặc định)    | 14–16px; metadata tối thiểu 12px |
+| `h1` trang khách    | **Fraunces** (`font-display`), qua `SkyBand`            | 39px, ≥ 1280px: 51px             |
+| `h1` trang quản trị | `font-display`, qua `AdminPageHeader`                   | 34px, ≥ 768px: 44px              |
+| `h2` section        | `font-display text-[26px] md:text-[30px] leading-tight` | 26–30px                          |
+| `h3`, tiêu đề thẻ   | `font-sans font-semibold`                               | 16–20px                          |
+
+- Be Vietnam Pro chỉ tải độ đậm 400 và 600: dùng `font-normal` và `font-semibold`. `font-medium` sẽ hiện như 400, `font-bold` như 600 (trang tắt làm đậm giả bằng `font-synthesis: none`).
+- Fraunces chỉ dành cho tiêu đề, không dùng cho đoạn văn, nút, bảng.
+- Font cài local qua `@fontsource`, không nạp font từ CDN.
+- Một `h1` mỗi trang; `h2`, `h3` theo thứ bậc, không nhảy cấp. Không chọn thẻ heading chỉ để lấy cỡ chữ.
+- Số trong bảng, giá tiền so sánh: thêm `tabular-nums`.
+
+## 5. Khoảng cách, bo góc, bóng
+
+- **Khung nội dung:** utility `page-container`: rộng tối đa 1280px, padding ngang 16px (mobile) / 32px (≥ 768px) / 64px (≥ 1280px). Mọi trang khách dùng utility này thay vì tự đặt `max-w`.
+- **Nhịp dọc:** thang 4/8/12/16/24/32/48px. Label–ô nhập 6–8px (đã có trong `Field`), giữa các trường 16–24px, giữa các section 32–48px (`mt-8 md:mt-12`).
+- **Bo góc** (token): `rounded-poster` 6px · `rounded-banner` 7px · `rounded-control` 8px (nút, ô nhập) · `rounded-panel` 12px (thẻ, dialog, bảng).
+- **Bóng:** `shadow-panel` cho thẻ trắng nổi trên nền trời · `shadow-float` cho popover, nút nổi. Không tự chế bóng mới cho từng trang.
+- **Thẻ nội dung chuẩn:** `rounded-panel border border-border bg-card p-6 shadow-panel`.
+
+## 6. Layout
+
+### Khách hàng — [CustomerLayout](../apps/web/src/layouts/customer-layout.tsx)
+
+- Thứ tự: link "Đến nội dung chính" → header → `<main id="content">` → footer → nút trợ lý Mây. Trang của bạn chỉ render phần trong `<main>`, **không tự tạo header/footer thứ hai**.
+- Nền: `SkyBackdrop` cố định phía sau mọi trang (gradient + mây + vật thể theo chế độ). Nội dung đặt trên thẻ trắng hoặc dùng màu chữ token là đủ tương phản.
+- Header sticky; ở trang chủ dưới 1024px header đè lên hero (`handle.headerOverlay`). Trang khác không cần cấu hình gì.
+- `handle` của route ([route-handle.ts](../apps/web/src/app/route-handle.ts)): `title`, `headerOverlay`, `placeholder`. Thêm khoá mới thì sửa type này qua PR.
+- Menu chính (`layouts/parts/nav-items.ts`): Phim · Lịch chiếu · Tra cứu vé; menu tài khoản: Hồ sơ · Vé của tôi. Thêm mục menu thì sửa file này, không chép menu vào trang.
+
+### Quản trị, manager, staff — [AdminLayout](../apps/web/src/layouts/admin-layout.tsx)
+
+- Sidebar chia nhóm (`layouts/parts/admin-nav.tsx`): Nội dung · Rạp & suất · Vận hành · ... Trên mobile sidebar vào drawer.
+- Nền là `SkyBackdrop quiet` (không mây, không vật thể) để bảng dễ đọc.
+- Bố cục trang: `AdminPageHeader` (tiêu đề + nút chính) → bộ lọc → bảng → phân trang. Bảng rộng cuộn trong khung (`Table` đã có `overflow-x-auto`), trang không tràn ngang.
+- Ẩn nút theo vai trò không thay thế phân quyền backend. Layout chưa có bảo vệ đăng nhập; phần này chờ mô-đun tài khoản (Nhật).
+
+## 7. Component dùng chung
+
+Tất cả ở [components/ui](../apps/web/src/components/ui/). Xem trực tiếp ở `/_ui`.
+
+| Component                               | API chính                                                                                                                                                | Quy tắc                                                                                                                                                                                            |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button`                                | `variant`: `default` · `secondary` · `outline` · `ghost` · `link` · `danger` · `light`; `size`: `sm` · `md` (44px) · `lg` · `icon`; `asChild`; `loading` | Mỗi vùng thao tác một nút `default`. Điều hướng thì `asChild` + `<Link>`. Nút chỉ có icon dùng `size="icon"` + `aria-label`. Nút không tự ép `type`: trong form ghi rõ `type="submit"`/`"button"`. |
+| `Badge`                                 | `tone`: `neutral` · `highlight` · `active` · `draft` · `inactive` · `locked` · `danger`                                                                  | Trạng thái luôn có chữ, không chỉ màu.                                                                                                                                                             |
+| `AgeRatingBadge`                        | `rating`: `P` · `K` · `T13` · `T16` · `T18`                                                                                                              | Có sẵn mô tả cho trình đọc màn hình.                                                                                                                                                               |
+| `Field`                                 | `label`, `hint`, `error`, `required`, children là hàm nhận `{ id, aria-describedby, aria-invalid }`                                                      | Bọc mọi ô nhập. Tự nối label, gợi ý, lỗi.                                                                                                                                                          |
+| `Input`, `Textarea`, `Select`           | như phần tử gốc                                                                                                                                          | `Select` là `<select>` gốc có mũi tên; không tự dựng dropdown.                                                                                                                                     |
+| `Tabs`                                  | `items`, `value`, `onValueChange`, `label`, `idBase`, `variant`: `underline` · `display` · `segmented`; `tabPanelProps(idBase, value)`                   | Phím ←/→ đã có. Tab nào cần chia sẻ link thì lưu trên URL.                                                                                                                                         |
+| `Pagination`                            | `page`, `pageCount`, `hrefFor` **hoặc** `onPageChange`                                                                                                   | Ưu tiên `hrefFor` để trang nằm trên URL.                                                                                                                                                           |
+| `Dialog`                                | `open`, `onClose`, `title`, `description`, `footer`, `dismissible`                                                                                       | Dựa trên `<dialog>` gốc: giữ focus, Esc đóng. Dùng cho xác nhận xoá/huỷ, không dùng cho mọi thông báo.                                                                                             |
+| `Drawer`                                | `open`, `onClose`, `title`, `side`, `footer`                                                                                                             | Form dài (thêm/sửa) và menu mobile.                                                                                                                                                                |
+| `Popover`                               | `renderTrigger`, `children(close)`, `align`                                                                                                              | Menu nhỏ gắn với nút.                                                                                                                                                                              |
+| Toast                                   | `useToast().toast({ title, description, variant })`, `variant`: `success` · `error` · `info`                                                             | Báo kết quả hành động. Lỗi không tự tắt.                                                                                                                                                           |
+| `Skeleton`, `SkeletonGroup`             | `SkeletonGroup label="Đang tải phim…"`                                                                                                                   | Giữ đúng kích thước nội dung thật để không xô lệch.                                                                                                                                                |
+| `EmptyState`                            | `variant`: `empty` · `error` · `not-found`; `title`, `description`, `action`, `headingLevel`                                                             | Rỗng, lỗi tải, không tìm thấy.                                                                                                                                                                     |
+| `Table`                                 | như `<table>`, có `wrapperClassName`                                                                                                                     | `th scope="col"`; luôn kèm loading/empty/error.                                                                                                                                                    |
+| `SkyBand` (`components/sky/`)           | `title`, `children`                                                                                                                                      | Dải tiêu đề + `h1` cho trang khách.                                                                                                                                                                |
+| `AdminPageHeader` (`components/admin/`) | `title`, `actions`, `sampleData`                                                                                                                         | Tiêu đề + `h1` cho trang quản trị.                                                                                                                                                                 |
+| `Logo` (`components/brand/`)            |                                                                                                                                                          | Không vẽ lại logo trong trang.                                                                                                                                                                     |
+
+**Component của mô-đun phim** (`features/movies/components/`): `Poster` (ảnh poster có khung dự phòng khi thiếu/lỗi ảnh), `MovieCard`, `ShowtimeButton`, `DateStrip`. Mô-đun khác cần dùng (ví dụ poster ở trang vé) thì import được; nếu dùng ở nhiều nơi, đề xuất chuyển sang `components/`.
+
+**Chưa có, thêm khi cần qua PR:** Checkbox/Radio group dùng chung, DatePicker, DataTable có sort, Stepper các bước đặt vé, SeatMap.
+
+## 8. Bầu trời và hiệu ứng
+
+### Đã có
+
+| Thành phần                    | Ở đâu           | Ghi chú                                                                                             |
+| ----------------------------- | --------------- | --------------------------------------------------------------------------------------------------- |
+| Hero bầu trời (`HeroSky`)     | Chỉ trang chủ   | Ảnh theo chế độ, mây, chim, hạt; nút tạm dừng góc dưới trái                                         |
+| Vòng poster 3D "Phim nổi bật" | Chỉ trang chủ   | Tự chuyển 5 giây/lần, có nút tạm dừng, phím ←/→, kéo/vuốt                                           |
+| `SkyBackdrop`                 | Mọi trang       | Mây parallax khi cuộn, vật thể theo chế độ (khinh khí cầu, diều / cánh hoa / sao, chim), nguồn sáng |
+| `SkyBand`                     | Đầu trang khách | Một đám mây trôi chậm sau tiêu đề                                                                   |
+| Ánh nắng khi rê (`Sunlit`)    | Vòng poster     | Vệt sáng theo chuột                                                                                 |
+| Mây nâng poster               | Lưới phim       | Hover/focus: poster nhô lên, mây hiện phía sau                                                      |
+| Đổi chế độ trời               | Toàn web        | Vòng tròn lan từ nút bấm (View Transitions)                                                         |
+
+### Công tắc "Hiệu ứng chuyển động"
+
+Trong menu chế độ trời (desktop) và menu mobile. Tắt thì `<html data-motion="paused">` được đặt và lưu vào `localStorage` (`skycinema.motion`). Kết hợp với `prefers-reduced-motion` của hệ điều hành:
+
+- Hook: `useReducedMotion()` (`hooks/`) và `useMotionPaused()` (`theme/motion-preference.ts`).
+- CSS: dùng `motion-safe:` cho animation; animation lặp vô hạn gắn class `sky-anim` để công tắc dừng được (`[data-motion='paused'] .sky-anim { animation-play-state: paused }`).
+
+### Quy tắc khi thêm hiệu ứng
+
+- Chỉ animate `transform` và `opacity`. Không animate `width`, `height`, `top`, `left`, `filter` liên tục.
+- Thời lượng tương tác 150–300ms; xuất hiện tối đa 700ms. Hover: nâng tối đa 4px, phóng tối đa 1,03.
+- Chuyển động tự chạy quá 5 giây phải có nút dừng và phải dừng khi tắt công tắc chung.
+- Không nghiêng 3D theo chuột, không nháy, không parallax trong trang nghiệp vụ (chọn ghế, thanh toán, quản trị).
+- Ảnh trang trí: `alt=""` + `aria-hidden="true"` + `pointer-events-none`.
+- Đổi màu theo chế độ bằng token hoặc variant `day:/dawn:/dusk:`, không đọc chế độ bằng JavaScript nếu CSS làm được.
+
+## 9. Trạng thái và phản hồi
+
+| Trạng thái     | Dùng                                                               | Quy tắc                                                                   |
+| -------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| Loading        | `Skeleton` / `SkeletonGroup`; `Button loading` khi gửi             | Không để vùng trắng; chỉ khoá thao tác đang chờ, tránh gửi lặp            |
+| Empty          | `EmptyState variant="empty"`                                       | Nói rõ chưa có gì, gợi ý bỏ lọc hoặc tạo mới                              |
+| Error          | `EmptyState variant="error"` + nút "Thử lại"; lỗi form cạnh trường | Tiếng Việt dễ hiểu, có cách sửa; không hiện stack trace, SQL, khoá bí mật |
+| Success        | `useToast` `variant: 'success'`                                    | Không chỉ đổi màu                                                         |
+| Không tìm thấy | `EmptyState variant="not-found"`                                   | Có link quay lại                                                          |
+| Chờ thanh toán | Trang riêng                                                        | Không tự báo thành công; kết quả lấy từ backend, không tin query string   |
+| Giữ ghế        | Bộ đếm                                                             | Theo hạn server cấp; hết hạn báo rõ và tải lại trạng thái ghế             |
+
+- Thông báo động dùng `role="status"` / `aria-live="polite"`, lỗi khẩn dùng `role="alert"`. Không để trình đọc màn hình đọc bộ đếm mỗi giây.
+- **Thử trạng thái khi dev:** `useDemoState()` (`hooks/use-demo-state.ts`) đọc `?_state=loading|empty|error` trên URL, chỉ chạy ở bản dev. Ví dụ `/movies?_state=empty`.
+
+## 10. Form
+
+- `react-hook-form` + **schema zod dùng chung FE/BE** trong `packages/contracts` (theo đề). Mẫu đang có: form phim ở `features/movies/admin/` với `movie-schema.ts`.
+- Mỗi ô nhập bọc trong `Field`: có label (không dùng placeholder thay label), gợi ý, lỗi ngay dưới ô. Khi gửi lỗi, focus vào ô lỗi đầu tiên.
+- `name` và `autoComplete` đúng nghĩa (`email`, `current-password`, `new-password`, `tel`); `type` đúng (`email`, `tel`, `number`). Mã vé, mã OTP: `spellCheck={false}`.
+- Placeholder chỉ gợi ý mẫu và kết thúc bằng `…`. Nút gửi chỉ khoá khi request đang chạy.
+- Server trả lỗi thì giữ nguyên dữ liệu người dùng đã nhập.
+
+## 11. Định dạng tiền, ngày, giờ
+
+Dùng hàm trong [lib/format.ts](../apps/web/src/lib/format.ts), không tự format:
+
+| Hàm                                | Kết quả                                                  |
+| ---------------------------------- | -------------------------------------------------------- |
+| `formatPrice(95000)`               | `95.000 đ` (khoảng trắng không ngắt dòng)                |
+| `formatDate(value)`                | `20/12/2026`                                             |
+| `formatDayMonth(value)`            | `20/12`                                                  |
+| `formatTime(value)`                | `19:30`                                                  |
+| `formatWeekday(value)`             | `CN`, `Thứ 2` … `Thứ 7`                                  |
+| `toDateKey(value)`                 | `2026-12-20` (ngày theo giờ Việt Nam, dùng làm khoá/URL) |
+| `formatDateKeyLabel('2026-12-20')` | `CN 20/12`                                               |
+| `formatDuration(118)`              | `118 phút`                                               |
+
+Tất cả dùng `Intl` với `vi-VN` và múi giờ `Asia/Ho_Chi_Minh`. API trả thời gian dạng ISO UTC; chỉ đổi sang giờ Việt Nam khi hiển thị.
+
+## 12. Sơ đồ ghế và vé
+
+| Trạng thái ghế       | Hiển thị                                        | Token                                    |
+| -------------------- | ----------------------------------------------- | ---------------------------------------- |
+| Trống                | Nền trắng, viền rõ, mã ghế                      | `bg-card border-field`                   |
+| Đang chọn (của mình) | Nền đậm, chữ trắng, dấu chọn                    | `bg-primary text-primary-foreground`     |
+| Người khác đang giữ  | Nền cảnh báo + biểu tượng khoá, không chọn được | `bg-status-draft-soft text-status-draft` |
+| Đã bán               | Nền xám + dấu X, không chọn được                | `bg-locked text-locked-foreground`       |
+
+- Có chú giải; thường/VIP/đôi phân biệt bằng nhãn hoặc hình khối, không chỉ bằng màu.
+- Mỗi ghế chọn được là `<button>` có tên đầy đủ (mã ghế, loại, trạng thái) và `aria-pressed`. Vùng bấm khoảng 44×44px; sơ đồ lớn thì cho vùng cuộn riêng, không thu nhỏ ghế.
+- Vé: gợi ý dạng **thẻ lên máy bay** (hợp chủ đề Sky): phim, rạp, phòng, suất, ghế bằng chữ, mã vé và QR. QR không chứa dữ liệu nhạy cảm. Trạng thái trên client không phải bằng chứng đã mua hay đã check-in; server xác nhận.
+
+## 13. Accessibility
+
+Đã có trong khung chung: link "Đến nội dung chính", viền focus 2px theo token `ring` cho mọi phần tử, `scroll-padding-top` để phần tử được focus không bị header che, `<dialog>` gốc giữ focus, tôn trọng `prefers-reduced-motion`. Khi làm trang, giữ các điều sau:
+
+- Thao tác chính làm được bằng bàn phím; không xoá outline nếu không có viền thay thế.
+- Dùng phần tử đúng nghĩa: `<button>` cho hành động, `<Link>` cho điều hướng; không gắn `onClick` vào `<div>`.
+- Ảnh nội dung có `alt` mô tả; ảnh trang trí `alt=""`. Icon trang trí `aria-hidden="true"`; nút chỉ có icon phải có `aria-label`.
+- Ô nhập có label (qua `Field`); lỗi nối bằng `aria-describedby`.
+- Ảnh có kích thước dự trữ (`width`/`height` hoặc `aspect-*`) để không xô lệch; ảnh dưới màn hình đầu `loading="lazy"`.
+- Chữ ngắn, cụ thể: "Đặt vé", "Lưu thay đổi", "Huỷ đặt chỗ"; không để thuật ngữ kỹ thuật trên màn hình sản phẩm.
+
+## 14. Responsive
+
+- Mobile-first. Kiểm tra trang khách ở **360, 768, 1280px** (thêm 1440px nếu trang rộng); trang quản trị ở 768 và 1280px.
+- Breakpoint Tailwind mặc định: `sm` 640 · `md` 768 · `lg` 1024 (header đổi từ menu 3 gạch sang menu ngang) · `xl` 1280.
+- Không được tràn ngang ở mọi cỡ (`document.documentElement.scrollWidth === innerWidth`). Bảng và sơ đồ ghế cuộn trong khung riêng.
+- Vùng bấm tối thiểu 44×44px trên mobile (`Button` `md`/`icon` đã đủ).
+
+## 15. Thay đổi phần chung và review
+
+- **Phần chung** gồm: `styles.css`, `components/ui/`, `components/sky/`, `components/brand/`, `components/admin/`, `layouts/`, `theme/`, `hooks/` dùng chung, `lib/format.ts`, `router.tsx`, `app/`. Muốn đổi token, font, props component, layout: mở PR riêng, nêu lý do, cập nhật tài liệu này trong cùng PR. Leader duyệt.
+- **Route mới:** thêm vào `router.tsx` theo mục 2, mỗi PR chỉ đụng route của mình để tránh xung đột.
+- Thư viện mới ngoài bảng công nghệ của đề: báo nhóm và nêu lý do trước khi cài. Bộ giao diện hiện chỉ thêm một gói: `@fontsource-variable/fraunces` (font tiêu đề).
+- Không đặt class CSS toàn cục kiểu `.grid`, `.card` trong mô-đun; dùng utility Tailwind hoặc class có tiền tố rõ (`movie-card-...`).
+- Code không viết comment giải thích dài; tên hàm, biến tự nói rõ ý.
+
+### Trước khi mở PR giao diện
+
+```bash
+npm run lint
+npm run format:check
+npm run typecheck
+npm test
+npm run build -w @skycinema/web
+```
+
+Mức hiện tại của bộ giao diện chung (để so sánh khi thêm trang): JS tải ban đầu (gzip) `/` 152,9 KB · `/movies` 147,8 KB · `/showtimes` 144,7 KB · `/admin/movies` 190,2 KB; giới hạn của đề là 250 KB. CLS ≤ 0,001.
 
 ### Checklist PR giao diện
 
-- [ ] Đúng layout, font và màu chung; không tạo component nền trùng.
-- [ ] Không tràn trang ở 360/768/1280px; bảng/SeatMap cuộn riêng nếu cần.
-- [ ] Có loading, empty, error, success và disable/pending khi phù hợp.
-- [ ] Form có label/lỗi; bàn phím/focus/độ tương phản được kiểm tra.
-- [ ] Thông tin tiền, ngày và giờ đúng định dạng/múi giờ.
-- [ ] API lỗi hoặc request chậm không làm giao diện báo thành công sai.
-- [ ] Có ảnh/cách kiểm tra và test phù hợp cho thay đổi quan trọng.
+- [ ] Trang nằm trong `features/<mô-đun>/pages/`, route dùng `lazy`, đã bỏ dòng trang trống tương ứng.
+- [ ] Dùng layout, token màu, font, component chung; không tạo component nền trùng; không lặp mã hex.
+- [ ] Có loading, empty, error, success; nút gửi khoá khi đang chờ.
+- [ ] Form có label, lỗi cạnh trường, giữ dữ liệu khi server lỗi.
+- [ ] Tiền, ngày, giờ dùng `lib/format.ts`.
+- [ ] Bàn phím, focus, tương phản đã thử; hiệu ứng mới tôn trọng giảm chuyển động và công tắc chung.
+- [ ] Không tràn ngang ở 360/768/1280px; ảnh chụp 3 cỡ trong mô tả PR.
+- [ ] Đã thử cả 3 chế độ trời.
+- [ ] Lint, format, typecheck, test, build đạt.

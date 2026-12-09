@@ -1,182 +1,137 @@
-import { useEffect, useRef, useState } from 'react';
+import { SkyBackdrop } from '../components/sky/sky-backdrop';
+import { Menu } from 'lucide-react';
+import { useState } from 'react';
 import {
-  ArrowLeft,
-  BarChart3,
-  Building2,
-  Film,
-  LayoutDashboard,
-  Menu,
-  QrCode,
-  Ticket,
-  Users,
-  X,
-} from 'lucide-react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+  Link,
+  Outlet,
+  ScrollRestoration,
+  useLocation,
+  useMatches,
+} from 'react-router-dom';
+import { getHandle } from '../app/route-handle';
+import { Drawer } from '../components/ui/drawer';
+import { AccountAvatar } from './parts/account-menu';
+import { AdminNav, findAdminNav } from './parts/admin-nav';
+import { SkyModeMenu } from './parts/sky-mode-menu';
 
-const ADMIN_GROUPS = [
-  {
-    label: 'Vận hành',
-    items: [
-      {
-        to: '/admin/bookings',
-        label: 'Đặt chỗ & vé',
-        icon: Ticket,
-        end: false,
-      },
-      {
-        to: '/admin/check-in',
-        label: 'Soát vé check-in',
-        icon: QrCode,
-        end: false,
-      },
-    ],
-  },
-  {
-    label: 'Quản trị',
-    items: [
-      { to: '/admin', label: 'Tổng quan', icon: LayoutDashboard, end: true },
-      { to: '/admin/users', label: 'Người dùng', icon: Users, end: false },
-      { to: '/admin/movies', label: 'Phim', icon: Film, end: false },
-      {
-        to: '/admin/cinemas',
-        label: 'Rạp & suất chiếu',
-        icon: Building2,
-        end: false,
-      },
-      { to: '/admin/reports', label: 'Báo cáo', icon: BarChart3, end: false },
-    ],
-  },
-] as const;
-
-export function AdminLayout() {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { pathname } = useLocation();
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMobileMenuOpen(false);
-        menuButtonRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mobileMenuOpen]);
-
-  const navContent = (
-    <div className="flex flex-1 flex-col justify-between gap-6">
-      <nav aria-label="Quản trị" className="space-y-6">
-        {ADMIN_GROUPS.map((group) => (
-          <div key={group.label} className="space-y-1.5">
-            <p className="px-3 text-sm font-semibold text-muted-foreground">
-              {group.label}
-            </p>
-            <div className="space-y-1">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      `flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-semibold transition-[background-color,color] duration-150 ${
-                        isActive
-                          ? 'bg-accent/70 text-sky-950'
-                          : 'text-muted-foreground hover:bg-sky-50 hover:text-foreground'
-                      }`
-                    }
-                  >
-                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{item.label}</span>
-                  </NavLink>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </nav>
-
-      <div className="space-y-3 border-t border-border pt-4 text-sm">
-        <Link
-          to="/"
-          className="inline-flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 font-semibold text-primary transition-[background-color] duration-150 hover:bg-sky-50"
-        >
-          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Về trang khách hàng</span>
-        </Link>
-        <p className="px-3 text-sm text-muted-foreground">
-          Chế độ giao diện mẫu
-        </p>
-      </div>
-    </div>
-  );
+function AdminBreadcrumb() {
+  const location = useLocation();
+  const matches = useMatches();
+  const nav = findAdminNav(location.pathname);
+  const title = getHandle(matches.at(-1))?.title;
+  const trail = [nav?.group.label, nav?.item.label];
+  if (title && !trail.includes(title)) trail.push(title);
+  const labels = trail.filter((value): value is string => Boolean(value));
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[250px_minmax(0,1fr)]">
-      {/* Mobile compact top bar */}
-      <header className="sticky top-0 z-30 border-b border-border bg-white md:hidden">
-        <div className="flex h-16 items-center justify-between gap-3 px-4">
+    <nav aria-label="Vị trí trang" className="hidden lg:block">
+      <ol className="flex items-center gap-3 text-sm text-foreground">
+        <li>
           <Link
             to="/admin"
-            className="text-lg font-extrabold tracking-tight text-sky-900"
+            className="rounded-sm underline-offset-4 hover:underline"
           >
-            SkyCinema Vận hành
+            Quản trị
           </Link>
-          <button
-            ref={menuButtonRef}
-            type="button"
-            aria-expanded={mobileMenuOpen}
-            aria-controls="admin-mobile-nav"
-            aria-label={
-              mobileMenuOpen ? 'Đóng menu quản trị' : 'Mở menu quản trị'
-            }
-            onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card text-foreground transition-[background-color] duration-150 hover:bg-sky-50"
-          >
-            {mobileMenuOpen ? (
-              <X className="h-5 w-5" aria-hidden="true" />
-            ) : (
-              <Menu className="h-5 w-5" aria-hidden="true" />
-            )}
-          </button>
-        </div>
+        </li>
+        {labels.map((label, index) => (
+          <li key={index} className="flex items-center gap-3">
+            <span aria-hidden="true" className="text-muted-foreground">
+              /
+            </span>
+            <span
+              aria-current={index === labels.length - 1 ? 'page' : undefined}
+            >
+              {label}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
 
-        {mobileMenuOpen && (
-          <div
-            id="admin-mobile-nav"
-            className="border-t border-border bg-white px-4 py-4"
-          >
-            {navContent}
-          </div>
-        )}
-      </header>
+export function AdminLayout() {
+  const location = useLocation();
+  const matches = useMatches();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const nav = findAdminNav(location.pathname);
+  const shortTitle =
+    nav?.item.label ?? getHandle(matches.at(-1))?.title ?? 'Quản trị';
 
-      {/* Desktop fixed 250px sidebar */}
-      <aside className="hidden flex-col border-r border-border bg-white p-5 md:flex">
-        <div className="mb-6 border-b border-border pb-4">
-          <Link
-            to="/"
-            className="block text-xl font-extrabold tracking-tight text-sky-900"
-          >
-            SkyCinema
-          </Link>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Quản trị &amp; vận hành rạp
-          </p>
+  return (
+    <div className="relative isolate min-h-dvh text-foreground lg:grid lg:grid-cols-[212px_minmax(0,1fr)]">
+      <a
+        href="#content"
+        className="sr-only rounded-control bg-card px-4 py-3 font-semibold text-foreground shadow-float focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50"
+      >
+        Đến nội dung chính
+      </a>
+      <SkyBackdrop quiet />
+      <aside className="surface-dark hidden bg-navy text-white lg:block">
+        <div className="sticky top-0 h-dvh overflow-y-auto px-4 py-6">
+          <AdminNav tone="dark" />
         </div>
-        {navContent}
       </aside>
 
-      <main id="content" className="min-w-0 p-5 sm:p-6 lg:p-8">
-        <Outlet />
-      </main>
+      <div className="flex min-h-dvh min-w-0 flex-col">
+        <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur">
+          <div className="flex h-[72px] items-center gap-3 px-4 md:px-8">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Mở menu quản trị"
+              aria-expanded={menuOpen}
+              className="-ml-2 inline-flex size-11 items-center justify-center rounded-control transition-colors hover:bg-accent lg:hidden"
+            >
+              <Menu aria-hidden="true" className="size-6" />
+            </button>
+            <p className="text-lg font-semibold lg:hidden">{shortTitle}</p>
+            <AdminBreadcrumb />
+            <div className="ml-auto flex items-center gap-2">
+              <SkyModeMenu />
+              <div className="flex items-center gap-3">
+                <AccountAvatar initials="QT" />
+                <span className="grid leading-tight">
+                  <span className="text-sm font-semibold">
+                    <span className="sm:hidden">Quản trị</span>
+                    <span className="hidden sm:inline">Quản trị viên</span>
+                  </span>
+                  <span className="hidden text-xs text-muted-foreground sm:block">
+                    Tài khoản mẫu
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main
+          id="content"
+          tabIndex={-1}
+          className="flex-1 px-4 py-6 focus:outline-none md:px-8 md:py-8"
+        >
+          <div
+            key={location.pathname}
+            className="motion-safe:animate-[page-in_200ms_ease-out]"
+          >
+            <Outlet />
+          </div>
+        </main>
+        <footer className="mx-4 border-t border-border py-3 text-sm text-muted-foreground md:mx-8">
+          SkyCinema · Quản trị nội dung
+        </footer>
+      </div>
+
+      <Drawer
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        title="Menu quản trị"
+        side="left"
+      >
+        <AdminNav tone="light" onNavigate={() => setMenuOpen(false)} />
+      </Drawer>
+      <ScrollRestoration getKey={(entry) => entry.pathname} />
     </div>
   );
 }
