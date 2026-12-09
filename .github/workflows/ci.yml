@@ -17,6 +17,19 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=12
+      cinemas-test-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: cinemas_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U test -d cinemas_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,6 +42,7 @@ jobs:
         env:
           CORE_TEST_DATABASE_URL: postgresql://sky_core:ci_core_test_only@127.0.0.1:5541/sky_core
           REQUIRE_PG_TESTS: '1'
+          CINEMAS_TEST_DATABASE_URL: postgresql://test:test@localhost:${{ job.services.cinemas-test-db.ports[5432] }}/cinemas_test
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
       - uses: actions/upload-artifact@v4

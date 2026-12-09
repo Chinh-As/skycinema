@@ -16,6 +16,10 @@ export const env = z
     DATABASE_URL: z.string().url(),
     CORS_ORIGIN: z.string().default('http://localhost:5173'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+    CINEMAS_DEV_TOKEN: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{32,}$/)
+      .optional(),
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),

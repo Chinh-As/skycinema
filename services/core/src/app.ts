@@ -1,4 +1,5 @@
-import express from 'express';
+import express, { type RequestHandler } from 'express';
+import type { Knex } from 'knex';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -21,13 +22,27 @@ import {
   createDefaultSeatLayoutProvider,
   type SeatLayoutProvider,
 } from './modules/bookings/seat-layout-provider';
+import { createCinemasDevAccess } from './modules/cinemas/cinemas-access';
+import {
+  createCinemasRouter,
+  createShowtimeLayoutRouter,
+} from './modules/cinemas/cinemas.router';
 
 export interface CreateAppOptions {
+  database?: Knex;
+  authorizeCinemas?: RequestHandler;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
 }
 
-export function createApp(options?: CreateAppOptions) {
+export function createApp({
+  database = db,
+  authorizeCinemas = createCinemasDevAccess(
+    env.NODE_ENV === 'development' ? env.CINEMAS_DEV_TOKEN : undefined,
+  ),
+  bookingsRepository,
+  seatLayoutProvider,
+}: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -77,7 +92,7 @@ export function createApp(options?: CreateAppOptions) {
   });
   app.get('/api/v1/ready', async (req, res) => {
     try {
-      await db.raw('select 1');
+      await database.raw('select 1');
       res.json({ data: { service: 'core', status: 'ready' } });
     } catch {
       res.status(503).json({
@@ -90,18 +105,19 @@ export function createApp(options?: CreateAppOptions) {
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
+  app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
 
-  const bookingsRepository =
-    options?.bookingsRepository ?? new PgBookingsRepository(db);
-  const seatLayoutProvider =
-    options?.seatLayoutProvider ??
+  const resolvedBookingsRepository =
+    bookingsRepository ?? new PgBookingsRepository(database);
+  const resolvedSeatLayoutProvider =
+    seatLayoutProvider ??
     createDefaultSeatLayoutProvider(env.CINEMAS_API_BASE_URL);
   const bookingsService = new BookingsService(
-    bookingsRepository,
-    seatLayoutProvider,
+    resolvedBookingsRepository,
+    resolvedSeatLayoutProvider,
   );
   app.use('/api/v1', createBookingsRouter(bookingsService));
-
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },

@@ -157,6 +157,42 @@ export const routes: RouteObject[] = [
         }),
       },
       {
+        lazy: async () => ({
+          Component: (
+            await import('./features/cinemas/admin/cinema-admin-layout')
+          ).default,
+        }),
+        children: [
+          {
+            path: 'cinemas',
+            handle: { title: 'Rạp' } satisfies RouteHandle,
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/admin-cinemas-page')
+              ).default,
+            }),
+          },
+          {
+            path: 'cinemas/:cinemaId/rooms',
+            handle: { title: 'Phòng chiếu' } satisfies RouteHandle,
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/admin-cinemas-page')
+              ).default,
+            }),
+          },
+          {
+            path: 'rooms/:roomId/seats',
+            handle: { title: 'Sơ đồ ghế' } satisfies RouteHandle,
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/admin-room-seats-page')
+              ).default,
+            }),
+          },
+        ],
+      },
+      {
         path: 'bookings',
         handle: { title: 'Đặt chỗ' } satisfies RouteHandle,
         lazy: async () => ({
