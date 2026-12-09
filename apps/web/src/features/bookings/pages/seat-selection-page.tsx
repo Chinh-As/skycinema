@@ -2,14 +2,31 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   Calendar,
   CheckCircle2,
   MapPin,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { SkyBand } from '@/components/sky/sky-band';
+import {
+  AGE_RATINGS,
+  AgeRatingBadge,
+  type AgeRating,
+} from '@/components/ui/age-rating-badge';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { formatDate, formatTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import {
+  saveLiveHoldHandoff,
+  type LiveHoldCheckoutHandoff,
+} from '../bookings-logic';
 import { BookingStepper } from '../components/booking-stepper';
 import { BookingSummarySidebar } from '../components/booking-summary-sidebar';
 import { SeatMap } from '../components/seat-map';
@@ -22,12 +39,13 @@ import {
   releaseSeatHold,
 } from '../seat-map-api';
 import {
+  calculateSeatsSubtotalVnd,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
-  formatShowtimeDateTime,
   isOnlineBookingClosed,
   toggleSeatSelection,
   type SeatHoldSession,
+  type ShowtimeSeatMapData,
 } from '../seat-map-logic';
 
 const SEAT_MAP_POLL_INTERVAL_MS = 12_000;
@@ -60,6 +78,25 @@ const SHOWTIME_SWITCH_OPTIONS: readonly ShowtimeSwitchOption[] = [
   },
 ];
 
+function normalizeAgeRating(rating: string): AgeRating {
+  return (AGE_RATINGS as readonly string[]).includes(rating)
+    ? (rating as AgeRating)
+    : 'P';
+}
+
+function toContractSeatType(
+  type: 'standard' | 'vip' | 'couple',
+): 'STANDARD' | 'VIP' | 'COUPLE' {
+  switch (type) {
+    case 'vip':
+      return 'VIP';
+    case 'couple':
+      return 'COUPLE';
+    default:
+      return 'STANDARD';
+  }
+}
+
 export default function SeatSelectionPage() {
   const { showtimeId = 'demo-showtime-01' } = useParams();
   const navigate = useNavigate();
@@ -77,6 +114,9 @@ export default function SeatSelectionPage() {
   const [expiredSeatCodes, setExpiredSeatCodes] = useState<string[]>([]);
   const [isExpiredDialogOpen, setIsExpiredDialogOpen] = useState(false);
   const [isSwitchShowtimeOpen, setIsSwitchShowtimeOpen] = useState(false);
+  const [pendingSwitchShowtimeId, setPendingSwitchShowtimeId] = useState<
+    string | null
+  >(null);
 
   const syncedHoldIdRef = useRef<string | null>(null);
   const holdSessionRef = useRef<SeatHoldSession | null>(null);
@@ -101,6 +141,7 @@ export default function SeatSelectionPage() {
     setConflictMessage(null);
     setHoldSuccessMessage(null);
     setIsExpiredDialogOpen(false);
+    setPendingSwitchShowtimeId(null);
   }, [showtimeId]);
 
   useEffect(() => {
@@ -145,7 +186,6 @@ export default function SeatSelectionPage() {
       return;
     }
 
-    // Remove locally selected seats that became unavailable due to other users
     const unavailableSet = new Set(
       data.seats
         .filter((s) => s.status === 'sold' || s.status === 'held_by_other')
@@ -195,6 +235,39 @@ export default function SeatSelectionPage() {
     return () => window.clearInterval(intervalId);
   }, [holdSession, activeSeats, queryClient, showtimeId]);
 
+  const proceedToCheckout = (
+    data: ShowtimeSeatMapData,
+    session: SeatHoldSession,
+  ) => {
+    const heldSet = new Set(session.seatIds);
+    const heldSeats = data.seats.filter((seat) => heldSet.has(seat.id));
+    const handoff: LiveHoldCheckoutHandoff = {
+      holdId: session.holdId,
+      showtimeId: data.showtimeId,
+      movieTitle: data.movieTitle,
+      ageRating: normalizeAgeRating(data.ageRating),
+      format: data.formatLabel,
+      cinemaName: data.cinemaName,
+      roomName: data.roomName,
+      startsAtIso: data.startsAtIso,
+      seats: heldSeats.map((seat) => ({
+        id: seat.id,
+        code: seat.code,
+        seatType: toContractSeatType(seat.type),
+        priceVnd: seat.priceVnd,
+      })),
+      ticketSubtotalVnd: calculateSeatsSubtotalVnd(data.seats, session.seatIds),
+      expiresAtIso: session.expiresAtIso,
+      serverTimeOffsetMs: serverClockOffsetMsRef.current,
+      source: 'live-hold',
+    };
+
+    saveLiveHoldHandoff(handoff);
+    navigate(`/checkout/${encodeURIComponent(session.holdId)}`, {
+      state: { liveHoldHandoff: handoff },
+    });
+  };
+
   const handleToggleSeat = (seatId: string) => {
     setSelectionError(null);
     setHoldSuccessMessage(null);
@@ -216,6 +289,19 @@ export default function SeatSelectionPage() {
 
   const handleHoldAndContinue = async () => {
     if (selectedIds.length === 0 || isSubmitting) return;
+
+    const currentData = seatMapQuery.data;
+    if (
+      holdSession &&
+      remainingSeconds > 0 &&
+      currentData &&
+      holdSession.seatIds.length === selectedIds.length &&
+      holdSession.seatIds.every((id) => selectedIds.includes(id))
+    ) {
+      proceedToCheckout(currentData, holdSession);
+      return;
+    }
+
     setIsSubmitting(true);
     setSelectionError(null);
     setConflictMessage(null);
@@ -296,212 +382,349 @@ export default function SeatSelectionPage() {
     }
   };
 
-  const handleSwitchShowtime = async (targetShowtimeId: string) => {
+  const requestSwitchShowtime = (targetShowtimeId: string) => {
+    if (targetShowtimeId === showtimeId) {
+      setIsSwitchShowtimeOpen(false);
+      return;
+    }
+    if (holdSession && remainingSeconds > 0) {
+      setPendingSwitchShowtimeId(targetShowtimeId);
+      setIsSwitchShowtimeOpen(true);
+      return;
+    }
+    setIsSwitchShowtimeOpen(false);
+    navigate(`/showtimes/${targetShowtimeId}/seats`);
+  };
+
+  const handleConfirmSwitchShowtime = async (targetShowtimeId: string) => {
     if (holdSession) {
       await releaseSeatHold(holdSession.holdId).catch(() => undefined);
       syncedHoldIdRef.current = null;
       setHoldSession(null);
     }
+    setPendingSwitchShowtimeId(null);
     setIsSwitchShowtimeOpen(false);
     navigate(`/showtimes/${targetShowtimeId}/seats`);
   };
 
   if (seatMapQuery.isPending) {
     return (
-      <div className="space-y-5 py-6" role="status">
-        <p className="text-sm font-semibold text-primary">
-          Đang tải sơ đồ ghế…
-        </p>
-        <div className="h-24 animate-pulse rounded-2xl border border-border bg-card" />
-        <div className="flex flex-col gap-6 lg:flex-row">
-          <div className="h-96 flex-1 animate-pulse rounded-2xl border border-border bg-card" />
-          <div className="h-80 w-full animate-pulse rounded-2xl border border-border bg-card lg:w-[360px]" />
+      <>
+        <title>Chọn ghế · SkyCinema</title>
+        <SkyBand title="Chọn ghế" />
+        <div className="page-container py-6 md:py-8">
+          <SkeletonGroup label="Đang tải sơ đồ ghế" className="grid gap-6">
+            <Skeleton className="h-24 w-full rounded-panel" />
+            <div className="flex flex-col gap-6 lg:flex-row">
+              <Skeleton className="h-96 flex-1 rounded-panel" />
+              <Skeleton className="h-80 w-full rounded-panel lg:w-[360px]" />
+            </div>
+          </SkeletonGroup>
         </div>
-      </div>
+      </>
     );
   }
 
   if (seatMapQuery.isError) {
     const isNotFound = seatMapQuery.error instanceof ShowtimeNotFoundError;
     return (
-      <section className="mx-auto my-8 max-w-xl space-y-4 rounded-2xl border border-border bg-card p-6">
-        <h1 className="text-2xl font-bold leading-snug text-foreground">
-          {isNotFound ? 'Không tìm thấy suất chiếu' : 'Không thể tải sơ đồ ghế'}
-        </h1>
-        <p className="text-base text-muted-foreground">
-          {seatMapQuery.error instanceof Error
-            ? seatMapQuery.error.message
-            : 'Đã xảy ra lỗi khi tải dữ liệu suất chiếu.'}
-        </p>
-        <div className="flex flex-wrap gap-3">
-          {isNotFound ? (
-            <Button asChild>
-              <Link to="/showtimes/demo-showtime-01/seats">
-                Mở suất chiếu khả dụng
-              </Link>
-            </Button>
-          ) : (
-            <Button type="button" onClick={() => void handleRefreshMap()}>
-              Thử lại
-            </Button>
-          )}
-          <Button asChild variant="outline">
-            <Link to="/movies">Về danh sách phim</Link>
-          </Button>
+      <>
+        <title>Chọn ghế · SkyCinema</title>
+        <SkyBand title="Chọn ghế" />
+        <div className="page-container py-8">
+          <div className="rounded-panel border border-border bg-card shadow-panel">
+            <EmptyState
+              variant={isNotFound ? 'not-found' : 'error'}
+              headingLevel={2}
+              title={
+                isNotFound
+                  ? 'Không tìm thấy suất chiếu'
+                  : 'Không thể tải sơ đồ ghế'
+              }
+              description={
+                seatMapQuery.error instanceof Error
+                  ? seatMapQuery.error.message
+                  : 'Đã xảy ra lỗi khi tải dữ liệu suất chiếu.'
+              }
+              action={
+                <>
+                  {isNotFound ? (
+                    <Button asChild>
+                      <Link to="/showtimes">Xem lịch chiếu khả dụng</Link>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      onClick={() => void handleRefreshMap()}
+                    >
+                      Thử lại
+                    </Button>
+                  )}
+                  <Button asChild variant="outline">
+                    <Link to="/movies">Về danh sách phim</Link>
+                  </Button>
+                </>
+              }
+            />
+          </div>
         </div>
-      </section>
+      </>
     );
   }
 
   const data = seatMapQuery.data;
   if (!data || data.seats.length === 0) {
     return (
-      <section className="mx-auto my-8 max-w-xl space-y-4 rounded-2xl border border-border bg-card p-6">
-        <h1 className="text-2xl font-bold leading-snug text-foreground">
-          Suất chiếu chưa có sơ đồ ghế
-        </h1>
-        <p className="text-base text-muted-foreground">
-          Hiện chưa có dữ liệu ghế cho suất chiếu này. Vui lòng thử làm mới hoặc
-          chọn suất khác.
-        </p>
-        <Button type="button" onClick={() => void handleRefreshMap()}>
-          Làm mới sơ đồ
-        </Button>
-      </section>
+      <>
+        <title>Chọn ghế · SkyCinema</title>
+        <SkyBand title="Chọn ghế" />
+        <div className="page-container py-8">
+          <div className="rounded-panel border border-border bg-card shadow-panel">
+            <EmptyState
+              variant="empty"
+              headingLevel={2}
+              title="Suất chiếu chưa có sơ đồ ghế"
+              description="Hiện chưa có dữ liệu ghế cho suất chiếu này. Vui lòng thử làm mới hoặc chọn suất khác."
+              action={
+                <>
+                  <Button type="button" onClick={() => void handleRefreshMap()}>
+                    Làm mới sơ đồ
+                  </Button>
+                  <Button asChild variant="outline">
+                    <Link to="/showtimes">Quay lại lịch chiếu</Link>
+                  </Button>
+                </>
+              }
+            />
+          </div>
+        </div>
+      </>
     );
   }
 
-  const { date, time } = formatShowtimeDateTime(data.startsAtIso);
   const salesClosed =
     data.onlineBookingClosed ||
     isOnlineBookingClosed(data.startsAtIso, getServerNowMs());
+  const normalizedAgeRating = normalizeAgeRating(data.ageRating);
 
   return (
-    <div className="sky-page-enter space-y-6 py-6 pb-28 lg:pb-10">
-      <BookingStepper activeStep={1} />
+    <>
+      <title>Chọn ghế · {data.movieTitle} · SkyCinema</title>
+      <SkyBand title="Chọn ghế" />
 
-      {/* Thông tin suất chiếu */}
-      <section
-        aria-label="Thông tin suất chiếu"
-        className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card px-5 py-5 md:flex-row md:items-center"
-      >
-        <div className="space-y-2">
-          <h1 className="text-2xl font-extrabold leading-tight tracking-tight text-foreground sm:text-[32px]">
-            {data.movieTitle}
-          </h1>
+      <div className="page-container grid gap-6 py-6 pb-28 md:gap-8 md:py-8 lg:pb-12">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+          >
+            <Link to="/showtimes">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              <span>Quay lại lịch chiếu</span>
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="link"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+          >
+            <Link to="/movies">Danh sách phim</Link>
+          </Button>
+        </div>
 
-          <p className="text-sm font-medium text-muted-foreground">
-            {data.ageRating} · {data.formatLabel}
-            {data.layoutSource === 'cinemas_api'
-              ? ' · Nguồn sơ đồ Rạp'
-              : ' · Sơ đồ đồng bộ nội bộ'}
-          </p>
+        <BookingStepper activeStep={1} />
 
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>
-                {data.cinemaName} · {data.roomName}
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground tabular-nums">
-              <Calendar className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>
-                {date} · {time}
-              </span>
-            </span>
+        <section
+          aria-label="Thông tin suất chiếu"
+          className="grid gap-4 rounded-panel border border-border bg-card p-5 shadow-panel sm:p-6"
+        >
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <AgeRatingBadge rating={normalizedAgeRating} />
+                <Badge tone="neutral">{data.formatLabel}</Badge>
+                <Badge tone="highlight">
+                  {data.layoutSource === 'cinemas_api'
+                    ? 'Nguồn sơ đồ Rạp'
+                    : 'Sơ đồ đồng bộ nội bộ'}
+                </Badge>
+              </div>
+
+              <h2 className="font-display text-[26px] leading-tight text-foreground md:text-[30px]">
+                {data.movieTitle}
+              </h2>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin
+                    className="size-4 text-highlight"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {data.cinemaName} · {data.roomName}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground tabular-nums">
+                  <Calendar
+                    className="size-4 text-highlight"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {formatDate(data.startsAtIso)} ·{' '}
+                    {formatTime(data.startsAtIso)}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setPendingSwitchShowtimeId(null);
+                setIsSwitchShowtimeOpen(true);
+              }}
+              className="shrink-0 self-start md:self-center"
+            >
+              <ArrowLeftRight className="size-4" aria-hidden="true" />
+              <span>Đổi suất khác</span>
+            </Button>
           </div>
-        </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setIsSwitchShowtimeOpen(true)}
-          className="shrink-0 gap-2 self-start md:self-center"
-        >
-          <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
-          <span>Đổi suất</span>
-        </Button>
-      </section>
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            <span className="text-sm font-semibold text-muted-foreground">
+              Chuyển nhanh suất chiếu:
+            </span>
+            {SHOWTIME_SWITCH_OPTIONS.map((option) => {
+              const isCurrent = option.showtimeId === showtimeId;
+              return (
+                <button
+                  key={option.showtimeId}
+                  type="button"
+                  aria-current={isCurrent ? 'page' : undefined}
+                  onClick={() => requestSwitchShowtime(option.showtimeId)}
+                  className={cn(
+                    'inline-flex min-h-11 items-center gap-2 rounded-control border px-3 text-sm font-semibold tabular-nums motion-safe:transition-colors duration-150',
+                    isCurrent
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
+                  )}
+                >
+                  <span>{option.timeLabel}</span>
+                  <span
+                    className={cn(
+                      'text-xs',
+                      isCurrent
+                        ? 'text-primary-foreground/85'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    {option.roomName}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
-      {/* Cảnh báo ngừng bán trước giờ chiếu 15 phút */}
-      {salesClosed && (
-        <div
-          role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm font-medium text-red-800"
-        >
-          <AlertTriangle
-            className="mt-0.5 h-5 w-5 shrink-0"
-            aria-hidden="true"
-          />
-          <p className="text-red-800">
-            Suất chiếu này đã ngừng bán vé online (trong vòng 15 phút trước giờ
-            chiếu). Vui lòng bấm Đổi suất để chọn suất khác.
-          </p>
-        </div>
-      )}
-
-      {/* Phản hồi giữ ghế thành công từ Core API */}
-      {holdSuccessMessage && (
-        <div
-          role="status"
-          className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-700/30 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900 sm:flex-row sm:items-center"
-        >
-          <div className="flex items-start gap-2.5 sm:items-center">
-            <CheckCircle2
-              className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 sm:mt-0"
+        {salesClosed && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-panel border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm font-semibold text-destructive"
+          >
+            <AlertTriangle
+              className="mt-0.5 size-5 shrink-0"
               aria-hidden="true"
             />
-            <p className="text-emerald-900">{holdSuccessMessage}</p>
+            <p>
+              Suất chiếu này đã ngừng bán vé online (trong vòng 15 phút trước
+              giờ chiếu). Vui lòng chọn suất khác phía trên.
+            </p>
           </div>
-          <span className="shrink-0 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-900">
-            Đã giữ trên máy chủ · Thanh toán ở Tuần 2
-          </span>
-        </div>
-      )}
+        )}
 
-      {/* Bố cục 2 cột chính: SeatMap (trái) + Tóm tắt giữ ghế (phải) */}
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <div className="min-w-0 flex-1 space-y-4">
-          <SeatMap
-            rows={data.rows}
+        {holdSuccessMessage && holdSession && (
+          <div
+            role="status"
+            className="flex flex-col justify-between gap-3 rounded-panel border border-status-active/30 bg-success-soft px-4 py-3.5 text-sm text-success sm:flex-row sm:items-center"
+          >
+            <div className="flex items-start gap-2.5 sm:items-center">
+              <CheckCircle2
+                className="mt-0.5 size-5 shrink-0 sm:mt-0"
+                aria-hidden="true"
+              />
+              <p className="font-semibold">{holdSuccessMessage}</p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => proceedToCheckout(data, holdSession)}
+              className="min-h-11 shrink-0 sm:min-h-9"
+            >
+              <span>Tiếp tục Combo & thông tin</span>
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          <div className="min-w-0 flex-1 space-y-4">
+            <SeatMap
+              rows={data.rows}
+              seats={activeSeats}
+              selectedIds={selectedIds}
+              heldIds={holdSession?.seatIds ?? []}
+              disabled={salesClosed}
+              conflictMessage={conflictMessage}
+              onToggleSeat={handleToggleSeat}
+              onRefreshMap={() => void handleRefreshMap()}
+            />
+          </div>
+
+          <BookingSummarySidebar
             seats={activeSeats}
             selectedIds={selectedIds}
-            heldIds={holdSession?.seatIds ?? []}
-            disabled={salesClosed}
-            conflictMessage={conflictMessage}
-            onToggleSeat={handleToggleSeat}
-            onRefreshMap={() => void handleRefreshMap()}
+            holdSession={holdSession}
+            remainingSeconds={remainingSeconds}
+            isSubmitting={isSubmitting}
+            isSalesClosed={salesClosed}
+            selectionError={selectionError}
+            onRemoveSeat={handleToggleSeat}
+            onHoldAndContinue={() => void handleHoldAndContinue()}
+            onReleaseHold={() => void handleReleaseHold()}
           />
         </div>
 
-        <BookingSummarySidebar
-          seats={activeSeats}
-          selectedIds={selectedIds}
-          holdSession={holdSession}
-          remainingSeconds={remainingSeconds}
-          isSubmitting={isSubmitting}
-          isSalesClosed={salesClosed}
-          selectionError={selectionError}
-          onRemoveSeat={handleToggleSeat}
-          onHoldAndContinue={() => void handleHoldAndContinue()}
-          onReleaseHold={() => void handleReleaseHold()}
-        />
-      </div>
-
-      {/* Modal hết thời gian giữ ghế */}
-      <Dialog
-        open={isExpiredDialogOpen}
-        onClose={() => setIsExpiredDialogOpen(false)}
-        title="Hết thời gian giữ ghế"
-      >
-        <div className="space-y-4 text-sm text-muted-foreground">
-          <div className="flex items-start gap-2.5 rounded-xl bg-amber-50 p-3.5 text-amber-900">
+        <Dialog
+          open={isExpiredDialogOpen}
+          onClose={() => setIsExpiredDialogOpen(false)}
+          title="Hết thời gian giữ ghế"
+          footer={
+            <>
+              <Button asChild variant="outline">
+                <Link to="/movies">Quay lại danh sách phim</Link>
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setIsExpiredDialogOpen(false);
+                  void handleRefreshMap();
+                }}
+              >
+                Chọn lại ghế
+              </Button>
+            </>
+          }
+        >
+          <div className="flex items-start gap-2.5 rounded-control bg-status-draft-soft p-3.5 text-sm text-status-draft">
             <AlertTriangle
-              className="mt-0.5 h-5 w-5 shrink-0 text-amber-800"
+              className="mt-0.5 size-5 shrink-0"
               aria-hidden="true"
             />
-            <p className="text-amber-900">
+            <p>
               Phiên giữ ghế cho{' '}
               <strong>
                 {expiredSeatCodes.length > 0
@@ -511,69 +734,89 @@ export default function SeatSelectionPage() {
               đã hết hạn và được giải phóng. Vui lòng chọn lại ghế còn trống.
             </p>
           </div>
+        </Dialog>
 
-          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-            <Button asChild variant="outline">
-              <Link to="/movies">Quay lại danh sách phim</Link>
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                setIsExpiredDialogOpen(false);
-                void handleRefreshMap();
-              }}
-            >
-              Chọn lại ghế
-            </Button>
-          </div>
-        </div>
-      </Dialog>
-
-      {/* Modal đổi suất chiếu */}
-      <Dialog
-        open={isSwitchShowtimeOpen}
-        onClose={() => setIsSwitchShowtimeOpen(false)}
-        title="Chọn suất chiếu khác"
-      >
-        <div className="space-y-4 text-sm text-muted-foreground">
-          {holdSession && (
-            <p className="rounded-xl bg-amber-50 p-3 text-sm font-medium text-amber-900">
-              Bạn đang giữ ghế ở suất hiện tại. Đổi suất sẽ tự động giải phóng
-              ghế đang giữ.
-            </p>
-          )}
-          <div className="flex flex-col gap-2">
-            {SHOWTIME_SWITCH_OPTIONS.map((option) => (
-              <button
-                key={option.showtimeId}
+        <Dialog
+          open={isSwitchShowtimeOpen}
+          onClose={() => {
+            setPendingSwitchShowtimeId(null);
+            setIsSwitchShowtimeOpen(false);
+          }}
+          title={
+            pendingSwitchShowtimeId
+              ? 'Xác nhận giải phóng ghế khi đổi suất'
+              : 'Chọn suất chiếu khác'
+          }
+          footer={
+            pendingSwitchShowtimeId ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setPendingSwitchShowtimeId(null);
+                    setIsSwitchShowtimeOpen(false);
+                  }}
+                >
+                  Giữ suất hiện tại
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  onClick={() =>
+                    void handleConfirmSwitchShowtime(pendingSwitchShowtimeId)
+                  }
+                >
+                  Giải phóng ghế & đổi suất
+                </Button>
+              </>
+            ) : (
+              <Button
                 type="button"
-                onClick={() => void handleSwitchShowtime(option.showtimeId)}
-                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-left transition-[background-color,border-color] duration-150 ${
-                  option.showtimeId === showtimeId
-                    ? 'border-primary bg-accent/50 font-semibold text-sky-950'
-                    : 'border-border bg-card text-foreground hover:border-sky-300 hover:bg-sky-50/50'
-                }`}
+                variant="outline"
+                onClick={() => setIsSwitchShowtimeOpen(false)}
               >
-                <span>
-                  {option.label} · {option.roomName}
-                </span>
-                <span className="text-sm text-muted-foreground tabular-nums">
-                  {option.timeLabel}
-                </span>
-              </button>
-            ))}
+                Đóng
+              </Button>
+            )
+          }
+        >
+          <div className="space-y-4 text-sm text-muted-foreground">
+            {holdSession && (
+              <p className="rounded-control bg-status-draft-soft p-3 font-semibold text-status-draft">
+                Bạn đang giữ ghế ở suất hiện tại. Đổi suất sẽ tự động giải phóng
+                toàn bộ ghế đang giữ.
+              </p>
+            )}
+            {!pendingSwitchShowtimeId && (
+              <div className="flex flex-col gap-2">
+                {SHOWTIME_SWITCH_OPTIONS.map((option) => (
+                  <button
+                    key={option.showtimeId}
+                    type="button"
+                    onClick={() =>
+                      void handleConfirmSwitchShowtime(option.showtimeId)
+                    }
+                    className={cn(
+                      'flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-control border px-4 py-3 text-left motion-safe:transition-colors duration-150',
+                      option.showtimeId === showtimeId
+                        ? 'border-primary bg-accent font-semibold text-accent-foreground'
+                        : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
+                    )}
+                  >
+                    <span>
+                      {option.label} · {option.roomName}
+                    </span>
+                    <span className="text-sm text-muted-foreground tabular-nums">
+                      {option.timeLabel}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="flex justify-end pt-1">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setIsSwitchShowtimeOpen(false)}
-            >
-              Đóng
-            </Button>
-          </div>
-        </div>
-      </Dialog>
-    </div>
+        </Dialog>
+      </div>
+    </>
   );
 }

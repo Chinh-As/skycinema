@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -9,10 +9,22 @@ import {
   Plus,
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { z } from 'zod';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { SkyBand } from '@/components/sky/sky-band';
+import {
+  AGE_RATINGS,
+  AgeRatingBadge,
+  type AgeRating,
+} from '@/components/ui/age-rating-badge';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { useToast } from '@/components/ui/toast-context';
+import { formatDate, formatPrice, formatTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { DEMO_COMBOS } from '@/mocks/bookings';
 import {
   BookingNotFoundError,
@@ -22,33 +34,25 @@ import {
 import {
   calculateCheckoutTotalVnd,
   calculateCombosSubtotalVnd,
+  isLiveHoldExpired,
+  readLiveHoldHandoff,
+  recipientSchema,
   type ComboItem,
+  type LiveHoldCheckoutHandoff,
+  type RecipientFormValues,
 } from '../bookings-logic';
 import { BookingStepper } from '../components/booking-stepper';
 import {
   URGENT_HOLD_THRESHOLD_SECONDS,
   computeRemainingHoldSeconds,
   formatCountdown,
-  formatShowtimeDateTime,
-  formatVnd,
 } from '../seat-map-logic';
 
-const recipientSchema = z.object({
-  fullName: z
-    .string()
-    .trim()
-    .min(2, 'Vui lòng nhập họ tên đầy đủ (tối thiểu 2 ký tự).'),
-  email: z.string().trim().email('Địa chỉ email nhận vé không đúng định dạng.'),
-  phone: z
-    .string()
-    .trim()
-    .regex(
-      /^(0|\+84)[0-9]{8,10}$/,
-      'Số điện thoại không hợp lệ (VD: 0901234567).',
-    ),
-});
-
-type RecipientFormValues = z.infer<typeof recipientSchema>;
+function normalizeAgeRating(rating: string): AgeRating {
+  return (AGE_RATINGS as readonly string[]).includes(rating)
+    ? (rating as AgeRating)
+    : 'P';
+}
 
 function ComboIllustration({ index }: { index: number }) {
   if (index === 0) {
@@ -61,31 +65,35 @@ function ComboIllustration({ index }: { index: number }) {
         aria-hidden="true"
         className="shrink-0"
       >
-        <rect width="48" height="48" rx="12" fill="#E0F2FE" />
-        <path d="M13 21H27L25 38H15L13 21Z" fill="#0369A1" />
-        <path d="M16 21L17.5 38M21 21V38" stroke="#7DD3FC" strokeWidth="1.5" />
+        <rect width="48" height="48" rx="12" fill="var(--accent)" />
+        <path d="M13 21H27L25 38H15L13 21Z" fill="var(--primary)" />
+        <path
+          d="M16 21L17.5 38M21 21V38"
+          stroke="var(--highlight)"
+          strokeWidth="1.5"
+        />
         <circle
           cx="16"
           cy="18"
           r="3.5"
-          fill="#FFFFFF"
-          stroke="#0369A1"
+          fill="var(--card)"
+          stroke="var(--primary)"
           strokeWidth="1.5"
         />
         <circle
           cx="20.5"
           cy="16"
           r="4"
-          fill="#FFFFFF"
-          stroke="#0369A1"
+          fill="var(--card)"
+          stroke="var(--primary)"
           strokeWidth="1.5"
         />
         <circle
           cx="24.5"
           cy="18.5"
           r="3"
-          fill="#FFFFFF"
-          stroke="#0369A1"
+          fill="var(--card)"
+          stroke="var(--primary)"
           strokeWidth="1.5"
         />
         <rect
@@ -94,13 +102,13 @@ function ComboIllustration({ index }: { index: number }) {
           width="8"
           height="19"
           rx="2"
-          fill="#7DD3FC"
-          stroke="#0369A1"
+          fill="var(--highlight)"
+          stroke="var(--primary)"
           strokeWidth="1.5"
         />
         <path
           d="M33 19V13L37 11"
-          stroke="#0369A1"
+          stroke="var(--primary)"
           strokeWidth="1.8"
           strokeLinecap="round"
         />
@@ -117,30 +125,30 @@ function ComboIllustration({ index }: { index: number }) {
         aria-hidden="true"
         className="shrink-0"
       >
-        <rect width="48" height="48" rx="12" fill="#E0F2FE" />
-        <path d="M17 22H31L29 38H19L17 22Z" fill="#0369A1" />
+        <rect width="48" height="48" rx="12" fill="var(--accent)" />
+        <path d="M17 22H31L29 38H19L17 22Z" fill="var(--primary)" />
         <circle
           cx="20"
           cy="19"
           r="3.5"
-          fill="#FFFFFF"
-          stroke="#0369A1"
+          fill="var(--card)"
+          stroke="var(--primary)"
           strokeWidth="1.5"
         />
         <circle
           cx="24.5"
           cy="17.5"
           r="4"
-          fill="#FFFFFF"
-          stroke="#0369A1"
+          fill="var(--card)"
+          stroke="var(--primary)"
           strokeWidth="1.5"
         />
         <circle
           cx="28.5"
           cy="19.5"
           r="3"
-          fill="#FFFFFF"
-          stroke="#0369A1"
+          fill="var(--card)"
+          stroke="var(--primary)"
           strokeWidth="1.5"
         />
       </svg>
@@ -155,30 +163,51 @@ function ComboIllustration({ index }: { index: number }) {
       aria-hidden="true"
       className="shrink-0"
     >
-      <rect width="48" height="48" rx="12" fill="#E0F2FE" />
+      <rect width="48" height="48" rx="12" fill="var(--accent)" />
       <rect
         x="19"
         y="15"
         width="10"
         height="23"
         rx="3"
-        fill="#7DD3FC"
-        stroke="#0369A1"
+        fill="var(--highlight)"
+        stroke="var(--primary)"
         strokeWidth="1.6"
       />
-      <rect x="21" y="11" width="6" height="4" rx="1" fill="#0369A1" />
-      <path d="M19 25H29" stroke="#0369A1" strokeWidth="1.5" />
+      <rect x="21" y="11" width="6" height="4" rx="1" fill="var(--primary)" />
+      <path d="M19 25H29" stroke="var(--primary)" strokeWidth="1.5" />
     </svg>
   );
 }
 
 export default function CheckoutPage() {
   const { bookingId = 'demo-booking-02' } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
+  const { toast } = useToast();
+
+  const liveHoldHandoff = useMemo<LiveHoldCheckoutHandoff | null>(() => {
+    const state = location.state as {
+      liveHoldHandoff?: LiveHoldCheckoutHandoff;
+    } | null;
+    if (
+      state?.liveHoldHandoff &&
+      state.liveHoldHandoff.holdId === bookingId &&
+      state.liveHoldHandoff.source === 'live-hold'
+    ) {
+      return state.liveHoldHandoff;
+    }
+    const stored = readLiveHoldHandoff(bookingId);
+    if (stored && stored.source === 'live-hold') {
+      return stored;
+    }
+    return null;
+  }, [bookingId, location.state]);
 
   const bookingQuery = useQuery({
     queryKey: ['booking-checkout', bookingId],
     queryFn: () => fetchBookingById(bookingId),
+    enabled: liveHoldHandoff === null,
     retry: false,
   });
 
@@ -196,16 +225,31 @@ export default function CheckoutPage() {
     register,
     handleSubmit,
     setError,
+    setFocus,
     formState: { errors },
   } = useForm<RecipientFormValues>({
     defaultValues: {
       fullName: 'Nguyễn Anh Thái',
-      email: 'khachhang@example.com',
+      email: 'khachhang@skycinema.vn',
       phone: '0901234567',
     },
   });
 
   useEffect(() => {
+    if (liveHoldHandoff) {
+      const tick = () => {
+        setRemainingSeconds(
+          computeRemainingHoldSeconds(
+            liveHoldHandoff.expiresAtIso,
+            Date.now() + liveHoldHandoff.serverTimeOffsetMs,
+          ),
+        );
+      };
+      tick();
+      const timer = window.setInterval(tick, 1000);
+      return () => window.clearInterval(timer);
+    }
+
     const booking = bookingQuery.data;
     if (!booking) return;
 
@@ -232,7 +276,7 @@ export default function CheckoutPage() {
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [bookingQuery.data]);
+  }, [bookingQuery.data, liveHoldHandoff]);
 
   const updateComboQuantity = (comboId: string, delta: number) => {
     setCombos((prev) =>
@@ -250,11 +294,16 @@ export default function CheckoutPage() {
   const onSubmit = async (rawValues: RecipientFormValues) => {
     const parsed = recipientSchema.safeParse(rawValues);
     if (!parsed.success) {
+      let firstInvalidField: keyof RecipientFormValues | null = null;
       for (const issue of parsed.error.issues) {
         const field = issue.path[0];
         if (field === 'fullName' || field === 'email' || field === 'phone') {
+          if (!firstInvalidField) firstInvalidField = field;
           setError(field, { message: issue.message });
         }
+      }
+      if (firstInvalidField) {
+        setFocus(firstInvalidField);
       }
       return;
     }
@@ -264,9 +313,34 @@ export default function CheckoutPage() {
     setSubmitError(null);
 
     try {
+      if (liveHoldHandoff) {
+        if (isLiveHoldExpired(liveHoldHandoff, Date.now())) {
+          setRemainingSeconds(0);
+          setSubmitError(
+            'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+          );
+          return;
+        }
+        toast({
+          title: 'Đã ghi nhận thông tin nhận vé',
+          description:
+            'Chuyển sang bước thanh toán của phân hệ Thanh toán (đang chờ tích hợp cổng thanh toán).',
+          variant: 'info',
+        });
+        navigate(
+          `/payments?bookingId=${encodeURIComponent(liveHoldHandoff.holdId)}`,
+        );
+        return;
+      }
+
       const updated = await submitCheckoutPreview(bookingId, {
         ...parsed.data,
         combos,
+      });
+      toast({
+        title: 'Đã lưu thông tin đơn (dữ liệu mẫu)',
+        description: 'Đang chuyển sang bước thanh toán.',
+        variant: 'info',
       });
       navigate(`/payments?bookingId=${encodeURIComponent(updated.bookingId)}`);
     } catch (error) {
@@ -280,58 +354,101 @@ export default function CheckoutPage() {
     }
   };
 
-  if (bookingQuery.isPending) {
+  if (liveHoldHandoff === null && bookingQuery.isPending) {
     return (
-      <div className="space-y-5 py-6" role="status">
-        <p className="text-sm font-semibold text-primary">
-          Đang tải thông tin đặt chỗ…
-        </p>
-        <div className="h-24 animate-pulse rounded-2xl border border-border bg-card" />
-        <div className="flex flex-col gap-6 lg:flex-row">
-          <div className="h-96 flex-1 animate-pulse rounded-2xl border border-border bg-card" />
-          <div className="h-80 w-full animate-pulse rounded-2xl border border-border bg-card lg:w-[360px]" />
+      <>
+        <title>Combo và thông tin · SkyCinema</title>
+        <SkyBand title="Combo và thông tin" />
+        <div className="page-container py-6 md:py-8">
+          <SkeletonGroup
+            label="Đang tải thông tin đặt chỗ"
+            className="grid gap-6"
+          >
+            <Skeleton className="h-16 w-full rounded-panel" />
+            <div className="flex flex-col gap-6 lg:flex-row">
+              <Skeleton className="h-96 flex-1 rounded-panel" />
+              <Skeleton className="h-80 w-full rounded-panel lg:w-[360px]" />
+            </div>
+          </SkeletonGroup>
         </div>
-      </div>
+      </>
     );
   }
 
-  if (bookingQuery.isError) {
+  if (liveHoldHandoff === null && bookingQuery.isError) {
     const isNotFound = bookingQuery.error instanceof BookingNotFoundError;
     return (
-      <section className="mx-auto my-8 max-w-xl space-y-4 rounded-2xl border border-border bg-card p-6">
-        <h1 className="text-2xl font-bold leading-snug text-foreground">
-          {isNotFound
-            ? 'Không tìm thấy đơn đặt chỗ'
-            : 'Không thể tải trang thanh toán'}
-        </h1>
-        <p className="text-base text-muted-foreground">
-          {bookingQuery.error instanceof Error
-            ? bookingQuery.error.message
-            : 'Đã xảy ra lỗi khi tải thông tin đơn.'}
-        </p>
-        <div className="flex flex-wrap gap-3">
-          {isNotFound ? (
-            <Button asChild>
-              <Link to="/showtimes/demo-showtime-01/seats">Chọn lại ghế</Link>
-            </Button>
-          ) : (
-            <Button type="button" onClick={() => void bookingQuery.refetch()}>
-              Thử lại
-            </Button>
-          )}
-          <Button asChild variant="outline">
-            <Link to="/bookings">Về danh sách đặt chỗ</Link>
-          </Button>
+      <>
+        <title>Combo và thông tin · SkyCinema</title>
+        <SkyBand title="Combo và thông tin" />
+        <div className="page-container py-8">
+          <div className="rounded-panel border border-border bg-card shadow-panel">
+            <EmptyState
+              variant={isNotFound ? 'not-found' : 'error'}
+              headingLevel={2}
+              title={
+                isNotFound
+                  ? 'Không tìm thấy đơn đặt chỗ'
+                  : 'Không thể tải trang xác nhận thông tin'
+              }
+              description={
+                bookingQuery.error instanceof Error
+                  ? bookingQuery.error.message
+                  : 'Đã xảy ra lỗi khi tải thông tin đơn.'
+              }
+              action={
+                <>
+                  {isNotFound ? (
+                    <Button asChild>
+                      <Link to="/showtimes/demo-showtime-01/seats">
+                        Chọn lại ghế
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      onClick={() => void bookingQuery.refetch()}
+                    >
+                      Thử lại
+                    </Button>
+                  )}
+                  <Button asChild variant="outline">
+                    <Link to="/bookings">Về danh sách vé của tôi</Link>
+                  </Button>
+                </>
+              }
+            />
+          </div>
         </div>
-      </section>
+      </>
     );
   }
 
   const booking = bookingQuery.data;
-  const { date, time } = formatShowtimeDateTime(booking.startsAtIso);
-  const hasHoldTimer = booking.holdExpiresAtIso !== null;
+  const activeShowtimeId = liveHoldHandoff?.showtimeId ?? booking!.showtimeId;
+  const activeMovieTitle = liveHoldHandoff?.movieTitle ?? booking!.movieTitle;
+  const activeAgeRating = normalizeAgeRating(
+    liveHoldHandoff?.ageRating ?? booking!.ageRating,
+  );
+  const activeFormat = liveHoldHandoff?.format ?? booking!.formatLabel;
+  const activeCinemaName = liveHoldHandoff?.cinemaName ?? booking!.cinemaName;
+  const activeRoomName = liveHoldHandoff?.roomName ?? booking!.roomName;
+  const activeStartsAtIso =
+    liveHoldHandoff?.startsAtIso ?? booking!.startsAtIso;
+  const activeSeatCodes = liveHoldHandoff
+    ? liveHoldHandoff.seats.map((s) => s.code)
+    : booking!.seats.map((s) => s.code);
+  const activeSeatsSubtotalVnd =
+    liveHoldHandoff?.ticketSubtotalVnd ?? booking!.seatsSubtotalVnd;
+  const activeCodeLabel = liveHoldHandoff
+    ? liveHoldHandoff.holdId
+    : booking!.bookingCode;
+  const isLiveHold = liveHoldHandoff !== null;
+
+  const hasHoldTimer = isLiveHold || booking?.holdExpiresAtIso !== null;
   const isExpired =
-    booking.status === 'expired' || (hasHoldTimer && remainingSeconds <= 0);
+    (!isLiveHold && booking?.status === 'expired') ||
+    (hasHoldTimer && remainingSeconds <= 0);
   const isUrgent =
     hasHoldTimer &&
     remainingSeconds > 0 &&
@@ -339,332 +456,348 @@ export default function CheckoutPage() {
 
   const selectedCombos = combos.filter((c) => c.quantity > 0);
   const combosSubtotal = calculateCombosSubtotalVnd(combos);
-  const totalVnd = calculateCheckoutTotalVnd(booking.seatsSubtotalVnd, combos);
+  const totalVnd = calculateCheckoutTotalVnd(activeSeatsSubtotalVnd, combos);
 
   return (
-    <div className="sky-page-enter space-y-6 py-6 pb-10">
-      <BookingStepper activeStep={2} />
+    <>
+      <title>Combo và thông tin · SkyCinema</title>
+      <SkyBand title="Combo và thông tin" />
 
-      <div className="space-y-1">
-        <h1 className="text-2xl font-extrabold leading-tight tracking-tight text-foreground sm:text-[32px]">
-          Combo bắp nước &amp; Thông tin nhận vé
-        </h1>
-        <p className="text-sm text-muted-foreground tabular-nums">
-          Mã đơn:{' '}
-          <strong className="font-semibold tracking-wider text-foreground">
-            {booking.bookingCode}
-          </strong>{' '}
-          · Dữ liệu mẫu
-        </p>
-      </div>
+      <div className="page-container grid gap-6 py-6 md:gap-8 md:py-8">
+        <BookingStepper activeStep={2} />
 
-      {isExpired && (
-        <div
-          role="alert"
-          className="flex flex-col justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 sm:flex-row sm:items-center"
-        >
-          <div className="flex items-start gap-2.5 sm:items-center">
-            <AlertTriangle
-              className="mt-0.5 h-5 w-5 shrink-0 sm:mt-0"
-              aria-hidden="true"
-            />
-            <p className="font-medium text-red-800">
-              Phiên giữ ghế cho đơn này đã hết hạn. Vui lòng chọn lại ghế còn
-              trống.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={isLiveHold ? 'active' : 'highlight'}>
+                {isLiveHold ? 'Phiên giữ ghế máy chủ' : 'Dữ liệu mẫu'}
+              </Badge>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {isLiveHold ? 'Mã giữ ghế:' : 'Mã đơn:'}{' '}
+                <strong className="font-semibold tracking-wider text-foreground">
+                  {activeCodeLabel}
+                </strong>
+              </span>
+            </div>
+            <h2 className="font-display text-[26px] leading-tight text-foreground md:text-[30px]">
+              Chọn combo &amp; xác nhận người nhận vé
+            </h2>
           </div>
-          <Button asChild className="shrink-0">
-            <Link to={`/showtimes/${booking.showtimeId}/seats`}>
-              Chọn lại ghế
+
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+          >
+            <Link to={`/showtimes/${activeShowtimeId}/seats`}>
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              <span>Quay lại chọn ghế</span>
             </Link>
           </Button>
         </div>
-      )}
 
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        {/* Cột trái: Combo + Form nhận vé */}
-        <div className="min-w-0 flex-1 space-y-6">
-          <section
-            aria-label="Chọn combo bắp nước"
-            className="space-y-4 rounded-2xl border border-border bg-card p-5 sm:p-6"
+        {isExpired && (
+          <div
+            role="alert"
+            className="flex flex-col justify-between gap-3 rounded-panel border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive sm:flex-row sm:items-center"
           >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-xl font-semibold text-foreground">
-                Chọn combo bắp nước
-              </h2>
-              <span className="text-sm text-muted-foreground">
-                Tùy chọn, có thể bỏ qua
-              </span>
-            </div>
-
-            <ul className="m-0 list-none divide-y divide-border p-0">
-              {combos.map((combo, index) => (
-                <li
-                  key={combo.id}
-                  className="flex flex-col justify-between gap-4 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center"
-                >
-                  <div className="flex min-w-0 items-start gap-3.5">
-                    <ComboIllustration index={index} />
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-base font-semibold text-foreground">
-                        {combo.name}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {combo.description}
-                      </p>
-                      <p className="whitespace-nowrap pt-0.5 text-sm font-bold text-primary tabular-nums">
-                        {formatVnd(combo.priceVnd)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Bộ đếm số lượng liền khối */}
-                  <div className="inline-flex shrink-0 items-center self-start overflow-hidden rounded-lg border border-border bg-card sm:self-center">
-                    <button
-                      type="button"
-                      aria-label={`Giảm số lượng ${combo.name}`}
-                      disabled={isExpired || combo.quantity === 0}
-                      onClick={() => updateComboQuantity(combo.id, -1)}
-                      className="inline-flex h-11 w-11 items-center justify-center border-r border-border text-foreground transition-[background-color] duration-150 hover:bg-sky-50 disabled:opacity-40"
-                    >
-                      <Minus className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <span
-                      aria-live="polite"
-                      className="inline-flex min-w-11 items-center justify-center px-2 text-base font-bold text-foreground tabular-nums"
-                    >
-                      {combo.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Tăng số lượng ${combo.name}`}
-                      disabled={isExpired || combo.quantity >= 10}
-                      onClick={() => updateComboQuantity(combo.id, 1)}
-                      className="inline-flex h-11 w-11 items-center justify-center border-l border-border text-foreground transition-[background-color] duration-150 hover:bg-sky-50 disabled:opacity-40"
-                    >
-                      <Plus className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section
-            aria-label="Thông tin nhận vé"
-            className="space-y-4 rounded-2xl border border-border bg-card p-5 sm:p-6"
-          >
-            <div className="space-y-1">
-              <h2 className="text-xl font-semibold text-foreground">
-                Thông tin nhận vé
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                Khách vãng lai không cần đăng nhập. Tài khoản đã đăng nhập sẽ tự
-                điền sẵn thông tin liên hệ.
+            <div className="flex items-start gap-2.5 sm:items-center">
+              <AlertTriangle
+                className="mt-0.5 size-5 shrink-0 sm:mt-0"
+                aria-hidden="true"
+              />
+              <p className="font-semibold">
+                Phiên giữ ghế cho đơn này đã hết hạn. Vui lòng chọn lại ghế còn
+                trống.
               </p>
             </div>
+            <Button asChild className="shrink-0">
+              <Link to={`/showtimes/${activeShowtimeId}/seats`}>
+                Chọn lại ghế
+              </Link>
+            </Button>
+          </div>
+        )}
 
-            <form
-              id="checkout-recipient-form"
-              onSubmit={(event) => void handleSubmit(onSubmit)(event)}
-              noValidate
-              className="space-y-4"
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+          <div className="min-w-0 flex-1 space-y-6">
+            <section
+              aria-label="Chọn combo bắp nước"
+              className="space-y-4 rounded-panel border border-border bg-card p-5 shadow-panel sm:p-6"
             >
-              <div className="space-y-2">
-                <label
-                  htmlFor="recipient-full-name"
-                  className="block text-sm font-semibold text-foreground"
-                >
-                  Họ và tên <span className="text-danger">*</span>
-                </label>
-                <Input
-                  id="recipient-full-name"
-                  type="text"
-                  disabled={isExpired}
-                  aria-invalid={Boolean(errors.fullName)}
-                  {...register('fullName')}
-                />
-                {errors.fullName && (
-                  <p role="alert" className="text-sm font-medium text-danger">
-                    {errors.fullName.message}
-                  </p>
-                )}
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-sans text-lg font-semibold text-foreground">
+                  Chọn combo bắp nước
+                </h3>
+                <span className="text-sm text-muted-foreground">
+                  Tùy chọn, tối đa 10 phần mỗi loại
+                </span>
               </div>
 
-              <div className="space-y-2">
-                <label
-                  htmlFor="recipient-email"
-                  className="block text-sm font-semibold text-foreground"
-                >
-                  Email nhận vé QR <span className="text-danger">*</span>
-                </label>
-                <Input
-                  id="recipient-email"
-                  type="email"
-                  disabled={isExpired}
-                  aria-invalid={Boolean(errors.email)}
-                  {...register('email')}
-                />
+              <ul className="m-0 list-none divide-y divide-border p-0">
+                {combos.map((combo, index) => (
+                  <li
+                    key={combo.id}
+                    className="flex flex-col justify-between gap-4 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center"
+                  >
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <ComboIllustration index={index} />
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-base font-semibold text-foreground">
+                          {combo.name}
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          {combo.description}
+                        </p>
+                        <p className="whitespace-nowrap pt-0.5 text-sm font-semibold text-highlight tabular-nums">
+                          {formatPrice(combo.priceVnd)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="inline-flex shrink-0 items-center self-start overflow-hidden rounded-control border border-field bg-card sm:self-center">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Giảm số lượng ${combo.name}`}
+                        disabled={isExpired || combo.quantity === 0}
+                        onClick={() => updateComboQuantity(combo.id, -1)}
+                        className="rounded-none border-r border-border"
+                      >
+                        <Minus className="size-4" aria-hidden="true" />
+                      </Button>
+                      <span
+                        aria-live="polite"
+                        className="inline-flex min-w-11 items-center justify-center px-2 text-base font-semibold text-foreground tabular-nums"
+                      >
+                        {combo.quantity}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Tăng số lượng ${combo.name}`}
+                        disabled={isExpired || combo.quantity >= 10}
+                        onClick={() => updateComboQuantity(combo.id, 1)}
+                        className="rounded-none border-l border-border"
+                      >
+                        <Plus className="size-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section
+              aria-label="Thông tin nhận vé"
+              className="space-y-4 rounded-panel border border-border bg-card p-5 shadow-panel sm:p-6"
+            >
+              <div className="space-y-1">
+                <h3 className="font-sans text-lg font-semibold text-foreground">
+                  Thông tin người nhận vé
+                </h3>
                 <p className="text-sm text-muted-foreground">
-                  Mã đặt chỗ và vé điện tử sẽ gửi về địa chỉ email này.
+                  Khách vãng lai không cần đăng nhập. Vé điện tử và mã đặt chỗ
+                  sẽ gửi qua email.
                 </p>
-                {errors.email && (
-                  <p role="alert" className="text-sm font-medium text-danger">
-                    {errors.email.message}
-                  </p>
-                )}
               </div>
 
-              <div className="space-y-2">
-                <label
-                  htmlFor="recipient-phone"
-                  className="block text-sm font-semibold text-foreground"
+              <form
+                id="checkout-recipient-form"
+                onSubmit={(event) => void handleSubmit(onSubmit)(event)}
+                noValidate
+                className="grid gap-4"
+              >
+                <Field
+                  label="Họ và tên"
+                  required
+                  error={errors.fullName?.message}
                 >
-                  Số điện thoại <span className="text-danger">*</span>
-                </label>
-                <Input
-                  id="recipient-phone"
-                  type="tel"
-                  disabled={isExpired}
-                  aria-invalid={Boolean(errors.phone)}
-                  {...register('phone')}
-                />
-                {errors.phone && (
-                  <p role="alert" className="text-sm font-medium text-danger">
-                    {errors.phone.message}
+                  {(control) => (
+                    <Input
+                      {...control}
+                      type="text"
+                      autoComplete="name"
+                      disabled={isExpired}
+                      placeholder="Nguyễn Văn An…"
+                      {...register('fullName')}
+                    />
+                  )}
+                </Field>
+
+                <Field
+                  label="Email nhận vé QR"
+                  hint="Mã đặt chỗ và vé điện tử sẽ gửi về địa chỉ email này."
+                  required
+                  error={errors.email?.message}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      type="email"
+                      autoComplete="email"
+                      spellCheck={false}
+                      disabled={isExpired}
+                      placeholder="khachhang@skycinema.vn…"
+                      {...register('email')}
+                    />
+                  )}
+                </Field>
+
+                <Field
+                  label="Số điện thoại"
+                  required
+                  error={errors.phone?.message}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      type="tel"
+                      autoComplete="tel"
+                      disabled={isExpired}
+                      placeholder="0901234567…"
+                      {...register('phone')}
+                    />
+                  )}
+                </Field>
+
+                {submitError && (
+                  <p
+                    role="alert"
+                    className="rounded-control bg-destructive-soft px-3.5 py-2.5 text-sm font-semibold text-destructive"
+                  >
+                    {submitError}
                   </p>
                 )}
-              </div>
-
-              {submitError && (
-                <p
-                  role="alert"
-                  className="rounded-lg bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-800"
-                >
-                  {submitError}
-                </p>
-              )}
-            </form>
-          </section>
-        </div>
-
-        {/* Cột phải: Sidebar tóm tắt đơn */}
-        <aside
-          aria-label="Tóm tắt đơn đặt chỗ"
-          className="w-full overflow-hidden rounded-2xl border border-border bg-card lg:sticky lg:top-24 lg:w-[360px] lg:shrink-0"
-        >
-          <div
-            className={`border-b border-border px-5 py-4 ${
-              isExpired
-                ? 'bg-red-50 text-red-900'
-                : isUrgent
-                  ? 'bg-amber-50 text-amber-900'
-                  : 'bg-sky-50 text-sky-950'
-            }`}
-          >
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                {isExpired
-                  ? 'Đã hết thời gian giữ ghế'
-                  : 'Thời gian giữ ghế còn lại: '}
-                {!isExpired && (
-                  <span className="font-bold tabular-nums">
-                    {formatCountdown(remainingSeconds)}
-                  </span>
-                )}
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Giá vé &amp; combo được tính và khóa bởi máy chủ.
-            </p>
+              </form>
+            </section>
           </div>
 
-          <div className="space-y-5 p-5 sm:p-6">
-            <div className="space-y-1 border-b border-border pb-4 text-sm">
-              <p className="text-base font-bold text-foreground">
-                {booking.movieTitle}
-              </p>
-              <p className="text-muted-foreground">
-                {booking.ageRating} · {booking.formatLabel}
-              </p>
-              <p className="text-muted-foreground">
-                {booking.cinemaName} · {booking.roomName}
-              </p>
-              <p className="font-semibold text-foreground tabular-nums">
-                {date} · {time}
+          <aside
+            aria-label="Tóm tắt đơn đặt chỗ"
+            className="w-full overflow-hidden rounded-panel border border-border bg-card shadow-panel lg:sticky lg:top-24 lg:w-[360px] lg:shrink-0"
+          >
+            <div
+              className={cn(
+                'border-b border-border px-5 py-4',
+                isExpired
+                  ? 'bg-destructive-soft text-destructive'
+                  : isUrgent
+                    ? 'bg-status-draft-soft text-status-draft'
+                    : 'bg-accent text-accent-foreground',
+              )}
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Clock className="size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {isExpired
+                    ? 'Đã hết thời gian giữ ghế'
+                    : 'Thời gian giữ ghế còn lại: '}
+                  {!isExpired && (
+                    <span className="tabular-nums">
+                      {formatCountdown(remainingSeconds)}
+                    </span>
+                  )}
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Giá vé &amp; combo được tính và khóa bởi máy chủ.
               </p>
             </div>
 
-            <div className="space-y-2.5 text-sm">
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-muted-foreground">
-                  Ghế ({booking.seats.map((s) => s.code).join(', ')})
-                </span>
-                <span className="shrink-0 font-semibold text-foreground tabular-nums">
-                  {formatVnd(booking.seatsSubtotalVnd)}
-                </span>
+            <div className="space-y-5 p-5 sm:p-6">
+              <div className="space-y-1.5 border-b border-border pb-4 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <AgeRatingBadge rating={activeAgeRating} />
+                  <Badge tone="neutral">{activeFormat}</Badge>
+                </div>
+                <p className="text-base font-semibold text-foreground">
+                  {activeMovieTitle}
+                </p>
+                <p className="text-muted-foreground">
+                  {activeCinemaName} · {activeRoomName}
+                </p>
+                <p className="font-semibold text-foreground tabular-nums">
+                  {formatDate(activeStartsAtIso)} ·{' '}
+                  {formatTime(activeStartsAtIso)}
+                </p>
               </div>
 
-              {selectedCombos.length > 0 ? (
-                selectedCombos.map((combo) => (
-                  <div
-                    key={combo.id}
-                    className="flex items-start justify-between gap-2"
-                  >
-                    <span className="text-muted-foreground">
-                      {combo.quantity} × {combo.name}
-                    </span>
-                    <span className="shrink-0 font-semibold text-foreground tabular-nums">
-                      {formatVnd(combo.quantity * combo.priceVnd)}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                  <span>Combo bắp nước</span>
-                  <span className="tabular-nums">
-                    {formatVnd(combosSubtotal)}
+              <div className="space-y-2.5 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    Ghế ({activeSeatCodes.join(', ')})
+                  </span>
+                  <span className="shrink-0 font-semibold text-foreground tabular-nums">
+                    {formatPrice(activeSeatsSubtotalVnd)}
                   </span>
                 </div>
-              )}
-            </div>
 
-            <div className="flex items-baseline justify-between gap-2 border-t border-border pt-4">
-              <span className="text-sm font-medium text-muted-foreground">
-                Tổng cộng
-              </span>
-              <span className="whitespace-nowrap text-xl font-extrabold text-foreground tabular-nums">
-                {formatVnd(totalVnd)}
-              </span>
-            </div>
+                {selectedCombos.length > 0 ? (
+                  selectedCombos.map((combo) => (
+                    <div
+                      key={combo.id}
+                      className="flex items-start justify-between gap-2"
+                    >
+                      <span className="text-muted-foreground">
+                        {combo.quantity} × {combo.name}
+                      </span>
+                      <span className="shrink-0 font-semibold text-foreground tabular-nums">
+                        {formatPrice(combo.quantity * combo.priceVnd)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="flex items-center justify-between gap-2 text-muted-foreground">
+                    <span>Combo bắp nước</span>
+                    <span className="tabular-nums">
+                      {formatPrice(combosSubtotal)}
+                    </span>
+                  </div>
+                )}
+              </div>
 
-            <div className="space-y-2">
-              <Button
-                type="submit"
-                form="checkout-recipient-form"
-                disabled={isExpired || isSubmitting}
-                className="w-full gap-2"
-              >
-                <span>
-                  {isSubmitting
-                    ? 'Đang chuyển thanh toán…'
-                    : 'Tiếp tục thanh toán'}
+              <div className="flex items-baseline justify-between gap-2 border-t border-border pt-4">
+                <span className="text-sm font-semibold text-muted-foreground">
+                  Tổng cộng
                 </span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Button>
+                <span className="whitespace-nowrap text-xl font-semibold text-foreground tabular-nums">
+                  {formatPrice(totalVnd)}
+                </span>
+              </div>
 
-              <Link
-                to={`/showtimes/${booking.showtimeId}/seats`}
-                className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg text-sm font-semibold text-muted-foreground transition-[background-color,color] duration-150 hover:bg-sky-50 hover:text-foreground"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Quay lại chọn ghế</span>
-              </Link>
+              <div className="space-y-2">
+                <Button
+                  type="submit"
+                  form="checkout-recipient-form"
+                  loading={isSubmitting}
+                  disabled={isExpired || isSubmitting}
+                  className="w-full"
+                >
+                  <span>
+                    {isSubmitting
+                      ? 'Đang chuyển thanh toán…'
+                      : 'Tiếp tục thanh toán'}
+                  </span>
+                  {!isSubmitting && (
+                    <ArrowRight className="size-4" aria-hidden="true" />
+                  )}
+                </Button>
+
+                <Button asChild variant="ghost" className="w-full">
+                  <Link to={`/showtimes/${activeShowtimeId}/seats`}>
+                    <ArrowLeft className="size-4" aria-hidden="true" />
+                    <span>Quay lại chọn ghế</span>
+                  </Link>
+                </Button>
+              </div>
             </div>
-          </div>
-        </aside>
+          </aside>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
