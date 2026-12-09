@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { SeatType } from './seat-map-logic';
 
 export const CANCELLATION_CUTOFF_MINUTES = 60;
@@ -236,3 +237,163 @@ export function bookingStatusMeta(status: BookingStatus): {
       return { label: 'Đã hủy', tone: 'neutral' };
   }
 }
+
+export interface LiveHoldSeatItem {
+  id: string;
+  code: string;
+  seatType: 'STANDARD' | 'VIP' | 'COUPLE';
+  priceVnd: number;
+}
+
+export interface LiveHoldCheckoutHandoff {
+  holdId: string;
+  showtimeId: string;
+  movieTitle: string;
+  ageRating: 'P' | 'K' | 'T13' | 'T16' | 'T18';
+  format: string;
+  cinemaName: string;
+  roomName: string;
+  startsAtIso: string;
+  seats: LiveHoldSeatItem[];
+  ticketSubtotalVnd: number;
+  expiresAtIso: string;
+  serverTimeOffsetMs: number;
+  source: 'live-hold' | 'sample-preview';
+}
+
+const HOLD_STORAGE_PREFIX = 'skycinema.hold.';
+
+export function saveLiveHoldHandoff(handoff: LiveHoldCheckoutHandoff): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(
+      `${HOLD_STORAGE_PREFIX}${handoff.holdId}`,
+      JSON.stringify(handoff),
+    );
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+export function readLiveHoldHandoff(
+  holdId: string,
+): LiveHoldCheckoutHandoff | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(
+      `${HOLD_STORAGE_PREFIX}${holdId}`,
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LiveHoldCheckoutHandoff>;
+    if (
+      !parsed ||
+      typeof parsed.holdId !== 'string' ||
+      parsed.holdId !== holdId ||
+      !Array.isArray(parsed.seats) ||
+      typeof parsed.expiresAtIso !== 'string'
+    ) {
+      return null;
+    }
+    return parsed as LiveHoldCheckoutHandoff;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLiveHoldHandoff(holdId: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.removeItem(`${HOLD_STORAGE_PREFIX}${holdId}`);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function isLiveHoldExpired(
+  handoff: Pick<LiveHoldCheckoutHandoff, 'expiresAtIso' | 'serverTimeOffsetMs'>,
+  clientNowMs = Date.now(),
+): boolean {
+  const expiresMs = Date.parse(handoff.expiresAtIso);
+  if (Number.isNaN(expiresMs)) return true;
+  return clientNowMs + handoff.serverTimeOffsetMs >= expiresMs;
+}
+
+export interface AdminAudienceRow {
+  ticketCode: string;
+  bookingCode: string;
+  seatCodes: string[];
+  maskedHolderName: string;
+  checkInStatus: 'CHECKED_IN' | 'NOT_CHECKED_IN';
+  checkedInAtIso?: string;
+}
+
+export interface AdminAudienceSummary {
+  showtimeId: string;
+  movieTitle: string;
+  cinemaName: string;
+  roomName: string;
+  startsAtIso: string;
+  totalTickets: number;
+  checkedInCount: number;
+  pendingCount: number;
+  checkInRatePercent: number;
+  attendees: AdminAudienceRow[];
+}
+
+export function buildAdminAudienceSummary(
+  showtimeId: string,
+  bookings: readonly BookingRecord[],
+): AdminAudienceSummary | null {
+  const showtimeBookings = bookings.filter((b) => b.showtimeId === showtimeId);
+  const reference = showtimeBookings[0];
+  if (!reference) return null;
+
+  const confirmed = showtimeBookings.filter((b) => b.status === 'confirmed');
+  const attendees: AdminAudienceRow[] = confirmed.map((b) => ({
+    ticketCode: b.ticketCode ?? b.bookingCode,
+    bookingCode: b.bookingCode,
+    seatCodes: b.seats.map((s) => s.code),
+    maskedHolderName: b.customerNameMasked,
+    checkInStatus:
+      b.checkInStatus === 'checked_in' ? 'CHECKED_IN' : 'NOT_CHECKED_IN',
+    checkedInAtIso: b.checkedInAtIso ?? undefined,
+  }));
+
+  const totalTickets = attendees.length;
+  const checkedInCount = attendees.filter(
+    (a) => a.checkInStatus === 'CHECKED_IN',
+  ).length;
+  const pendingCount = totalTickets - checkedInCount;
+  const checkInRatePercent =
+    totalTickets > 0 ? Math.round((checkedInCount / totalTickets) * 100) : 0;
+
+  return {
+    showtimeId,
+    movieTitle: reference.movieTitle,
+    cinemaName: reference.cinemaName,
+    roomName: reference.roomName,
+    startsAtIso: reference.startsAtIso,
+    totalTickets,
+    checkedInCount,
+    pendingCount,
+    checkInRatePercent,
+    attendees,
+  };
+}
+
+export const recipientSchema = z.object({
+  fullName: z
+    .string()
+    .trim()
+    .min(2, 'Vui lòng nhập họ tên đầy đủ (tối thiểu 2 ký tự).'),
+  email: z.string().trim().email('Địa chỉ email nhận vé không đúng định dạng.'),
+  phone: z
+    .string()
+    .trim()
+    .regex(
+      /^(0|\+84)[0-9]{8,10}$/,
+      'Số điện thoại không hợp lệ (VD: 0901234567).',
+    ),
+});
+
+export type RecipientFormValues = z.infer<typeof recipientSchema>;

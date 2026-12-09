@@ -8,8 +8,9 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { formatPrice } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import {
-  formatVnd,
   seatStatusLabel,
   seatTypeLabel,
   type SeatItem,
@@ -42,9 +43,8 @@ export function SeatMap({
   return (
     <section
       aria-label="Sơ đồ chọn ghế"
-      className="min-w-0 space-y-6 rounded-2xl border border-border bg-card p-5 sm:p-6"
+      className="min-w-0 space-y-6 rounded-panel border border-border bg-card p-5 shadow-panel sm:p-6"
     >
-      {/* Màn hình chiếu hình vòng cung */}
       <div className="space-y-2 pt-1">
         <div className="mx-auto max-w-lg">
           <svg
@@ -62,8 +62,12 @@ export function SeatMap({
                 y2="34"
                 gradientUnits="userSpaceOnUse"
               >
-                <stop offset="0%" stopColor="#7DD3FC" stopOpacity="0.45" />
-                <stop offset="100%" stopColor="#7DD3FC" stopOpacity="0" />
+                <stop
+                  offset="0%"
+                  stopColor="var(--highlight)"
+                  stopOpacity="0.28"
+                />
+                <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
               </linearGradient>
             </defs>
             <path
@@ -72,7 +76,7 @@ export function SeatMap({
             />
             <path
               d="M 16 18 Q 210 -4 404 18"
-              stroke="#0369A1"
+              stroke="var(--highlight)"
               strokeWidth="4"
               strokeLinecap="round"
             />
@@ -83,12 +87,10 @@ export function SeatMap({
         </p>
       </div>
 
-      {/* Gợi ý cuộn ngang trên thiết bị nhỏ */}
       <p className="text-center text-sm text-muted-foreground sm:hidden">
         Vuốt ngang để xem toàn bộ hàng ghế
       </p>
 
-      {/* Vùng cuộn sơ đồ ghế giữ nguyên kích thước nút tối thiểu 44px */}
       <div className="overflow-x-auto pb-2">
         <div className="mx-auto flex w-max min-w-full flex-col gap-2.5 px-1">
           {rows.map((row) => {
@@ -125,14 +127,14 @@ export function SeatMap({
                       !isCouple && seat.col === 5 ? 'mr-3 sm:mr-5' : '';
 
                     const stateClasses = isSelected
-                      ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                      ? 'border-primary bg-primary text-primary-foreground'
                       : isSold
-                        ? 'cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600'
+                        ? 'cursor-not-allowed border-border bg-locked text-locked-foreground'
                         : isHeldByOther
-                          ? 'cursor-not-allowed border-amber-700/45 bg-amber-50 text-amber-900'
+                          ? 'cursor-not-allowed border-status-draft/40 bg-status-draft-soft text-status-draft'
                           : isVip
-                            ? 'border-border border-t-4 border-t-sky-500 bg-card text-foreground hover:border-sky-300 hover:bg-sky-50'
-                            : 'border-border bg-card text-foreground hover:border-sky-300 hover:bg-sky-50';
+                            ? 'border-field border-t-4 border-t-highlight bg-card text-foreground hover:border-primary hover:bg-accent'
+                            : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
 
                     const sizeClasses = isCouple
                       ? 'min-h-11 w-[112px] px-2'
@@ -140,7 +142,7 @@ export function SeatMap({
 
                     const accessibleLabel = `Ghế ${seat.code}, ${seatTypeLabel(
                       seat.type,
-                    )}, ${formatVnd(seat.priceVnd)}, ${seatStatusLabel(
+                    )}, ${formatPrice(seat.priceVnd)}, ${seatStatusLabel(
                       seat.status,
                       isSelected,
                     )}`;
@@ -153,35 +155,37 @@ export function SeatMap({
                         aria-pressed={isSelected}
                         aria-label={accessibleLabel}
                         onClick={() => onToggleSeat(seat.id)}
-                        className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-t-xl rounded-b-md border text-sm font-semibold tabular-nums transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-90 ${sizeClasses} ${aisleGapClass} ${stateClasses}`}
+                        className={cn(
+                          'inline-flex shrink-0 items-center justify-center gap-1 rounded-t-xl rounded-b-control border text-sm font-semibold tabular-nums motion-safe:transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] disabled:opacity-95',
+                          sizeClasses,
+                          aisleGapClass,
+                          stateClasses,
+                        )}
                       >
                         {isSelected && (
                           <Check
-                            className="h-3.5 w-3.5 shrink-0"
+                            className="size-3.5 shrink-0"
                             aria-hidden="true"
                           />
                         )}
                         {!isSelected && isSold && (
-                          <X
-                            className="h-3.5 w-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
+                          <X className="size-3.5 shrink-0" aria-hidden="true" />
                         )}
                         {!isSelected && isHeldByOther && (
                           <Lock
-                            className="h-3.5 w-3.5 shrink-0"
+                            className="size-3.5 shrink-0"
                             aria-hidden="true"
                           />
                         )}
                         {!isSelected && !isUnavailable && isVip && (
                           <Star
-                            className="h-3 w-3 shrink-0 text-primary"
+                            className="size-3 shrink-0 text-highlight"
                             aria-hidden="true"
                           />
                         )}
                         {!isSelected && !isUnavailable && isCouple && (
                           <Users
-                            className="h-3.5 w-3.5 shrink-0 text-primary"
+                            className="size-3.5 shrink-0 text-highlight"
                             aria-hidden="true"
                           />
                         )}
@@ -203,7 +207,6 @@ export function SeatMap({
         </div>
       </div>
 
-      {/* Chú giải trạng thái & loại ghế */}
       <div className="space-y-3 border-t border-border pt-4 text-sm">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
           <span className="min-w-[90px] font-semibold text-foreground">
@@ -212,34 +215,34 @@ export function SeatMap({
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-block h-6 w-6 rounded-t-lg rounded-b-sm border border-border bg-card"
+              className="inline-block size-6 rounded-t-lg rounded-b-sm border border-field bg-card"
             />
             <span>Trống</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-t-lg rounded-b-sm border border-primary bg-primary text-primary-foreground"
+              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-primary bg-primary text-primary-foreground"
             >
-              <Check className="h-3.5 w-3.5" />
+              <Check className="size-3.5" />
             </span>
             <span>Đang chọn</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-t-lg rounded-b-sm border border-amber-700/45 bg-amber-50 text-amber-900"
+              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-status-draft/40 bg-status-draft-soft text-status-draft"
             >
-              <Lock className="h-3.5 w-3.5" />
+              <Lock className="size-3.5" />
             </span>
             <span>Đang được giữ</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-t-lg rounded-b-sm border border-slate-300 bg-slate-200 text-slate-600"
+              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-border bg-locked text-locked-foreground"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="size-3.5" />
             </span>
             <span>Đã bán</span>
           </span>
@@ -252,51 +255,51 @@ export function SeatMap({
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-block h-6 w-6 rounded-t-lg rounded-b-sm border border-border bg-card"
+              className="inline-block size-6 rounded-t-lg rounded-b-sm border border-field bg-card"
             />
-            <span>Thường ({formatVnd(75_000)})</span>
+            <span>Thường ({formatPrice(75_000)})</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-t-lg rounded-b-sm border border-border border-t-4 border-t-sky-500 bg-card text-primary"
+              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-field border-t-4 border-t-highlight bg-card text-highlight"
             >
-              <Star className="h-3 w-3" />
+              <Star className="size-3" />
             </span>
-            <span>VIP ({formatVnd(95_000)})</span>
+            <span>VIP ({formatPrice(95_000)})</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex h-6 w-11 items-center justify-center rounded-t-lg rounded-b-sm border border-border bg-card text-primary"
+              className="inline-flex h-6 w-11 items-center justify-center rounded-t-lg rounded-b-sm border border-field bg-card text-highlight"
             >
-              <Users className="h-3.5 w-3.5" />
+              <Users className="size-3.5" />
             </span>
-            <span>Ghế đôi = 2 chỗ ({formatVnd(210_000)}/cặp)</span>
+            <span>Ghế đôi = 2 chỗ ({formatPrice(210_000)}/cặp)</span>
           </span>
         </div>
       </div>
 
-      {/* Cảnh báo xung đột giữ ghế */}
       {conflictMessage && (
         <div
           role="alert"
-          className="flex flex-col justify-between gap-3 rounded-xl border border-amber-700/35 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:flex-row sm:items-center"
+          className="flex flex-col justify-between gap-3 rounded-control border border-status-draft/35 bg-status-draft-soft px-4 py-3 text-sm text-status-draft sm:flex-row sm:items-center"
         >
           <div className="flex items-start gap-2.5 sm:items-center">
             <AlertTriangle
-              className="mt-0.5 h-5 w-5 shrink-0 text-amber-800 sm:mt-0"
+              className="mt-0.5 size-5 shrink-0 sm:mt-0"
               aria-hidden="true"
             />
-            <p className="font-medium text-amber-900">{conflictMessage}</p>
+            <p className="font-semibold">{conflictMessage}</p>
           </div>
           <Button
             type="button"
             variant="outline"
+            size="sm"
             onClick={onRefreshMap}
-            className="min-h-10 shrink-0 gap-1.5 border-amber-700/40 bg-card px-3 text-sm text-amber-900 hover:bg-amber-100"
+            className="min-h-11 shrink-0 sm:min-h-9"
           >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <RefreshCw className="size-4" aria-hidden="true" />
             <span>Làm mới sơ đồ</span>
           </Button>
         </div>
