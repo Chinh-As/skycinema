@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { paymentCallbackAckSchema } from './payment';
 
 export * from './cinemas';
 export const healthSchema = z.object({
@@ -120,70 +121,12 @@ export const seatConflictDetailsSchema = z.object({
 });
 export type SeatConflictDetails = z.infer<typeof seatConflictDetailsSchema>;
 
-export const paymentTransactionRequestSchema = z.object({
-  bookingRef: z.string().trim().min(6).max(64),
-  amountVnd: z.number().int().positive(),
-  currency: z.literal('VND'),
-  expiresAtIso: z.string().datetime({ offset: true }),
-  description: z.string().trim().min(1).max(200),
-  idempotencyKey: z.string().trim().min(8).max(128),
-});
-export type PaymentTransactionRequest = z.infer<
-  typeof paymentTransactionRequestSchema
->;
-
-export const paymentTransactionResponseSchema = z.object({
-  data: z.object({
-    paymentTransactionId: z.string().trim().min(1),
-    bookingRef: z.string().trim().min(6).max(64),
-    amountVnd: z.number().int().positive(),
-    currency: z.literal('VND'),
-    status: z.enum(['pending', 'succeeded', 'failed', 'expired']),
-    checkoutUrl: z.string().url(),
-    expiresAtIso: z.string().datetime({ offset: true }),
-  }),
-});
-export type PaymentTransactionResponse = z.infer<
-  typeof paymentTransactionResponseSchema
->;
-
-export const paymentCallbackPayloadSchema = z.object({
-  paymentTransactionId: z.string().trim().min(1),
-  bookingRef: z.string().trim().min(6).max(64),
-  paymentEventId: z.string().trim().min(8).max(128),
-  status: z.enum(['succeeded', 'failed']),
-  amountVnd: z.number().int().nonnegative(),
-  confirmedAtIso: z.string().datetime({ offset: true }),
-});
-export type PaymentCallbackPayload = z.infer<
-  typeof paymentCallbackPayloadSchema
->;
-
-export const paymentCallbackHandlingOutcomeSchema = z.enum([
-  'confirmed',
-  'failed_expired_or_cancelled',
-  'late_payment_refund_required',
-  'amount_mismatch',
-  'booking_not_found',
-]);
+export const paymentCallbackHandlingOutcomeSchema =
+  paymentCallbackAckSchema.shape.data.shape.outcome;
 export type PaymentCallbackHandlingOutcome = z.infer<
   typeof paymentCallbackHandlingOutcomeSchema
 >;
 
-export const paymentCallbackAckSchema = z.object({
-  data: z.object({
-    accepted: z.boolean(),
-    alreadyProcessed: z.boolean(),
-    bookingRef: z.string().trim().min(6).max(64),
-    bookingStatus: z.enum([
-      'pending_payment',
-      'confirmed',
-      'cancelled',
-      'expired',
-      'unknown',
-    ]),
-    outcome: paymentCallbackHandlingOutcomeSchema,
-    refundRequired: z.boolean(),
-  }),
-});
-export type PaymentCallbackAck = z.infer<typeof paymentCallbackAckSchema>;
+export * from './demo-email';
+
+export * from './payment';

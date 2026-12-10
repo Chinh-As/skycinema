@@ -10,6 +10,9 @@ import swaggerUi from 'swagger-ui-express';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
+import { createDemoEmailRouter } from './modules/demo-email/routes';
+import { createDemoEmailService } from './modules/demo-email/service';
+import { createDemoMailer } from './modules/demo-email/mailer';
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -21,6 +24,7 @@ export function createApp() {
       redact: [
         'req.headers.authorization',
         'req.headers.cookie',
+        'req.headers["x-api-key"]',
         'res.headers["set-cookie"]',
       ],
     }),
@@ -73,7 +77,24 @@ export function createApp() {
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
-  // Mount feature routers here. No authentication or business features are implemented yet.
+  if (env.DEMO_EMAIL_ENABLED === 'true')
+    app.use(
+      '/api/v1/demo-emails',
+      createDemoEmailRouter({
+        enabled: true,
+        apiKey: env.DEMO_EMAIL_API_KEY,
+        service: createDemoEmailService({
+          database: db,
+          encryptionKey: env.DEMO_PAYLOAD_KEY,
+          sendMail: createDemoMailer({
+            host: env.SMTP_HOST,
+            port: env.SMTP_PORT,
+            from: env.SMTP_FROM,
+          }),
+        }),
+      }),
+    );
+  // Business mail templates and service-to-service auth remain pending team agreement.
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },

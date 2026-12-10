@@ -19,7 +19,11 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "test:notification:integration": "vitest run --config vitest.notification.config.ts",
+    "test:payment:integration": "vitest run --config vitest.payment.config.ts",
+    "demo:payment:callback": "tsx scripts/demo-payment-callback.ts",
+    "test:week1:coverage": "vitest run --coverage --config vitest.week1.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

@@ -122,6 +122,34 @@ export const routes: RouteObject[] = [
           ).default,
         }),
       },
+      {
+        path: 'payments',
+        handle: { title: 'Thanh toán' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/payments/payment-preview-layout')
+          ).default,
+        }),
+        children: [
+          {
+            index: true,
+            lazy: async () => ({
+              Component: (
+                await import('./features/payments/pages/payment-page')
+              ).default,
+            }),
+          },
+          {
+            path: 'result',
+            handle: { title: 'Kết quả thanh toán' } satisfies RouteHandle,
+            lazy: async () => ({
+              Component: (
+                await import('./features/payments/pages/payment-result-page')
+              ).default,
+            }),
+          },
+        ],
+      },
       ...CUSTOMER_PLACEHOLDERS.map((route) =>
         placeholderRoute(route, 'customer'),
       ),

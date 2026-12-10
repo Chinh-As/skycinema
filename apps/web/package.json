@@ -10,7 +10,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/fraunces": "^5.3.1",
     "@fontsource/be-vietnam-pro": "^5.3.0",
     "@hookform/resolvers": "^5.0.0",
     "@radix-ui/react-slot": "^1.0.0",
@@ -25,7 +24,8 @@
     "react-router-dom": "^7.0.0",
     "recharts": "^3.0.0",
     "tailwind-merge": "^3.0.0",
-    "zod": "^4.0.0"
+    "zod": "^4.0.0",
+    "@fontsource-variable/fraunces": "^5.3.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

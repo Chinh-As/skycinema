@@ -22,8 +22,6 @@ export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
   { path: 'forgot-password', title: 'Quên mật khẩu', owner: 'nhat' },
   { path: 'reset-password', title: 'Đặt lại mật khẩu', owner: 'nhat' },
   { path: 'profile', title: 'Hồ sơ', owner: 'nhat' },
-  { path: 'payments', title: 'Thanh toán', owner: 'chinh' },
-  { path: 'payments/result', title: 'Kết quả thanh toán', owner: 'chinh' },
 ];
 
 export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [
