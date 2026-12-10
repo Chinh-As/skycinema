@@ -6,6 +6,8 @@ export default defineConfig({
     env: {
       NODE_ENV: 'test',
       DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+      JWT_ACCESS_SECRET: 'test-jwt-access-secret-at-least-32-bytes',
+      JWT_ACCESS_TTL_SECONDS: '900',
       LOG_LEVEL: 'silent',
     },
     coverage: {

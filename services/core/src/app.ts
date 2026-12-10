@@ -11,18 +11,30 @@ import swaggerUi from 'swagger-ui-express';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
+import {
+  createAuthRouter,
+  createKnexAuthRepository,
+  type AuthRepository,
+} from './modules/auth';
 import { createCinemasDevAccess } from './modules/cinemas/cinemas-access';
 import {
   createCinemasRouter,
   createShowtimeLayoutRouter,
 } from './modules/cinemas/cinemas.router';
 
+export type CreateAppOptions = {
+  database?: Knex;
+  authorizeCinemas?: RequestHandler;
+  authRepository?: AuthRepository;
+};
+
 export function createApp({
   database = db,
   authorizeCinemas = createCinemasDevAccess(
     env.NODE_ENV === 'development' ? env.CINEMAS_DEV_TOKEN : undefined,
   ),
-}: { database?: Knex; authorizeCinemas?: RequestHandler } = {}) {
+  authRepository,
+}: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -85,6 +97,10 @@ export function createApp({
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  app.use(
+    '/api/v1/auth',
+    createAuthRouter(authRepository ?? createKnexAuthRepository(database)),
+  );
   app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use((req, res) => {

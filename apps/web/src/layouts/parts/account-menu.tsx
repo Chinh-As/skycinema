@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { usePreviewSession } from '../../app/preview-session-context';
+import { getUserInitials, useAuth } from '../../features/auth/auth-context';
 import { Popover } from '../../components/ui/popover';
 import { useToast } from '../../components/ui/toast-context';
 import { ACCOUNT_LINKS } from './nav-items';
@@ -17,8 +18,13 @@ export function AccountAvatar({ initials }: { initials: string }) {
 }
 
 export function AccountMenu() {
+  const auth = useAuth();
   const session = usePreviewSession();
   const { toast } = useToast();
+  const displayName = auth.user?.fullName ?? session.displayName;
+  const initials = auth.user
+    ? getUserInitials(auth.user.fullName)
+    : session.initials;
 
   return (
     <Popover
@@ -27,11 +33,11 @@ export function AccountMenu() {
         <button
           {...trigger}
           type="button"
-          aria-label={`Tài khoản: ${session.displayName}`}
+          aria-label={`Tài khoản: ${displayName}`}
           className="inline-flex min-h-11 items-center gap-3 rounded-control pr-2 pl-1 text-sm font-semibold transition-colors duration-150 hover:bg-current/10"
         >
-          <AccountAvatar initials={session.initials} />
-          <span>{session.displayName}</span>
+          <AccountAvatar initials={initials} />
+          <span>{displayName}</span>
           <ChevronDown aria-hidden="true" className="size-4" />
         </button>
       )}
@@ -57,9 +63,15 @@ export function AccountMenu() {
             <button
               type="button"
               onClick={() => {
-                session.signOut();
-                close({ returnFocus: false });
-                toast({ title: 'Đã thoát chế độ xem trước đăng nhập' });
+                if (auth.isAuthenticated) {
+                  auth.logout();
+                  close({ returnFocus: false });
+                  toast({ title: 'Đã đăng xuất khỏi tài khoản' });
+                } else {
+                  session.signOut();
+                  close({ returnFocus: false });
+                  toast({ title: 'Đã thoát chế độ xem trước đăng nhập' });
+                }
               }}
               className="flex min-h-11 w-full items-center rounded-control px-3 text-left text-sm transition-colors duration-150 hover:bg-accent"
             >

@@ -1,6 +1,10 @@
 import 'dotenv/config';
 import { z } from 'zod';
-export const env = z
+
+const DEV_FALLBACK_JWT_SECRET =
+  'local-dev-only-jwt-secret-change-in-production';
+
+const rawEnv = z
   .object({
     NODE_ENV: z
       .enum(['development', 'test', 'production'])
@@ -16,5 +20,22 @@ export const env = z
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
+    JWT_ACCESS_SECRET: z.string().min(32).optional(),
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  })
+  .superRefine((val, ctx) => {
+    if (val.NODE_ENV === 'production' && !val.JWT_ACCESS_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_ACCESS_SECRET'],
+        message:
+          'JWT_ACCESS_SECRET (tối thiểu 32 ký tự) là bắt buộc trong môi trường production',
+      });
+    }
   })
   .parse(process.env);
+
+export const env = {
+  ...rawEnv,
+  JWT_ACCESS_SECRET: rawEnv.JWT_ACCESS_SECRET ?? DEV_FALLBACK_JWT_SECRET,
+};

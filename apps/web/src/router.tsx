@@ -79,6 +79,21 @@ export const routes: RouteObject[] = [
         }),
       },
       {
+        path: 'login',
+        handle: { title: 'Đăng nhập' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/login-page')).default,
+        }),
+      },
+      {
+        path: 'register',
+        handle: { title: 'Đăng ký' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/register-page'))
+            .default,
+        }),
+      },
+      {
         path: 'payments',
         handle: { title: 'Thanh toán' } satisfies RouteHandle,
         lazy: async () => ({

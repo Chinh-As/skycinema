@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+
 test('shared UI loads and Core connects', async ({ page, request }) => {
   const health = await request.get('/api/v1/health');
   expect(health.ok()).toBeTruthy();
@@ -33,6 +34,6 @@ test('shared UI loads and Core connects', async ({ page, request }) => {
     .click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(
-    page.getByText('Phần của Nhật (TV1), đang phát triển'),
+    page.getByRole('heading', { level: 1, name: 'Đăng nhập' }),
   ).toBeVisible();
 });
