@@ -1,15 +1,21 @@
+import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import type {
   AuthUser,
+  ChangePasswordRequest,
   LoginRequest,
   RegisterRequest,
+  UpdateProfileRequest,
 } from '@skycinema/contracts';
+import { env } from '../../config';
+import type { AuthEmailDispatcher } from './email-dispatcher';
 import { signAccessToken } from './jwt';
 import {
   DuplicateEmailError,
   toAuthUser,
   type AuthRepository,
 } from './repository';
+import { generateOpaqueToken, hashOpaqueToken } from './tokens';
 
 const BCRYPT_SALT_ROUNDS = 10;
 // Pre-computed valid bcrypt hash used to keep timing consistent when email is missing.
@@ -35,7 +41,55 @@ export class AuthHttpError extends Error {
   }
 }
 
-export function createAuthService(repo: AuthRepository) {
+export type SessionMetadata = {
+  userAgent: string | null;
+  ipAddress: string | null;
+};
+
+export type LoginSessionResult = {
+  accessToken: string;
+  expiresInSeconds: number;
+  user: AuthUser;
+  refreshToken: string;
+  refreshTtlSeconds: number;
+};
+
+function addSeconds(date: Date, seconds: number): Date {
+  return new Date(date.getTime() + seconds * 1000);
+}
+
+function buildFrontendActionUrl(path: string, rawToken: string): string {
+  const base = env.APP_BASE_URL.replace(/\/$/, '');
+  return `${base}${path}?token=${encodeURIComponent(rawToken)}`;
+}
+
+export function createAuthService(
+  repo: AuthRepository,
+  emailDispatcher: AuthEmailDispatcher,
+) {
+  async function issueEmailVerification(user: {
+    id: string;
+    email: string;
+    fullName: string;
+  }): Promise<void> {
+    await repo.revokeActiveActionTokens(user.id, 'email_verification');
+    const rawToken = generateOpaqueToken();
+    const expiresAt = addSeconds(new Date(), env.EMAIL_VERIFY_TTL_SECONDS);
+    await repo.createActionToken({
+      userId: user.id,
+      purpose: 'email_verification',
+      tokenHash: hashOpaqueToken(rawToken),
+      expiresAt,
+    });
+
+    await emailDispatcher.sendVerificationEmail({
+      to: user.email,
+      fullName: user.fullName,
+      verifyUrl: buildFrontendActionUrl('/verify-email', rawToken),
+      expiresAt,
+    });
+  }
+
   return {
     async register(input: RegisterRequest): Promise<AuthUser> {
       const normalizedEmail = input.email.trim().toLowerCase();
@@ -53,16 +107,16 @@ export function createAuthService(repo: AuthRepository) {
         BCRYPT_SALT_ROUNDS,
       );
 
+      let created;
       try {
-        // Activated immediately until Notification API email verification flow is integrated.
-        const created = await repo.createUser({
+        created = await repo.createUser({
           email: normalizedEmail,
           passwordHash,
           fullName: input.fullName.trim(),
           role: 'customer',
-          status: 'active',
+          status: 'pending_verification',
+          emailVerifiedAt: null,
         });
-        return toAuthUser(created);
       } catch (error) {
         if (error instanceof DuplicateEmailError) {
           throw new AuthHttpError(
@@ -73,13 +127,81 @@ export function createAuthService(repo: AuthRepository) {
         }
         throw error;
       }
+
+      await issueEmailVerification(created);
+      return toAuthUser(created);
     },
 
-    async login(input: LoginRequest): Promise<{
-      accessToken: string;
-      expiresInSeconds: number;
-      user: AuthUser;
-    }> {
+    async verifyEmail(rawToken: string): Promise<{ message: string }> {
+      const tokenRecord = await repo.findActionTokenByHash(
+        hashOpaqueToken(rawToken),
+        'email_verification',
+      );
+      const now = new Date();
+      if (
+        !tokenRecord ||
+        tokenRecord.usedAt !== null ||
+        tokenRecord.revokedAt !== null ||
+        tokenRecord.expiresAt <= now
+      ) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_OR_EXPIRED_TOKEN',
+          'Liên kết xác thực email không hợp lệ hoặc đã hết hạn',
+        );
+      }
+
+      const user = await repo.findById(tokenRecord.userId);
+      if (!user) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_OR_EXPIRED_TOKEN',
+          'Liên kết xác thực email không hợp lệ hoặc đã hết hạn',
+        );
+      }
+      if (user.status === 'locked') {
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+
+      const consumed = await repo.consumeEmailVerificationToken(
+        tokenRecord.id,
+        tokenRecord.userId,
+      );
+      if (!consumed) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_OR_EXPIRED_TOKEN',
+          'Liên kết xác thực email không hợp lệ hoặc đã hết hạn',
+        );
+      }
+
+      return {
+        message: 'Xác thực email thành công. Bạn có thể đăng nhập ngay.',
+      };
+    },
+
+    async resendVerification(email: string): Promise<{ message: string }> {
+      const genericMessage =
+        'Nếu tài khoản đang chờ xác thực, hệ thống đã gửi lại email hướng dẫn.';
+      const normalizedEmail = email.trim().toLowerCase();
+      const user = await repo.findByEmail(normalizedEmail);
+
+      if (!user || user.status !== 'pending_verification') {
+        return { message: genericMessage };
+      }
+
+      await issueEmailVerification(user);
+      return { message: genericMessage };
+    },
+
+    async login(
+      input: LoginRequest,
+      meta: SessionMetadata,
+    ): Promise<LoginSessionResult> {
       const normalizedEmail = input.email.trim().toLowerCase();
       const user = await repo.findByEmail(normalizedEmail);
 
@@ -119,10 +241,247 @@ export function createAuthService(repo: AuthRepository) {
         cinemaIds: user.cinemaIds,
       });
 
+      const refreshToken = generateOpaqueToken();
+      const refreshTtlSeconds = env.REFRESH_TOKEN_TTL_SECONDS;
+      await repo.createRefreshToken({
+        userId: user.id,
+        familyId: randomUUID(),
+        tokenHash: hashOpaqueToken(refreshToken),
+        expiresAt: addSeconds(new Date(), refreshTtlSeconds),
+        userAgent: meta.userAgent,
+        ipAddress: meta.ipAddress,
+      });
+
       return {
         accessToken: tokenPayload.accessToken,
         expiresInSeconds: tokenPayload.expiresInSeconds,
         user: toAuthUser(user),
+        refreshToken,
+        refreshTtlSeconds,
+      };
+    },
+
+    async refresh(
+      rawRefreshToken: string | undefined,
+      meta: SessionMetadata,
+    ): Promise<LoginSessionResult> {
+      if (!rawRefreshToken) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không tồn tại hoặc đã hết hạn',
+        );
+      }
+
+      const tokenRecord = await repo.findRefreshTokenByHash(
+        hashOpaqueToken(rawRefreshToken),
+      );
+      if (!tokenRecord) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+
+      if (tokenRecord.revokedAt !== null) {
+        await repo.revokeRefreshTokenFamily(
+          tokenRecord.familyId,
+          'reuse_detected',
+        );
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.',
+        );
+      }
+
+      const now = new Date();
+      if (tokenRecord.expiresAt <= now) {
+        await repo.revokeRefreshTokenById(tokenRecord.id, 'expired');
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+        );
+      }
+
+      const user = await repo.findById(tokenRecord.userId);
+      if (!user) {
+        await repo.revokeRefreshTokenFamily(
+          tokenRecord.familyId,
+          'user_missing',
+        );
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+      if (user.status === 'locked') {
+        await repo.revokeRefreshTokenFamily(
+          tokenRecord.familyId,
+          'account_locked',
+        );
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+      if (user.status !== 'active') {
+        await repo.revokeRefreshTokenFamily(
+          tokenRecord.familyId,
+          'inactive_account',
+        );
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+
+      const nextRefreshToken = generateOpaqueToken();
+      const refreshTtlSeconds = env.REFRESH_TOKEN_TTL_SECONDS;
+      const rotation = await repo.rotateRefreshToken({
+        oldTokenId: tokenRecord.id,
+        newToken: {
+          userId: user.id,
+          familyId: tokenRecord.familyId,
+          tokenHash: hashOpaqueToken(nextRefreshToken),
+          expiresAt: addSeconds(now, refreshTtlSeconds),
+          userAgent: meta.userAgent,
+          ipAddress: meta.ipAddress,
+        },
+      });
+
+      if (!rotation.rotated) {
+        await repo.revokeRefreshTokenFamily(
+          tokenRecord.familyId,
+          'reuse_detected',
+        );
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.',
+        );
+      }
+
+      const accessPayload = await signAccessToken({
+        userId: user.id,
+        role: user.role,
+        cinemaIds: user.cinemaIds,
+      });
+
+      return {
+        accessToken: accessPayload.accessToken,
+        expiresInSeconds: accessPayload.expiresInSeconds,
+        user: toAuthUser(user),
+        refreshToken: nextRefreshToken,
+        refreshTtlSeconds,
+      };
+    },
+
+    async logout(rawRefreshToken: string | undefined): Promise<void> {
+      if (!rawRefreshToken) {
+        return;
+      }
+      const tokenRecord = await repo.findRefreshTokenByHash(
+        hashOpaqueToken(rawRefreshToken),
+      );
+      if (tokenRecord && tokenRecord.revokedAt === null) {
+        await repo.revokeRefreshTokenById(tokenRecord.id, 'logout');
+      }
+    },
+
+    async forgotPassword(email: string): Promise<{ message: string }> {
+      const genericMessage =
+        'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.';
+      const normalizedEmail = email.trim().toLowerCase();
+      const user = await repo.findByEmail(normalizedEmail);
+
+      if (!user || user.status === 'locked') {
+        return { message: genericMessage };
+      }
+
+      await repo.revokeActiveActionTokens(user.id, 'password_reset');
+      const rawToken = generateOpaqueToken();
+      const expiresAt = addSeconds(new Date(), env.PASSWORD_RESET_TTL_SECONDS);
+
+      await repo.createActionToken({
+        userId: user.id,
+        purpose: 'password_reset',
+        tokenHash: hashOpaqueToken(rawToken),
+        expiresAt,
+      });
+
+      await emailDispatcher.sendPasswordResetEmail({
+        to: user.email,
+        fullName: user.fullName,
+        resetUrl: buildFrontendActionUrl('/reset-password', rawToken),
+        expiresAt,
+      });
+
+      return { message: genericMessage };
+    },
+
+    async resetPassword(
+      rawToken: string,
+      newPassword: string,
+    ): Promise<{ message: string }> {
+      const tokenRecord = await repo.findActionTokenByHash(
+        hashOpaqueToken(rawToken),
+        'password_reset',
+      );
+      const now = new Date();
+      if (
+        !tokenRecord ||
+        tokenRecord.usedAt !== null ||
+        tokenRecord.revokedAt !== null ||
+        tokenRecord.expiresAt <= now
+      ) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_OR_EXPIRED_TOKEN',
+          'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
+        );
+      }
+
+      const user = await repo.findById(tokenRecord.userId);
+      if (!user) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_OR_EXPIRED_TOKEN',
+          'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
+        );
+      }
+      if (user.status === 'locked') {
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+
+      const newPasswordHash = await bcrypt.hash(
+        newPassword,
+        BCRYPT_SALT_ROUNDS,
+      );
+      const consumed = await repo.consumePasswordResetToken(
+        tokenRecord.id,
+        tokenRecord.userId,
+        newPasswordHash,
+      );
+      if (!consumed) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_OR_EXPIRED_TOKEN',
+          'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
+        );
+      }
+
+      return {
+        message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.',
       };
     },
 
@@ -145,6 +504,98 @@ export function createAuthService(repo: AuthRepository) {
       }
 
       return toAuthUser(user);
+    },
+
+    async updateProfile(
+      userId: string,
+      input: UpdateProfileRequest,
+    ): Promise<AuthUser> {
+      const current = await repo.findById(userId);
+      if (!current) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+      if (current.status === 'locked') {
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+
+      const updated = await repo.updateUserProfile(userId, {
+        fullName: input.fullName.trim(),
+        phone:
+          input.phone === undefined
+            ? undefined
+            : input.phone === null
+              ? null
+              : input.phone.trim(),
+      });
+      if (!updated) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+
+      return toAuthUser(updated);
+    },
+
+    async changePassword(
+      userId: string,
+      input: ChangePasswordRequest,
+    ): Promise<{ message: string }> {
+      const user = await repo.findById(userId);
+      if (!user) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+      if (user.status === 'locked') {
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+
+      if (!user.passwordHash) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_CURRENT_PASSWORD',
+          'Tài khoản chưa thiết lập mật khẩu đăng nhập trực tiếp',
+        );
+      }
+
+      const matches = await bcrypt.compare(
+        input.currentPassword,
+        user.passwordHash,
+      );
+      if (!matches) {
+        throw new AuthHttpError(
+          400,
+          'INVALID_CURRENT_PASSWORD',
+          'Mật khẩu hiện tại không đúng',
+        );
+      }
+
+      const nextHash = await bcrypt.hash(input.newPassword, BCRYPT_SALT_ROUNDS);
+      await repo.updateUserPasswordAndRevokeSessions(
+        userId,
+        nextHash,
+        'password_changed',
+      );
+
+      return {
+        message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.',
+      };
     },
   };
 }

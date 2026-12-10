@@ -33,11 +33,10 @@ export function RegisterPage() {
   const registerMutation = useMutation({
     mutationFn: registerAccount,
     onSuccess: (response) => {
-      navigate('/login', {
+      navigate('/verify-email', {
         replace: true,
         state: {
-          registeredEmail: response.data.email,
-          notice: 'Đăng ký thành công. Vui lòng đăng nhập để tiếp tục.',
+          email: response.data.email,
         },
       });
     },

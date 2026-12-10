@@ -112,6 +112,16 @@ export const resetPasswordRequestSchema = z.object({
 });
 export type ResetPasswordRequest = z.infer<typeof resetPasswordRequestSchema>;
 
+export const resetPasswordFormSchema = resetPasswordRequestSchema
+  .extend({
+    confirmPassword: z.string().min(1, 'Vui lòng xác nhận mật khẩu mới'),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Mật khẩu xác nhận không khớp',
+  });
+export type ResetPasswordFormValues = z.infer<typeof resetPasswordFormSchema>;
+
 export const updateProfileRequestSchema = z.object({
   fullName: fullNameSchema,
   phone: phoneSchema.nullable().optional(),
@@ -212,6 +222,15 @@ export const adminUsersListResponseSchema = z.object({
 export type AdminUsersListResponse = z.infer<
   typeof adminUsersListResponseSchema
 >;
+
+export const adminUserResponseSchema = z.object({
+  data: authUserSchema,
+});
+export type AdminUserResponse = z.infer<typeof adminUserResponseSchema>;
+
+export const uuidParamSchema = z.object({
+  id: z.string().uuid('Mã định danh không hợp lệ'),
+});
 
 /**
  * Ensures post-login redirects only target safe internal application paths.
