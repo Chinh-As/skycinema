@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
 import { usePreviewSession } from '../../app/preview-session-context';
+import { getUserInitials, useAuth } from '../../features/auth/auth-context';
 import { Button } from '../../components/ui/button';
 import { Drawer } from '../../components/ui/drawer';
 import { MotionToggle } from '../../components/sky/motion-toggle';
@@ -20,7 +21,13 @@ export function MobileNavDrawer({
   open: boolean;
   onClose: () => void;
 }) {
+  const auth = useAuth();
   const session = usePreviewSession();
+  const signedIn = auth.isAuthenticated || session.signedIn;
+  const displayName = auth.user?.fullName ?? session.displayName;
+  const initials = auth.user
+    ? getUserInitials(auth.user.fullName)
+    : session.initials;
 
   return (
     <Drawer
@@ -66,11 +73,11 @@ export function MobileNavDrawer({
         <h2 id="drawer-account" className={sectionTitle}>
           Tài khoản
         </h2>
-        {session.signedIn ? (
+        {signedIn ? (
           <div className="grid gap-1">
             <p className="mb-2 flex items-center gap-3 text-sm font-semibold">
-              <AccountAvatar initials={session.initials} />
-              {session.displayName}
+              <AccountAvatar initials={initials} />
+              {displayName}
             </p>
             {ACCOUNT_LINKS.slice(0, 2).map((item) => (
               <Link
@@ -85,7 +92,11 @@ export function MobileNavDrawer({
             <button
               type="button"
               onClick={() => {
-                session.signOut();
+                if (auth.isAuthenticated) {
+                  auth.logout();
+                } else {
+                  session.signOut();
+                }
                 onClose();
               }}
               className="flex min-h-11 items-center rounded-control px-4 text-left text-base transition-colors hover:bg-accent"

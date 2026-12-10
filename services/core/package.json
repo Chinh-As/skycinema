@@ -9,7 +9,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "db:migrate": "knex --knexfile knexfile.cjs migrate:latest",
-    "db:seed": "knex --knexfile knexfile.cjs seed:run"
+    "db:seed": "knex --knexfile knexfile.cjs seed:run",
+    "db:reset-demo": "node scripts/reset-auth-demo.cjs"
   },
   "dependencies": {
     "@skycinema/contracts": "*",

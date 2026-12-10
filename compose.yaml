@@ -20,6 +20,8 @@ services:
       DATABASE_URL: postgresql://sky_core:${CORE_DB_PASSWORD:-local_core_only}@core-db:5432/sky_core
       CORS_ORIGIN: http://localhost:8080,http://localhost:5173
       TRUST_PROXY_HOPS: 1
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local_core_jwt_access_secret_change_in_prod}
+      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
     ports: ['127.0.0.1:3001:3001']

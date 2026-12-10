@@ -11,6 +11,11 @@ import swaggerUi from 'swagger-ui-express';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
+import {
+  createAuthRouter,
+  createKnexAuthRepository,
+  type AuthRepository,
+} from './modules/auth';
 import { isBookingsError } from './modules/bookings/bookings.errors';
 import {
   PgBookingsRepository,
@@ -31,6 +36,7 @@ import {
 export interface CreateAppOptions {
   database?: Knex;
   authorizeCinemas?: RequestHandler;
+  authRepository?: AuthRepository;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
 }
@@ -40,6 +46,7 @@ export function createApp({
   authorizeCinemas = createCinemasDevAccess(
     env.NODE_ENV === 'development' ? env.CINEMAS_DEV_TOKEN : undefined,
   ),
+  authRepository,
   bookingsRepository,
   seatLayoutProvider,
 }: CreateAppOptions = {}) {
@@ -105,6 +112,10 @@ export function createApp({
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  app.use(
+    '/api/v1/auth',
+    createAuthRouter(authRepository ?? createKnexAuthRepository(database)),
+  );
   app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
 

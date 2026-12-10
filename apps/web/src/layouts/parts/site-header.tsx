@@ -2,6 +2,7 @@ import { Menu } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { usePreviewSession } from '../../app/preview-session-context';
+import { useAuth } from '../../features/auth/auth-context';
 import { Logo } from '../../components/brand/logo';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -13,7 +14,9 @@ import { SkyModeMenu } from './sky-mode-menu';
 const SOLID_AFTER_PX = 48;
 
 export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
+  const auth = useAuth();
   const session = usePreviewSession();
+  const signedIn = auth.isAuthenticated || session.signedIn;
   const [scrolled, setScrolled] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -70,7 +73,7 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
 
         <div className="ml-auto hidden items-center gap-3 lg:flex">
           <SkyModeMenu />
-          {session.signedIn ? (
+          {signedIn ? (
             <AccountMenu />
           ) : (
             <>

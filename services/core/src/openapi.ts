@@ -16,6 +16,7 @@ import {
   releaseSeatHoldResponseSchema,
   showtimeSeatsResponseSchema,
 } from '@skycinema/contracts';
+import { registerAuthOpenApi } from './modules/auth/openapi';
 import { registerCinemasOpenApi } from './modules/cinemas/cinemas.openapi';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
@@ -73,6 +74,7 @@ registry.registerPath({
     503: { description: 'Database unavailable' },
   },
 });
+registerAuthOpenApi(registry);
 registerCinemasOpenApi(registry);
 
 registry.registerPath({
