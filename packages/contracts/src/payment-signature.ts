@@ -1,10 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+
 export const DEFAULT_CALLBACK_TOLERANCE_SECONDS = 300;
+
 export function signPaymentCallback(
   rawBody: string,
   timestampSec: number,
   secret: string,
-) {
+): { timestampHeader: string; signatureHeader: string } {
   if (!secret || !Number.isSafeInteger(timestampSec) || timestampSec < 0)
     throw Error('Invalid callback signing inputs');
   const timestamp = String(timestampSec);
@@ -17,21 +19,39 @@ export function signPaymentCallback(
         .digest('hex'),
   };
 }
-export function verifyPaymentCallbackSignature(options: {
+
+export interface VerifyPaymentCallbackOptions {
   rawBody: string;
   timestampHeader: string | undefined;
   signatureHeader: string | undefined;
   secret: string;
   nowEpochSec?: number;
   toleranceSeconds?: number;
-}): { ok: true; timestampSec: number } | { ok: false; reason: string } {
+}
+
+export type VerifyPaymentCallbackResult =
+  | { ok: true; timestampSec: number }
+  | {
+      ok: false;
+      reason:
+        | 'MISSING_HEADERS'
+        | 'INVALID_CONFIGURATION'
+        | 'INVALID_TIMESTAMP'
+        | 'TIMESTAMP_OUT_OF_WINDOW'
+        | 'INVALID_SIGNATURE_FORMAT'
+        | 'SIGNATURE_MISMATCH';
+    };
+
+export function verifyPaymentCallbackSignature(
+  options: VerifyPaymentCallbackOptions,
+): VerifyPaymentCallbackResult {
   const {
     rawBody,
     timestampHeader,
     signatureHeader,
     secret,
     nowEpochSec = Math.floor(Date.now() / 1000),
-    toleranceSeconds = 300,
+    toleranceSeconds = DEFAULT_CALLBACK_TOLERANCE_SECONDS,
   } = options;
   if (!timestampHeader || !signatureHeader)
     return { ok: false, reason: 'MISSING_HEADERS' };

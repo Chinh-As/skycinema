@@ -16,17 +16,30 @@ import {
   createKnexAuthRepository,
   type AuthRepository,
 } from './modules/auth';
+import { isBookingsError } from './modules/bookings/bookings.errors';
+import {
+  PgBookingsRepository,
+  type BookingsRepository,
+} from './modules/bookings/bookings.repository';
+import { BookingsService } from './modules/bookings/bookings.service';
+import { createBookingsRouter } from './modules/bookings/bookings.router';
+import {
+  createDefaultSeatLayoutProvider,
+  type SeatLayoutProvider,
+} from './modules/bookings/seat-layout-provider';
 import { createCinemasDevAccess } from './modules/cinemas/cinemas-access';
 import {
   createCinemasRouter,
   createShowtimeLayoutRouter,
 } from './modules/cinemas/cinemas.router';
 
-export type CreateAppOptions = {
+export interface CreateAppOptions {
   database?: Knex;
   authorizeCinemas?: RequestHandler;
   authRepository?: AuthRepository;
-};
+  bookingsRepository?: BookingsRepository;
+  seatLayoutProvider?: SeatLayoutProvider;
+}
 
 export function createApp({
   database = db,
@@ -34,6 +47,8 @@ export function createApp({
     env.NODE_ENV === 'development' ? env.CINEMAS_DEV_TOKEN : undefined,
   ),
   authRepository,
+  bookingsRepository,
+  seatLayoutProvider,
 }: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -103,13 +118,37 @@ export function createApp({
   );
   app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
+
+  const resolvedBookingsRepository =
+    bookingsRepository ?? new PgBookingsRepository(database);
+  const resolvedSeatLayoutProvider =
+    seatLayoutProvider ??
+    createDefaultSeatLayoutProvider(env.CINEMAS_API_BASE_URL);
+  const bookingsService = new BookingsService(
+    resolvedBookingsRepository,
+    resolvedSeatLayoutProvider,
+  );
+  app.use('/api/v1', createBookingsRouter(bookingsService));
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },
       requestId: String(req.id),
     });
   });
+
   const errorHandler: express.ErrorRequestHandler = (err, req, res, _next) => {
+    if (isBookingsError(err)) {
+      res.status(err.status).json({
+        error: {
+          code: err.code,
+          message: err.message,
+          ...(err.details !== undefined ? { details: err.details } : {}),
+        },
+        requestId: String(req.id),
+      });
+      return;
+    }
+
     const status =
       err?.type === 'entity.too.large'
         ? 413

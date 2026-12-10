@@ -1,0 +1,467 @@
+import type { Knex } from 'knex';
+import type { SeatLayoutItem, SeatHoldSummary } from '@skycinema/contracts';
+import { BookingsError } from './bookings.errors';
+import { actorKey, isSameActor, type BookingActor } from './guest-session';
+
+export const HOLD_DURATION_MS = 5 * 60_000;
+export const ONLINE_SALES_CUTOFF_MS = 15 * 60_000;
+
+export interface ShowtimeOccupancySnapshot {
+  serverNow: Date;
+  soldSeatIds: Set<string>;
+  heldByOtherSeatIds: Set<string>;
+  activeHold: SeatHoldSummary | null;
+}
+
+export interface CreateHoldInput {
+  showtimeId: string;
+  startsAt: Date;
+  actor: BookingActor;
+  seats: readonly SeatLayoutItem[];
+}
+
+export interface CreateHoldResult {
+  holdId: string;
+  showtimeId: string;
+  seatIds: string[];
+  seatCodes: string[];
+  expiresAt: Date;
+  serverNow: Date;
+  subtotalVnd: number;
+}
+
+export interface ReleaseHoldResult {
+  released: true;
+  holdId: string;
+  status: 'released' | 'expired';
+}
+
+export interface BookingsRepository {
+  getActiveOccupanciesForShowtime(
+    showtimeId: string,
+    actor: BookingActor | null,
+  ): Promise<ShowtimeOccupancySnapshot>;
+
+  createOrReplaceHoldAtomic(input: CreateHoldInput): Promise<CreateHoldResult>;
+
+  releaseHold(
+    holdId: string,
+    actor: BookingActor | null,
+  ): Promise<ReleaseHoldResult>;
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: unknown }).code;
+  return code === '23505';
+}
+
+export class PgBookingsRepository implements BookingsRepository {
+  private readonly db: Knex;
+
+  constructor(db: Knex) {
+    this.db = db;
+  }
+
+  async getActiveOccupanciesForShowtime(
+    showtimeId: string,
+    actor: BookingActor | null,
+  ): Promise<ShowtimeOccupancySnapshot> {
+    const nowRes = await this.db.raw<{ rows: Array<{ server_now: Date }> }>(
+      'SELECT clock_timestamp() AS server_now',
+    );
+    const serverNow = new Date(nowRes.rows[0].server_now);
+
+    const bookingSeatRows = await this.db('booking_seats as bs')
+      .join('bookings as b', 'b.id', 'bs.booking_id')
+      .where('bs.showtime_id', showtimeId)
+      .andWhere('bs.is_active', true)
+      .andWhere(function activeBookingFilter() {
+        this.where('b.status', 'confirmed').orWhere(function pendingActive() {
+          this.where('b.status', 'pending_payment').andWhere(
+            'b.hold_expires_at',
+            '>',
+            serverNow,
+          );
+        });
+      })
+      .select('bs.seat_id', 'b.status as booking_status');
+
+    const soldSeatIds = new Set<string>();
+    const heldByOtherSeatIds = new Set<string>();
+
+    for (const row of bookingSeatRows) {
+      if (row.booking_status === 'confirmed') {
+        soldSeatIds.add(String(row.seat_id));
+      } else {
+        heldByOtherSeatIds.add(String(row.seat_id));
+      }
+    }
+
+    const activeHoldRows = await this.db('seat_hold_items as shi')
+      .join('seat_holds as sh', 'sh.id', 'shi.hold_id')
+      .where('sh.showtime_id', showtimeId)
+      .andWhere('sh.status', 'active')
+      .andWhere('sh.expires_at', '>', serverNow)
+      .andWhere('shi.is_active', true)
+      .select(
+        'sh.id as hold_id',
+        'sh.holder_type',
+        'sh.user_id',
+        'sh.guest_session_hash',
+        'sh.expires_at',
+        'shi.seat_id',
+        'shi.unit_price_vnd',
+      );
+
+    let activeHold: SeatHoldSummary | null = null;
+    const mySeatIds: string[] = [];
+    let mySubtotalVnd = 0;
+
+    for (const row of activeHoldRows) {
+      const seatId = String(row.seat_id);
+      const isMine =
+        actor !== null &&
+        isSameActor(actor, {
+          holderType: row.holder_type as 'user' | 'guest',
+          userId: row.user_id ? String(row.user_id) : null,
+          guestSessionHash: row.guest_session_hash
+            ? String(row.guest_session_hash)
+            : null,
+        });
+
+      if (isMine) {
+        mySeatIds.push(seatId);
+        mySubtotalVnd += Number(row.unit_price_vnd);
+        if (!activeHold) {
+          activeHold = {
+            holdId: String(row.hold_id),
+            showtimeId,
+            seatIds: mySeatIds,
+            expiresAtIso: new Date(row.expires_at).toISOString(),
+            subtotalVnd: 0,
+          };
+        }
+      } else {
+        heldByOtherSeatIds.add(seatId);
+      }
+    }
+
+    if (activeHold) {
+      activeHold.subtotalVnd = mySubtotalVnd;
+    }
+
+    return {
+      serverNow,
+      soldSeatIds,
+      heldByOtherSeatIds,
+      activeHold,
+    };
+  }
+
+  async createOrReplaceHoldAtomic(
+    input: CreateHoldInput,
+  ): Promise<CreateHoldResult> {
+    const { showtimeId, startsAt, actor, seats } = input;
+    const sortedSeats = [...seats].sort((a, b) => a.id.localeCompare(b.id));
+    const seatIds = sortedSeats.map((s) => s.id);
+    const seatCodesById = new Map(sortedSeats.map((s) => [s.id, s.code]));
+
+    try {
+      return await this.db.transaction(async (trx) => {
+        // Lock holder key then each requested seat in sorted order to prevent deadlocks
+        const lockKeys = [
+          `${showtimeId}:holder:${actorKey(actor)}`,
+          ...seatIds.map((id) => `${showtimeId}:seat:${id}`),
+        ].sort();
+        for (const key of lockKeys) {
+          await trx.raw(
+            'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',
+            [key],
+          );
+        }
+
+        // Read wall-clock time strictly AFTER lock acquisition so wait duration is accounted for
+        const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+          'SELECT clock_timestamp() AS server_now',
+        );
+        const serverNow = new Date(nowRes.rows[0].server_now);
+
+        const cutoffMs = startsAt.getTime() - ONLINE_SALES_CUTOFF_MS;
+        if (cutoffMs <= serverNow.getTime()) {
+          throw new BookingsError(
+            409,
+            'ONLINE_SALES_CLOSED',
+            'Suất chiếu đã ngừng bán vé trực tuyến (trong vòng 15 phút trước giờ chiếu).',
+          );
+        }
+
+        const expiresAt = new Date(
+          Math.min(serverNow.getTime() + HOLD_DURATION_MS, cutoffMs),
+        );
+        if (expiresAt.getTime() <= serverNow.getTime()) {
+          throw new BookingsError(
+            409,
+            'ONLINE_SALES_CLOSED',
+            'Suất chiếu đã ngừng bán vé trực tuyến (trong vòng 15 phút trước giờ chiếu).',
+          );
+        }
+
+        // Lazy-expire any expired active holds in this showtime (0s expiration lag)
+        const expiredHoldIds = await trx('seat_holds')
+          .where('showtime_id', showtimeId)
+          .andWhere('status', 'active')
+          .andWhere('expires_at', '<=', serverNow)
+          .update(
+            {
+              status: 'expired',
+              updated_at: serverNow,
+            },
+            ['id'],
+          );
+
+        if (expiredHoldIds.length > 0) {
+          await trx('seat_hold_items')
+            .whereIn(
+              'hold_id',
+              expiredHoldIds.map((r) => r.id),
+            )
+            .andWhere('is_active', true)
+            .update({ is_active: false });
+        }
+
+        // Lazy-expire any expired pending_payment bookings in this showtime
+        const expiredBookingIds = await trx('bookings')
+          .where('showtime_id', showtimeId)
+          .andWhere('status', 'pending_payment')
+          .andWhere('hold_expires_at', '<=', serverNow)
+          .update(
+            {
+              status: 'expired',
+              expired_at: serverNow,
+              updated_at: serverNow,
+            },
+            ['id'],
+          );
+
+        if (expiredBookingIds.length > 0) {
+          await trx('booking_seats')
+            .whereIn(
+              'booking_id',
+              expiredBookingIds.map((r) => r.id),
+            )
+            .andWhere('is_active', true)
+            .update({ is_active: false });
+        }
+
+        // Atomically release existing active hold for the same actor & showtime
+        const existingActorHoldsQuery = trx('seat_holds')
+          .where('showtime_id', showtimeId)
+          .andWhere('status', 'active');
+
+        if (actor.holderType === 'user') {
+          existingActorHoldsQuery.andWhere('user_id', actor.userId);
+        } else {
+          existingActorHoldsQuery.andWhere(
+            'guest_session_hash',
+            actor.guestSessionHash,
+          );
+        }
+
+        const releasedActorHolds = await existingActorHoldsQuery.update(
+          {
+            status: 'released',
+            released_at: serverNow,
+            updated_at: serverNow,
+          },
+          ['id'],
+        );
+
+        if (releasedActorHolds.length > 0) {
+          await trx('seat_hold_items')
+            .whereIn(
+              'hold_id',
+              releasedActorHolds.map((r) => r.id),
+            )
+            .andWhere('is_active', true)
+            .update({ is_active: false });
+        }
+
+        // Check active conflicts in both booking_seats and seat_hold_items
+        const activeBookedSeats = await trx('booking_seats')
+          .where('showtime_id', showtimeId)
+          .andWhere('is_active', true)
+          .whereIn('seat_id', seatIds)
+          .select('seat_id', 'seat_code');
+
+        const activeHeldSeats = await trx('seat_hold_items')
+          .where('showtime_id', showtimeId)
+          .andWhere('is_active', true)
+          .whereIn('seat_id', seatIds)
+          .select('seat_id', 'seat_code');
+
+        const conflictMap = new Map<string, string>();
+        for (const row of [...activeBookedSeats, ...activeHeldSeats]) {
+          const sid = String(row.seat_id);
+          conflictMap.set(
+            sid,
+            String(row.seat_code ?? seatCodesById.get(sid) ?? sid),
+          );
+        }
+
+        if (conflictMap.size > 0) {
+          const conflictSeatIds = Array.from(conflictMap.keys());
+          const conflictSeatCodes = Array.from(conflictMap.values());
+          throw new BookingsError(
+            409,
+            'SEAT_CONFLICT',
+            `Ghế ${conflictSeatCodes.join(', ')} vừa được khách khác giữ hoặc đã bán — sơ đồ đã đồng bộ lại từ hệ thống.`,
+            { conflictSeatCodes, conflictSeatIds },
+          );
+        }
+
+        const [insertedHold] = await trx('seat_holds')
+          .insert({
+            showtime_id: showtimeId,
+            holder_type: actor.holderType,
+            user_id: actor.holderType === 'user' ? actor.userId : null,
+            guest_session_hash:
+              actor.holderType === 'guest' ? actor.guestSessionHash : null,
+            status: 'active',
+            expires_at: expiresAt,
+            created_at: serverNow,
+            updated_at: serverNow,
+          })
+          .returning(['id']);
+
+        const holdId = String(insertedHold.id);
+
+        await trx('seat_hold_items').insert(
+          sortedSeats.map((seat) => ({
+            hold_id: holdId,
+            showtime_id: showtimeId,
+            seat_id: seat.id,
+            seat_code: seat.code,
+            seat_type: seat.type,
+            seat_count: seat.seatCount,
+            unit_price_vnd: seat.priceVnd,
+            is_active: true,
+            created_at: serverNow,
+          })),
+        );
+
+        const subtotalVnd = sortedSeats.reduce(
+          (sum, seat) => sum + seat.priceVnd,
+          0,
+        );
+
+        return {
+          holdId,
+          showtimeId,
+          seatIds: sortedSeats.map((s) => s.id),
+          seatCodes: sortedSeats.map((s) => s.code),
+          expiresAt,
+          serverNow,
+          subtotalVnd,
+        };
+      });
+    } catch (err) {
+      if (isPgUniqueViolation(err)) {
+        const fallbackCodes = sortedSeats.map((s) => s.code);
+        throw new BookingsError(
+          409,
+          'SEAT_CONFLICT',
+          `Ghế ${fallbackCodes.join(', ')} vừa được khách khác giữ — sơ đồ đã đồng bộ lại từ hệ thống.`,
+          {
+            conflictSeatCodes: fallbackCodes,
+            conflictSeatIds: seatIds,
+          },
+        );
+      }
+      throw err;
+    }
+  }
+
+  async releaseHold(
+    holdId: string,
+    actor: BookingActor | null,
+  ): Promise<ReleaseHoldResult> {
+    return this.db.transaction(async (trx) => {
+      const hold = await trx('seat_holds')
+        .where('id', holdId)
+        .forUpdate()
+        .first();
+
+      if (!hold) {
+        throw new BookingsError(
+          404,
+          'HOLD_NOT_FOUND',
+          'Không tìm thấy phiên giữ ghế.',
+        );
+      }
+
+      const isOwner =
+        actor !== null &&
+        isSameActor(actor, {
+          holderType: hold.holder_type as 'user' | 'guest',
+          userId: hold.user_id ? String(hold.user_id) : null,
+          guestSessionHash: hold.guest_session_hash
+            ? String(hold.guest_session_hash)
+            : null,
+        });
+
+      if (!isOwner) {
+        throw new BookingsError(
+          403,
+          'HOLD_FORBIDDEN',
+          'Bạn không có quyền giải phóng phiên giữ ghế này.',
+        );
+      }
+
+      if (hold.status === 'converted') {
+        throw new BookingsError(
+          409,
+          'HOLD_ALREADY_CLOSED',
+          'Phiên giữ ghế đã chuyển thành đơn đặt chỗ.',
+        );
+      }
+
+      if (hold.status === 'released' || hold.status === 'expired') {
+        return {
+          released: true,
+          holdId,
+          status: hold.status as 'released' | 'expired',
+        };
+      }
+
+      // Read wall-clock time strictly AFTER acquiring the FOR UPDATE row lock
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
+
+      const expiresAt = new Date(hold.expires_at);
+      const nextStatus: 'released' | 'expired' =
+        expiresAt.getTime() <= serverNow.getTime() ? 'expired' : 'released';
+
+      await trx('seat_holds')
+        .where('id', holdId)
+        .update({
+          status: nextStatus,
+          released_at: nextStatus === 'released' ? serverNow : hold.released_at,
+          updated_at: serverNow,
+        });
+
+      await trx('seat_hold_items')
+        .where('hold_id', holdId)
+        .andWhere('is_active', true)
+        .update({ is_active: false });
+
+      return {
+        released: true,
+        holdId,
+        status: nextStatus,
+      };
+    });
+  }
+}

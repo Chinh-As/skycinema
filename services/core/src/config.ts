@@ -1,6 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const optionalNonEmptyUrl = z.preprocess(
+  (value) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  z.string().url().optional(),
+);
+
 const DEV_FALLBACK_JWT_SECRET =
   'local-dev-only-jwt-secret-change-in-production';
 
@@ -20,6 +26,11 @@ const rawEnv = z
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
+    CINEMAS_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_CALLBACK_SECRET: z
+      .string()
+      .min(16)
+      .default('local_dev_payment_callback_secret_only'),
     JWT_ACCESS_SECRET: z.string().min(32).optional(),
     JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   })

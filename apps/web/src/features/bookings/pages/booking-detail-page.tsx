@@ -1,0 +1,331 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import { SkyBand } from '@/components/sky/sky-band';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { useToast } from '@/components/ui/toast-context';
+import { formatDate, formatPrice, formatTime } from '@/lib/format';
+import {
+  BookingNotFoundError,
+  cancelBookingPreview,
+  fetchBookingById,
+} from '../bookings-api';
+import { canCancelBooking } from '../bookings-logic';
+import { BoardingPassTicket } from '../components/boarding-pass-ticket';
+
+export default function BookingDetailPage() {
+  const { bookingId, id } = useParams();
+  const resolvedId = bookingId ?? id ?? 'demo-booking-01';
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const fromLookup =
+    typeof location.state === 'object' &&
+    location.state !== null &&
+    'fromLookup' in location.state &&
+    Boolean((location.state as { fromLookup?: boolean }).fromLookup);
+
+  const [isCancelOpen, setIsCancelOpen] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelSuccessMessage, setCancelSuccessMessage] = useState<
+    string | null
+  >(null);
+
+  const bookingQuery = useQuery({
+    queryKey: ['booking-detail', resolvedId],
+    queryFn: () => fetchBookingById(resolvedId),
+    retry: false,
+  });
+
+  if (bookingQuery.isPending) {
+    return (
+      <>
+        <title>Chi tiết vé · SkyCinema</title>
+        <SkyBand title="Chi tiết vé" />
+        <div className="page-container py-6 md:py-8">
+          <SkeletonGroup
+            label="Đang tải chi tiết đặt chỗ"
+            className="grid gap-4"
+          >
+            <Skeleton className="h-72 w-full rounded-panel" />
+            <Skeleton className="h-40 w-full rounded-panel" />
+          </SkeletonGroup>
+        </div>
+      </>
+    );
+  }
+
+  if (bookingQuery.isError) {
+    const isNotFound = bookingQuery.error instanceof BookingNotFoundError;
+    return (
+      <>
+        <title>Chi tiết vé · SkyCinema</title>
+        <SkyBand title="Chi tiết vé" />
+        <div className="page-container py-8">
+          <div className="rounded-panel border border-border bg-card shadow-panel">
+            <EmptyState
+              variant={isNotFound ? 'not-found' : 'error'}
+              headingLevel={2}
+              title={
+                isNotFound
+                  ? 'Không tìm thấy đơn đặt chỗ'
+                  : 'Không thể tải chi tiết đặt chỗ'
+              }
+              description={
+                bookingQuery.error instanceof Error
+                  ? bookingQuery.error.message
+                  : 'Vui lòng thử lại sau.'
+              }
+              action={
+                <>
+                  <Button asChild>
+                    <Link to={fromLookup ? '/lookup' : '/bookings'}>
+                      {fromLookup ? 'Tra cứu vé khác' : 'Về danh sách vé'}
+                    </Link>
+                  </Button>
+                  {!isNotFound && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void bookingQuery.refetch()}
+                    >
+                      Thử lại
+                    </Button>
+                  )}
+                </>
+              }
+            />
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const booking = bookingQuery.data;
+  const cancelCheck = canCancelBooking(booking, Date.now());
+
+  const handleConfirmCancel = async () => {
+    if (isCancelling) return;
+    setIsCancelling(true);
+    setCancelError(null);
+    try {
+      const res = await cancelBookingPreview(booking.bookingId);
+      queryClient.setQueryData(['booking-detail', resolvedId], res.booking);
+      await queryClient.invalidateQueries({
+        queryKey: ['bookings-history-all'],
+      });
+      setIsCancelOpen(false);
+      const message =
+        res.refundedVnd > 0
+          ? `Đã hủy đặt chỗ ${res.booking.bookingCode} trong phiên xem trước. Hoàn tiền giả lập toàn bộ: ${formatPrice(res.refundedVnd)}.`
+          : `Đã hủy đặt chỗ ${res.booking.bookingCode} và giải phóng ghế trong phiên xem trước.`;
+      setCancelSuccessMessage(message);
+      toast({
+        title: 'Đã hủy đặt chỗ (dữ liệu mẫu)',
+        description: message,
+        variant: 'info',
+      });
+    } catch (error) {
+      setCancelError(
+        error instanceof Error ? error.message : 'Không thể hủy đặt chỗ.',
+      );
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
+  return (
+    <>
+      <title>Chi tiết vé · {booking.bookingCode} · SkyCinema</title>
+      <SkyBand title="Chi tiết vé" />
+
+      <div className="page-container grid gap-6 py-6 md:gap-8 md:py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+          >
+            <Link to={fromLookup ? '/lookup' : '/bookings'}>
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              <span>{fromLookup ? 'Tra cứu vé khác' : 'Về vé của tôi'}</span>
+            </Link>
+          </Button>
+        </div>
+
+        {cancelSuccessMessage && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-panel border border-status-active/30 bg-success-soft px-4 py-3 text-sm font-semibold text-success"
+          >
+            <CheckCircle2
+              className="mt-0.5 size-5 shrink-0"
+              aria-hidden="true"
+            />
+            <p>{cancelSuccessMessage}</p>
+          </div>
+        )}
+
+        <BoardingPassTicket
+          bookingId={booking.bookingId}
+          bookingCode={booking.bookingCode}
+          ticketCode={booking.ticketCode}
+          status={booking.status}
+          checkInStatus={booking.checkInStatus}
+          isSampleData={booking.demoMode}
+          movieTitle={booking.movieTitle}
+          ageRating={booking.ageRating}
+          format={booking.formatLabel}
+          cinemaName={booking.cinemaName}
+          roomName={booking.roomName}
+          startsAtIso={booking.startsAtIso}
+          seatLabels={booking.seats.map((s) => s.code)}
+          combos={booking.combos.map((c) => ({
+            id: c.id,
+            name: c.name,
+            quantity: c.quantity,
+            unitPriceVnd: c.priceVnd,
+            lineTotalVnd: c.quantity * c.priceVnd,
+          }))}
+          priceSnapshot={{
+            ticketSubtotalVnd: booking.seatsSubtotalVnd,
+            comboSubtotalVnd: booking.combosSubtotalVnd,
+            totalVnd: booking.totalVnd,
+          }}
+          maskedCustomer={{
+            fullName: booking.customerNameMasked,
+            email: booking.customerEmailMasked,
+          }}
+          qrPayload={booking.ticketCode}
+        />
+
+        <section
+          aria-label="Chính sách hủy và thao tác"
+          className="flex flex-col justify-between gap-4 rounded-panel border border-border bg-card p-5 shadow-panel sm:flex-row sm:items-center sm:p-6"
+        >
+          <div className="space-y-1 text-sm text-muted-foreground">
+            <h3 className="font-sans text-lg font-semibold text-foreground">
+              Chính sách hủy đặt chỗ
+            </h3>
+            <p>
+              Đơn đã thanh toán chỉ được hủy trước giờ chiếu ít nhất 60 phút,
+              chưa check-in và được hoàn tiền giả lập toàn bộ. Đơn chưa thanh
+              toán khi hủy sẽ giải phóng ghế ngay.
+            </p>
+            {!cancelCheck.allowed && cancelCheck.reason && (
+              <p className="pt-1 font-semibold text-status-draft">
+                {cancelCheck.reason}
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            {cancelCheck.allowed && (
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  setCancelError(null);
+                  setIsCancelOpen(true);
+                }}
+              >
+                Hủy đặt chỗ
+              </Button>
+            )}
+          </div>
+        </section>
+
+        <Dialog
+          open={isCancelOpen}
+          onClose={() => {
+            if (!isCancelling) setIsCancelOpen(false);
+          }}
+          title={`Xác nhận hủy đặt chỗ ${booking.bookingCode}`}
+          footer={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isCancelling}
+                onClick={() => setIsCancelOpen(false)}
+              >
+                Giữ lại đơn
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={isCancelling}
+                disabled={isCancelling}
+                onClick={() => void handleConfirmCancel()}
+              >
+                {isCancelling ? 'Đang xử lý…' : 'Xác nhận hủy đặt chỗ'}
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-4 text-sm text-muted-foreground">
+            <div className="space-y-1 border-b border-border pb-3">
+              <p className="text-base font-semibold text-foreground">
+                {booking.movieTitle}
+              </p>
+              <p className="tabular-nums">
+                {booking.cinemaName} · {booking.roomName} ·{' '}
+                {formatDate(booking.startsAtIso)} ·{' '}
+                {formatTime(booking.startsAtIso)}
+              </p>
+              <p>Ghế: {booking.seats.map((s) => s.code).join(', ')}</p>
+              {booking.combos.length > 0 && (
+                <p>
+                  Combo:{' '}
+                  {booking.combos
+                    .map((c) => `${c.quantity} × ${c.name}`)
+                    .join(', ')}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1 rounded-control bg-accent p-3.5 text-accent-foreground">
+              <p className="font-semibold">
+                {cancelCheck.isPaidRefund
+                  ? 'Đủ điều kiện hủy (trước giờ chiếu từ 60 phút và chưa check-in).'
+                  : 'Đơn chưa thanh toán sẽ giải phóng ghế ngay lập tức.'}
+              </p>
+              {cancelCheck.isPaidRefund && (
+                <p className="text-base font-semibold text-foreground tabular-nums">
+                  Số tiền hoàn giả lập toàn bộ: {formatPrice(booking.totalVnd)}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-start gap-2.5 rounded-control bg-destructive-soft p-3.5 text-destructive">
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden="true"
+              />
+              <p>
+                Hành động này không thể hoàn tác. Các ghế sẽ được giải phóng
+                ngay lập tức và mã vé QR hiện tại sẽ vô hiệu.
+              </p>
+            </div>
+
+            {cancelError && (
+              <p
+                role="alert"
+                className="text-sm font-semibold text-destructive"
+              >
+                {cancelError}
+              </p>
+            )}
+          </div>
+        </Dialog>
+      </div>
+    </>
+  );
+}
