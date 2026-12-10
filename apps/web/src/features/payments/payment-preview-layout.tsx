@@ -1,0 +1,156 @@
+import { useEffect, useState } from 'react';
+import { Link, Outlet, useLocation, useSearchParams } from 'react-router-dom';
+import {
+  completePreview,
+  createPreview,
+  normalizePreview,
+  parsePreview,
+  PREVIEW_BOOKING_REF,
+  PREVIEW_STORAGE_KEY,
+  readPreview,
+  type PreviewSnapshot,
+  type PreviewStatus,
+} from './demo-payment';
+import { PaymentPreviewContext } from './payment-preview-context';
+import { SkyBand } from '../../components/sky/sky-band';
+import { Badge } from '../../components/ui/badge';
+import './payments.css';
+
+export default function PaymentPreviewLayout() {
+  const [params] = useSearchParams();
+  const { pathname, state } = useLocation();
+  const ref = params.get('bookingRef');
+  const validBooking = ref === null || ref === PREVIEW_BOOKING_REF;
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const [stored, setStored] = useState<PreviewSnapshot | null>(() => {
+    if (!validBooking) return null;
+    const fromNavigation = parsePreview(
+      (state as { paymentPreview?: unknown } | null)?.paymentPreview,
+    );
+    if (fromNavigation) return fromNavigation;
+    try {
+      const saved = readPreview(window.sessionStorage);
+      if (saved) return saved;
+    } catch {
+      /* Browsers may disallow session storage. Keep the in-memory preview usable. */
+    }
+    return pathname.endsWith('/result') ? null : createPreview();
+  });
+  const snapshot = stored ? normalizePreview(stored, now) : null;
+  const status = snapshot?.status;
+
+  useEffect(() => {
+    if (validBooking && !stored && pathname === '/payments') {
+      setStored(createPreview());
+      setNow(Date.now());
+    }
+  }, [validBooking, stored, pathname]);
+
+  useEffect(() => {
+    if (status !== 'pending' || !validBooking) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [status, validBooking]);
+
+  useEffect(() => {
+    if (!stored || !validBooking) return;
+    try {
+      window.sessionStorage.setItem(
+        PREVIEW_STORAGE_KEY,
+        JSON.stringify(normalizePreview(stored, Date.now())),
+      );
+    } catch {
+      setStorageUnavailable(true);
+    }
+  }, [stored, status, validBooking]);
+
+  function preview(next: PreviewStatus) {
+    if (!validBooking) return;
+    const at = Date.now();
+    setNow(at);
+    const fresh = createPreview(at, next);
+    setStored(next === 'expired' ? { ...fresh, expiresAt: at } : fresh);
+  }
+
+  function complete(outcome: 'succeeded' | 'failed'): PreviewSnapshot | null {
+    const at = Date.now();
+    const next =
+      stored && validBooking ? completePreview(stored, outcome, at) : null;
+    setNow(at);
+    setStored(next);
+    if (next) {
+      try {
+        window.sessionStorage.setItem(
+          PREVIEW_STORAGE_KEY,
+          JSON.stringify(next),
+        );
+      } catch {
+        setStorageUnavailable(true);
+      }
+    }
+    return next;
+  }
+
+  return (
+    <PaymentPreviewContext
+      value={{
+        snapshot,
+        now,
+        validBooking,
+        storageUnavailable,
+        preview,
+        complete,
+      }}
+    >
+      <div className="payment-preview">
+        <title>{`${pathname.endsWith('/result') ? 'Kết quả thanh toán' : 'Thanh toán'} · SkyCinema`}</title>
+        <SkyBand
+          title={
+            pathname.endsWith('/result') ? 'Kết quả thanh toán' : 'Thanh toán'
+          }
+        />
+        <div className="page-container pb-12 pt-3 md:pb-16">
+          <nav
+            aria-label="Điều hướng thanh toán"
+            className="payment-preview__breadcrumb"
+          >
+            <Link to="/">Trang chủ</Link>
+            <span aria-hidden="true">/</span>
+            <span>Thanh toán</span>
+          </nav>
+          <ol className="payment-preview__steps" aria-label="Các bước đặt vé">
+            {['Chọn suất và ghế', 'Thông tin', 'Thanh toán', 'Kết quả'].map(
+              (label, index) => (
+                <li
+                  key={label}
+                  aria-current={
+                    index === (pathname.endsWith('/result') ? 3 : 2)
+                      ? 'step'
+                      : undefined
+                  }
+                >
+                  <span aria-hidden="true">{index + 1}</span>
+                  <span>{label}</span>
+                </li>
+              ),
+            )}
+          </ol>
+          <div className="payment-preview__notice">
+            <Badge tone="highlight">Bản xem trước · Dữ liệu mẫu</Badge>
+            <p>
+              Chỉ dùng để xem thử. Không thu tiền, đặt ghế hoặc phát hành vé.
+            </p>
+          </div>
+          {storageUnavailable && (
+            <p role="status" className="mb-6 text-sm text-muted-foreground">
+              Trình duyệt không lưu được phiên mẫu. Bạn vẫn có thể chuyển trang,
+              nhưng kết quả có thể mất khi tải lại.
+            </p>
+          )}
+          <Outlet />
+        </div>
+      </div>
+    </PaymentPreviewContext>
+  );
+}

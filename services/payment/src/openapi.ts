@@ -4,7 +4,17 @@ import {
   OpenApiGeneratorV31,
 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
-import { healthSchema } from '@skycinema/contracts';
+import {
+  healthSchema,
+  paymentCallbackHeadersSchema,
+  paymentCompletionResponseSchema,
+  paymentCallbackEventResponseSchema,
+  paymentSimulationRequestSchema,
+  paymentCallbackPayloadSchema,
+  paymentCallbackAckSchema,
+  paymentTransactionRequestSchema,
+  paymentTransactionResponseSchema,
+} from '@skycinema/contracts';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
 registry.registerPath({
@@ -25,6 +35,125 @@ registry.registerPath({
   responses: {
     200: { description: 'Database connected' },
     503: { description: 'Database unavailable' },
+  },
+});
+registry.registerComponent('securitySchemes', 'CoreServiceSecret', {
+  type: 'apiKey',
+  in: 'header',
+  name: 'X-Service-Secret',
+});
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/payments/transactions',
+  summary: 'Core creates a simulated payment transaction',
+  security: [{ CoreServiceSecret: [] }],
+  request: {
+    body: {
+      content: {
+        'application/json': { schema: paymentTransactionRequestSchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: 'New pending transaction',
+      content: {
+        'application/json': { schema: paymentTransactionResponseSchema },
+      },
+    },
+    200: {
+      description: 'Existing idempotent transaction',
+      content: {
+        'application/json': { schema: paymentTransactionResponseSchema },
+      },
+    },
+    400: { description: 'Invalid request, amount or expiry' },
+    401: { description: 'Invalid service token' },
+    409: { description: 'Key reused with different data' },
+    503: { description: 'Service auth not configured' },
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/payments/transactions/{id}',
+  summary: 'Internal transaction lookup — not a public browser API',
+  security: [{ CoreServiceSecret: [] }],
+  request: { params: z.object({ id: z.string().uuid() }) },
+  responses: {
+    200: {
+      description: 'Transaction state',
+      content: {
+        'application/json': { schema: paymentTransactionResponseSchema },
+      },
+    },
+    400: { description: 'Invalid ID' },
+    401: { description: 'Invalid service token' },
+    404: { description: 'Not found' },
+    503: { description: 'Service auth not configured' },
+  },
+});
+// Clone after extending Zod: contracts may have been instantiated by an earlier import.
+registry.register(
+  'PaymentCallbackHeaders',
+  paymentCallbackHeadersSchema.clone(),
+);
+registry.register(
+  'PaymentCallbackPayload',
+  paymentCallbackPayloadSchema.clone(),
+);
+registry.register('PaymentCallbackAck', paymentCallbackAckSchema.clone());
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/payments/transactions/{id}/simulate',
+  summary:
+    'Internal local simulation: atomically record outcome and enqueue callback',
+  description:
+    'Disabled by default. Does not grant browser access, charge money or refund automatically.',
+  security: [{ CoreServiceSecret: [] }],
+  request: {
+    params: z.object({ id: z.string().uuid() }),
+    body: {
+      content: {
+        'application/json': { schema: paymentSimulationRequestSchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: 'New immutable callback event queued',
+      content: {
+        'application/json': { schema: paymentCompletionResponseSchema },
+      },
+    },
+    200: {
+      description: 'Same recorded outcome/event',
+      content: {
+        'application/json': { schema: paymentCompletionResponseSchema },
+      },
+    },
+    400: { description: 'Invalid input' },
+    401: { description: 'Invalid service token' },
+    404: { description: 'Simulation disabled or transaction absent' },
+    409: { description: 'Expired/conflicting/missing historical event' },
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/payments/callback-events/{id}',
+  summary:
+    'Internal callback status and attempts, including manual refund flag',
+  security: [{ CoreServiceSecret: [] }],
+  request: { params: z.object({ id: z.string().uuid() }) },
+  responses: {
+    200: {
+      description: 'Delivery state without secret/raw body',
+      content: {
+        'application/json': { schema: paymentCallbackEventResponseSchema },
+      },
+    },
+    400: { description: 'Invalid ID' },
+    401: { description: 'Invalid service token' },
+    404: { description: 'Event absent' },
   },
 });
 export const openapi = new OpenApiGeneratorV31(
