@@ -77,8 +77,8 @@ class InMemoryAuthRepository implements AuthRepository {
   }
 }
 
-const ASSIGNED_CINEMA_ID = '00000000-0000-4000-8000-000000000101';
-const OTHER_CINEMA_ID = '00000000-0000-4000-8000-000000000202';
+const ASSIGNED_CINEMA_ID = '00000000-0000-4000-8000-000000000401';
+const OTHER_CINEMA_ID = '00000000-0000-4000-8000-000000000402';
 
 async function makeSeededRepo() {
   const repo = new InMemoryAuthRepository();
@@ -339,6 +339,27 @@ describe('Core Auth API, JWT & RBAC middleware', () => {
         .get('/api/v1/auth/me')
         .set('Authorization', `Bearer ${expiredToken}`);
       expect(expiredRes.status).toBe(401);
+
+      const tokenWithoutExp = await new SignJWT({
+        role: 'customer',
+        cinemaIds: [],
+      })
+        .setProtectedHeader({ alg: 'HS256' })
+        .setIssuer('skycinema-core')
+        .setAudience('skycinema-web')
+        .setSubject('00000000-0000-4000-8000-000000000004')
+        .setIssuedAt()
+        .sign(
+          new TextEncoder().encode('test-jwt-access-secret-at-least-32-bytes'),
+        );
+
+      await expect(verifyAccessToken(tokenWithoutExp)).rejects.toThrow();
+
+      const missingExpRes = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${tokenWithoutExp}`);
+      expect(missingExpRes.status).toBe(401);
+      expect(missingExpRes.body.error.code).toBe('UNAUTHORIZED');
     });
 
     it('rejects /me with 403 if account becomes locked after token issuance', async () => {

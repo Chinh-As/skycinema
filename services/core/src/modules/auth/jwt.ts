@@ -11,6 +11,8 @@ const accessPayloadSchema = z.object({
   sub: z.string().uuid(),
   role: userRoleSchema,
   cinemaIds: z.array(z.string().uuid()),
+  exp: z.number().int().positive(),
+  iat: z.number().int().positive(),
 });
 
 function getSecretKey(): Uint8Array {
@@ -44,6 +46,7 @@ export async function verifyAccessToken(
     issuer: JWT_ISSUER,
     audience: JWT_AUDIENCE,
     algorithms: ['HS256'],
+    requiredClaims: ['exp', 'iat', 'sub'],
   });
 
   const parsed = accessPayloadSchema.parse(payload);

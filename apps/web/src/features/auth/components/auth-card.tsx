@@ -14,23 +14,25 @@ export function AuthCard({
   footer,
 }: AuthCardProps) {
   return (
-    <section className="mx-auto my-6 w-full max-w-md rounded-2xl border border-border bg-card p-6 sm:my-10 sm:p-8">
-      <div className="mb-6">
-        <h1 className="m-0! text-2xl! leading-snug! font-bold tracking-tight! text-foreground">
-          {title}
-        </h1>
-        <div className="mt-2 text-sm leading-relaxed text-slate-600">
-          {description}
+    <div className="page-container py-8 sm:py-12">
+      <section className="mx-auto w-full max-w-md rounded-panel border border-border bg-card p-6 shadow-panel sm:p-8">
+        <div className="mb-6">
+          <h1 className="font-display text-3xl leading-tight font-semibold text-foreground">
+            {title}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {description}
+          </p>
         </div>
-      </div>
 
-      {children}
+        {children}
 
-      {footer ? (
-        <div className="mt-6 border-t border-border pt-4 text-center text-sm text-slate-600">
-          {footer}
-        </div>
-      ) : null}
-    </section>
+        {footer ? (
+          <div className="mt-6 border-t border-border pt-4 text-center text-sm text-muted-foreground">
+            {footer}
+          </div>
+        ) : null}
+      </section>
+    </div>
   );
 }

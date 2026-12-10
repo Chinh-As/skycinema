@@ -1,54 +1,49 @@
-import { Link, NavLink, Outlet } from 'react-router-dom';
-import { useAuth } from '../features/auth/auth-context';
+import {
+  Outlet,
+  ScrollRestoration,
+  useLocation,
+  useMatches,
+} from 'react-router-dom';
+import { getHandle } from '../app/route-handle';
+import { SkyBackdrop } from '../components/sky/sky-backdrop';
+import { useMediaQuery } from '../hooks/use-media-query';
+import { AssistantLauncher } from '../features/assistant/assistant-launcher';
+import { SiteFooter } from './parts/site-footer';
+import { SiteHeader } from './parts/site-header';
+
+const DESKTOP_QUERY = '(min-width: 1024px)';
 
 export function CustomerLayout() {
-  const { user, isAuthenticated, logout } = useAuth();
-  const canAccessAdmin =
-    user?.role === 'admin' ||
-    user?.role === 'manager' ||
-    user?.role === 'staff';
+  const location = useLocation();
+  const matches = useMatches();
+  const desktop = useMediaQuery(DESKTOP_QUERY);
+  const overlayMode = matches
+    .map((match) => getHandle(match)?.headerOverlay)
+    .find((value) => value !== undefined);
+  const overlay =
+    overlayMode === true || (overlayMode === 'below-lg' && !desktop);
 
   return (
-    <>
-      <a className="skip" href="#content">
-        Đến nội dung
+    <div className="relative isolate flex min-h-dvh flex-col overflow-x-clip text-foreground">
+      <SkyBackdrop />
+      <a
+        href="#content"
+        className="sr-only rounded-control bg-card px-4 py-3 font-semibold text-foreground shadow-float focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50"
+      >
+        Đến nội dung chính
       </a>
-      <header>
-        <div className="shell header">
-          <Link className="brand" to="/">
-            SkyCinema<span>Chọn phim hay, đặt vé ngay.</span>
-          </Link>
-          <nav aria-label="Điều hướng chính">
-            <NavLink to="/movies">Phim</NavLink>
-            {isAuthenticated && user ? (
-              <>
-                <NavLink to="/profile">{user.fullName}</NavLink>
-                {canAccessAdmin ? (
-                  <NavLink to="/admin">Quản trị</NavLink>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-foreground hover:text-primary"
-                >
-                  Đăng xuất
-                </button>
-              </>
-            ) : (
-              <>
-                <NavLink to="/login">Tài khoản</NavLink>
-                <NavLink to="/admin">Quản trị</NavLink>
-              </>
-            )}
-          </nav>
+      <SiteHeader overlay={overlay} />
+      <main id="content" tabIndex={-1} className="flex-1 focus:outline-none">
+        <div
+          key={location.pathname}
+          className="motion-safe:animate-[page-in_200ms_ease-out]"
+        >
+          <Outlet />
         </div>
-      </header>
-      <main id="content" className="shell">
-        <Outlet />
       </main>
-      <footer className="shell">
-        SkyCinema · Không gian phát triển chung của nhóm
-      </footer>
-    </>
+      <SiteFooter />
+      <AssistantLauncher />
+      <ScrollRestoration getKey={(entry) => entry.pathname} />
+    </div>
   );
 }

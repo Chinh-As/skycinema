@@ -46,10 +46,15 @@ async function main() {
           'updated_at',
         ]);
 
+      const demoUserIds = DEMO_USERS.map((user) => user.id);
+      await trx('user_cinema_assignments')
+        .whereIn('user_id', demoUserIds)
+        .del();
+
       await trx('user_cinema_assignments')
         .insert(DEMO_CINEMA_ASSIGNMENTS)
-        .onConflict(['user_id', 'cinema_id'])
-        .ignore();
+        .onConflict('id')
+        .merge(['user_id', 'cinema_id', 'assigned_by', 'assigned_at']);
     });
 
     console.log(

@@ -5,7 +5,7 @@ const DEMO_USER_IDS = {
   customer: '00000000-0000-4000-8000-000000000004',
 };
 
-const DEMO_CINEMA_ID = '00000000-0000-4000-8000-000000000101';
+const DEMO_CINEMA_ID = '00000000-0000-4000-8000-000000000401';
 
 // Demo-only password for local development and evaluation accounts.
 const DEMO_PLAIN_PASSWORD = 'SkyCinema@2026';

@@ -2,55 +2,113 @@
 
 - Phụ trách: **Phan Văn Việt**.
 - Database: **Core**.
-- Trạng thái: **Chưa thiết kế — chủ mô-đun điền nội dung và gửi PR**.
-- Sơ đồ riêng khi tạo: đặt file gốc và ảnh trong thư mục này, tên **cinemas.drawio** và **cinemas.png**, rồi thêm liên kết vào mục ERD bên dưới.
+- Tuần 1 triển khai `cinemas`, `rooms` và `seats`.
+- Đã bổ sung `showtimes` và nguồn dữ liệu cho báo cáo lấp đầy.
+- Đã bổ sung API đọc sơ đồ ghế theo suất và quy tắc giá theo loại ghế để tích hợp đặt chỗ. API quản lý suất, giá và combo thuộc phần triển khai tiếp theo.
 
-## 1. Phạm vi cần thiết kế
+## ERD
 
-- Đề xuất bảng cụm rạp, phòng, ghế vật lý, suất chiếu, bảng giá và combo.
-- Mô tả quan hệ rạp–phòng–ghế, phòng/phim–suất và quy tắc không chồng lịch.
-- Phân biệt ghế vật lý bạn sở hữu với ghế đang giữ/đã bán theo suất do Thái sở hữu.
-- Thống nhất cách biểu diễn ghế đôi, tính giá và hạn chế sửa phòng/suất đã có đặt chỗ.
+```mermaid
+erDiagram
+    CINEMAS ||--o{ ROOMS : contains
+    ROOMS ||--o{ SEATS : has
+    ROOMS ||--o{ SHOWTIMES : hosts
+    MOVIES ||--o{ SHOWTIMES : screens
+    SHOWTIMES ||--o{ PRICE_RULES : prices
+    CINEMAS ||--o{ COMBOS : offers
+```
 
-## 2. ERD mô-đun
+## Bảng tuần 1
 
-Chưa có. Vẽ bằng draw.io (file gốc và ảnh) hoặc viết Mermaid erDiagram trực tiếp tại mục này. Không tạo ảnh/file rỗng để giả định đã hoàn thành.
+Các bảng dùng `id uuid` làm PK với mặc định `gen_random_uuid()`, và `created_at`, `updated_at` kiểu `timestamptz`, mặc định `now()`. Các cột bên dưới đều bắt buộc. API cập nhật `updated_at` khi sửa.
 
-## 3. Danh sách bảng
+| Bảng      | Cột bổ sung                                                                                                  | Ràng buộc và chỉ mục                                                                                                                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cinemas` | `code varchar(32)`, `name varchar(120)`, `address varchar(255)`, `is_active boolean DEFAULT true`            | `code` duy nhất. Tên và địa chỉ có nội dung.                                                                                                                                                 |
+| `rooms`   | `cinema_id uuid`, `code varchar(32)`, `name varchar(120)`, `is_active boolean DEFAULT true`                  | FK đến `cinemas.id`, `ON DELETE RESTRICT`. Unique `(cinema_id, code)` phục vụ liệt kê phòng theo rạp.                                                                                        |
+| `seats`   | `room_id uuid`, `code varchar(32)`, `row_label varchar(3)`, `column_number smallint`, `seat_type varchar(8)` | FK đến `rooms.id`, `ON DELETE RESTRICT`. Unique `(room_id, code)` và `(room_id, row_label, column_number)`. Hàng gồm 1–3 chữ in hoa, cột từ 1 đến 100, loại `standard`, `vip` hoặc `couple`. |
 
-Thay hàng hướng dẫn bằng các bảng thực tế đã đề xuất.
+Mã rạp/phòng dùng chữ in hoa, số và dấu gạch ngang giữa các nhóm ký tự. Mã ghế và vị trí duy nhất trong một phòng. Cột là thứ tự của mục chọn trong hàng. Một mục `couple` đại diện cả cặp, có một UUID ổn định và tính hai chỗ. Sức chứa là tổng số chỗ từ sơ đồ, gồm hai chỗ cho mỗi ghế đôi.
 
-| Database      | Tên bảng tiếng Anh | Mục đích   | Người sở hữu  |
-| ------------- | ------------------ | ---------- | ------------- |
-| Điền database | Điền tên bảng      | Điền mô tả | Phan Văn Việt |
+Quản lý tuần 1 hỗ trợ ngừng sử dụng bằng `is_active`. Việc sửa sơ đồ, xóa rạp/phòng và thay đổi bố trí của phòng đã mở bán cần quy tắc riêng với mô-đun đặt chỗ. Giữ ghế, trạng thái ghế theo suất và lịch sử vé thuộc mô-đun đặt chỗ.
 
-## 4. Chi tiết từng bảng
+## Dữ liệu suất chiếu cho báo cáo
 
-Nhân bản phần này cho mỗi bảng; ghi tên bảng trước phần cột.
+`showtimes` có khóa chính `id uuid`, `room_id uuid` FK đến `rooms`, `movie_id uuid` FK đến `movies`, `starts_at` và `ends_at` kiểu `timestamptz`, `format` (`2D`, `3D`, `IMAX`), `status` mặc định `draft`, `capacity_at_sale integer NULL` và timestamps. Hai FK dùng `ON DELETE RESTRICT`. Có chỉ mục thời gian và chỉ mục theo phim/phòng kết hợp thời gian.
 
-| Cột          | Kiểu PostgreSQL | Nullable | Mặc định | PK/FK/Unique/Check | Ý nghĩa |
-| ------------ | --------------- | -------- | -------- | ------------------ | ------- |
-| Điền tên cột | Điền kiểu       | Có/Không | Nếu có   | Ràng buộc cụ thể   | Mô tả   |
+- PostgreSQL chặn hai khoảng chiếu giao nhau trong cùng phòng bằng exclusion constraint trên `room_id` và `tstzrange(starts_at, ends_at, '[)')`. Suất đã hủy nhường lại khung giờ cho suất mới.
+- Khi mở bán, trigger tính `capacity_at_sale` từ ghế trong phòng đang hoạt động, với ghế đôi tính hai chỗ. Trigger giữ nguyên sức chứa, phòng, phim, giờ chiếu, định dạng và ID sau lần mở bán đầu tiên. Suất hủy trước khi mở bán có sức chứa `NULL`.
+- `cinema_report_showtimes` là view trong Core, mỗi dòng một suất. View cung cấp UUID suất và phim, tên phim, UUID/mã/tên rạp và phòng, giờ bắt đầu/kết thúc, định dạng, trạng thái và sức chứa lúc mở bán.
+- Seed báo cáo có ba suất đã hoàn tất trong ngày **05–06/12/2026** theo giờ Việt Nam, mỗi suất có sức chứa 10 khi chạy với sơ đồ ghế mẫu. [UUID và cách chạy](../../services/core/src/modules/cinemas/README.md).
 
-## 5. Quan hệ, chỉ mục và quy tắc
+### Chính — lấy dữ liệu lấp đầy trong Core
 
-- Ghi quan hệ 1–n/n–n, hành vi khi xóa/cập nhật và nullable của FK.
-- Ghi unique/check/index, truy vấn cần tối ưu và quy tắc trạng thái nếu có.
-- Liên kết khác database chỉ là mã tham chiếu qua hợp đồng API, không phải FK xuyên database.
+Dùng UUID `cinema_id` để áp dụng phạm vi rạp của manager và dùng `starts_at` để lọc kỳ báo cáo. Mốc lọc chuyển từ ngày theo `Asia/Ho_Chi_Minh` sang hai thời điểm có múi giờ, lấy đầu mút bắt đầu và loại đầu mút kết thúc.
 
-## 6. Phụ thuộc và câu hỏi cần review
+Ví dụ truy vấn Knex raw sau khi ghép bảng đặt chỗ của Thái. Hai tham số `from_at` và `to_at` là các mốc đã đổi sang thời điểm có múi giờ. Truy vấn quản lý rạp cần thêm điều kiện `cinema_id` theo quyền ở CTE đầu.
 
-- Điền mô-đun liên quan, nội dung cần thống nhất và kết quả sau review.
+```sql
+WITH showtime_scope AS (
+  SELECT *
+  FROM cinema_report_showtimes
+  WHERE starts_at >= :from_at
+    AND starts_at < :to_at
+    AND status IN ('on_sale', 'started', 'completed')
+    AND capacity_at_sale > 0
+), sold AS (
+  SELECT s.showtime_id, SUM(bs.seat_count) AS sold_places
+  FROM showtime_scope AS s
+  JOIN bookings AS b
+    ON b.showtime_id = s.showtime_id::text AND b.status = 'confirmed'
+  JOIN booking_seats AS bs
+    ON bs.booking_id = b.id AND bs.showtime_id = b.showtime_id AND bs.is_active
+  GROUP BY s.showtime_id
+)
+SELECT s.cinema_id,
+       s.cinema_name,
+       COALESCE(SUM(sold.sold_places), 0) AS sold_places,
+       SUM(s.capacity_at_sale) AS capacity,
+       ROUND(100.0 * COALESCE(SUM(sold.sold_places), 0)
+             / NULLIF(SUM(s.capacity_at_sale), 0), 2) AS occupancy_pct
+FROM showtime_scope AS s
+LEFT JOIN sold ON sold.showtime_id = s.showtime_id
+GROUP BY s.cinema_id, s.cinema_name;
+```
 
-## 7. Migration và seed
+Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi suất được tính một lần. Khi chuẩn bị đơn mẫu đã xác nhận cho báo cáo, lấy UUID suất lịch sử từ seed `005` và UUID ghế từ phòng đó. Lưu các UUID này ở `bookings.showtime_id`, `booking_seats.showtime_id` và `booking_seats.seat_id`.
 
-- Chưa có migration nghiệp vụ cho bản thiết kế này. Sau khi duyệt, thêm liên kết đến file migration/seed thực tế ở services/<dịch vụ>/migrations và seeds.
-- Bảng scaffold_metadata hiện tại chỉ là mẫu khung, không thay thế thiết kế nghiệp vụ.
+## Giá và combo
 
-## 8. Checklist bàn giao tuần 1 — 02–08/12/2026
+| Bảng          | Cột và quan hệ đề xuất                                                                                                                                                                                            | Ràng buộc và chỉ mục                                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `price_rules` | `showtime_id uuid` FK đến `showtimes`, `seat_type varchar(8)`, `price_vnd integer`, timestamps                                                                                                                    | Đã triển khai để đọc sơ đồ theo suất. FK `ON DELETE CASCADE`, PK `(showtime_id, seat_type)`. Giá là số nguyên VND không âm cho một mục chọn. Giá ghế đôi trả cho cả cặp. |
+| `combos`      | `id uuid` PK, `cinema_id uuid` FK đến `cinemas`, `code varchar(32)`, `name varchar(120)`, `description text DEFAULT ''`, `image_url text NULL`, `price_vnd integer`, `is_active boolean DEFAULT true`, timestamps | Đề xuất. FK `ON DELETE RESTRICT`. Unique `(cinema_id, code)`. Giá là số nguyên VND không âm.                                                                             |
 
-- [ ] Có ERD mô-đun và danh sách bảng.
-- [ ] Có cột, kiểu, khóa, quan hệ, ràng buộc và index.
-- [ ] Các phụ thuộc đã trao đổi với thành viên liên quan.
-- [ ] Leader đã review, ghi rõ điểm còn mở.
-- [ ] Có migration/seed phần được giao triển khai tuần này; phần tuần sau được ghi rõ.
+- Luồng API dự kiến là `draft → on_sale → started → completed`. Điều kiện hủy và kiểm tra đủ giá khi mở bán cần ghép với mô-đun đặt chỗ. Dùng `ends_at` làm mốc phòng sẵn sàng theo thời lượng đã chốt, kể cả thời gian dọn phòng nếu nhóm chọn.
+- Mô-đun rạp cung cấp giá áp dụng phía server. Mô-đun đặt chỗ lưu bản chụp giá ghế/combo lúc tạo đơn để thay đổi giá sau đó không làm đổi đơn cũ.
+
+## Hợp đồng đề xuất để tích hợp
+
+### An — lịch chiếu công khai
+
+`GET /api/v1/showtimes?movieId=<uuid>&cinemaId=<uuid>&date=YYYY-MM-DD&format=2D&fromTime=HH:mm&toTime=HH:mm&page=1&pageSize=20`
+
+- Mọi bộ lọc đều tùy chọn. `date` và khoảng giờ theo `Asia/Ho_Chi_Minh`. Khoảng giờ lấy đầu mút bắt đầu và loại đầu mút kết thúc. Kết quả công khai lấy suất tương lai đang mở bán, xếp theo giờ bắt đầu rồi ID.
+- Trả `{ data: [...], pagination: { page, pageSize, total } }`. Mỗi suất gồm `id`, `movieId`, `cinemaId`, `cinemaName`, `roomId`, `roomName`, `format`, `startsAtIso`, `endsAtIso`, `status`, `minPriceVnd` và `onlineBookingClosed`. Mốc ngừng bán tính từ giờ server và giờ bắt đầu.
+- Dùng UUID của bảng phim từ nhánh của An. Nhóm cần review các tham số và trường hiển thị trước khi triển khai endpoint.
+
+### Thái — dùng UUID suất và ghế từ Core
+
+- Tuần 1 có `GET /api/v1/cinemas/{cinemaId}/rooms/{roomId}/seats` trả `{ data: { cinemaId, roomId, capacity, rows, seats } }`. Mỗi nhóm ghế có `id`, `code`, `row`, `col`, `type`, `seatCount` và `pairId` với ghế đôi. `pairId` bằng UUID của mục ghế đôi. Phòng chưa có ghế trả mảng rỗng và sức chứa 0.
+- Cấu hình `CINEMAS_API_BASE_URL` ở Core chạy mô-đun đặt chỗ để `CinemasApiSeatLayoutProvider` gọi `GET /api/v1/showtimes/{showtimeId}/seat-layout`. API trả `{ data: { showtimeId, movieId, movieTitle, ageRating, formatLabel, durationMinutes, cinemaId, cinemaName, roomName, startsAtIso, rows, seats } }`. Mỗi ghế có `priceVnd` lấy từ bảng giá của chính suất, kể cả giá cho cả cặp ghế đôi.
+- Dùng UUID đúng như Core trả về khi mở trang chọn ghế, giữ ghế và ghi `showtime_id`/`seat_id`. Seed `006` có suất đang mở bán với UUID `00000000-0000-4000-8000-000000000704`. Mục ghế đôi `C1-C2` có UUID `00000000-0000-4000-8000-000000000607` và `seatCount: 2`. Các ID `demo-showtime-*` và `seat-*` thuộc luồng mock hiện tại của Thái. Seed đơn tích hợp cần chạy sau seed phim, rạp/phòng và suất.
+- API cấp sơ đồ cho suất trong tương lai đang mở bán, phim/rạp/phòng đang hoạt động và giá đã cấu hình đủ. Mô-đun đặt chỗ vẫn kiểm tra mốc dừng bán online trước 15 phút, hạn giữ và quyền thao tác.
+
+### Nhật — quyền quản lý
+
+Các API tuần 1 quản lý dữ liệu rạp/phòng và đọc bố trí phòng. Khi tích hợp tài khoản, áp dụng middleware chung cho quản trị và giới hạn theo cụm rạp ở các nghiệp vụ được cấp cho manager. `user_cinema_assignments.cinema_id` dùng UUID và có thể thêm FK đến `cinemas.id` bằng migration tích hợp sau khi hai nhánh được ghép.
+
+## Bàn giao tuần 1 — 08/12/2026
+
+- Migration và seed thuộc [Core](../../services/core/README.md). API, dữ liệu mẫu và lệnh test nằm trong [README mô-đun rạp](../../services/core/src/modules/cinemas/README.md).
+- Hợp đồng lịch chiếu công khai và quy tắc tích hợp cần được An, Thái và leader review.

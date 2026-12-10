@@ -73,7 +73,7 @@ export function LoginPage() {
           Chưa có tài khoản?{' '}
           <Link
             to="/register"
-            className="font-semibold text-primary underline-offset-4 hover:underline"
+            className="font-semibold text-accent-foreground underline-offset-4 hover:underline"
           >
             Đăng ký ngay
           </Link>
@@ -88,7 +88,7 @@ export function LoginPage() {
         {locationState?.notice ? (
           <div
             role="status"
-            className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"
+            className="rounded-control border border-success/30 bg-success-soft p-3 text-sm text-success"
           >
             {locationState.notice}
           </div>
@@ -111,13 +111,13 @@ export function LoginPage() {
             {...register('email')}
           />
           {errors.email ? (
-            <div
+            <p
               id="login-email-error"
               role="alert"
-              className="text-sm font-medium text-red-700"
+              className="text-sm font-medium text-destructive"
             >
               {errors.email.message}
-            </div>
+            </p>
           ) : null}
         </div>
 
@@ -133,7 +133,7 @@ export function LoginPage() {
         <div className="flex items-center justify-end">
           <Link
             to="/forgot-password"
-            className="text-sm font-semibold text-primary underline-offset-4 hover:underline"
+            className="text-sm font-semibold text-accent-foreground underline-offset-4 hover:underline"
           >
             Quên mật khẩu?
           </Link>
@@ -142,7 +142,7 @@ export function LoginPage() {
         {serverError ? (
           <div
             role="alert"
-            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800"
+            className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
           >
             {serverError}
           </div>
@@ -152,7 +152,7 @@ export function LoginPage() {
           <Button
             type="submit"
             className="w-full"
-            disabled={loginMutation.isPending}
+            loading={loginMutation.isPending}
           >
             {loginMutation.isPending ? 'Đang đăng nhập…' : 'Đăng nhập'}
           </Button>
@@ -166,12 +166,12 @@ export function LoginPage() {
           >
             Đăng nhập với Google (Sắp ra mắt)
           </Button>
-          <div
+          <p
             id="google-login-note"
-            className="text-center text-xs text-slate-600"
+            className="text-center text-xs text-muted-foreground"
           >
             Tính năng mở rộng Google Login sẽ được tích hợp ở Tuần 4.
-          </div>
+          </p>
         </div>
       </form>
     </AuthCard>

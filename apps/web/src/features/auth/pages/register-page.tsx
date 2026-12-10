@@ -67,7 +67,7 @@ export function RegisterPage() {
           Đã có tài khoản?{' '}
           <Link
             to="/login"
-            className="font-semibold text-primary underline-offset-4 hover:underline"
+            className="font-semibold text-accent-foreground underline-offset-4 hover:underline"
           >
             Đăng nhập
           </Link>
@@ -98,13 +98,13 @@ export function RegisterPage() {
             {...register('fullName')}
           />
           {errors.fullName ? (
-            <div
+            <p
               id="register-full-name-error"
               role="alert"
-              className="text-sm font-medium text-red-700"
+              className="text-sm font-medium text-destructive"
             >
               {errors.fullName.message}
-            </div>
+            </p>
           ) : null}
         </div>
 
@@ -125,13 +125,13 @@ export function RegisterPage() {
             {...register('email')}
           />
           {errors.email ? (
-            <div
+            <p
               id="register-email-error"
               role="alert"
-              className="text-sm font-medium text-red-700"
+              className="text-sm font-medium text-destructive"
             >
               {errors.email.message}
-            </div>
+            </p>
           ) : null}
         </div>
 
@@ -157,7 +157,7 @@ export function RegisterPage() {
         {serverError ? (
           <div
             role="alert"
-            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800"
+            className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
           >
             {serverError}
           </div>
@@ -166,7 +166,7 @@ export function RegisterPage() {
         <Button
           type="submit"
           className="w-full"
-          disabled={registerMutation.isPending}
+          loading={registerMutation.isPending}
         >
           {registerMutation.isPending ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
         </Button>

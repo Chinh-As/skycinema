@@ -79,6 +79,6 @@ router.post(
 | Vai trò    | Email                     | Mật khẩu demo    | Cụm rạp gán (UUID mẫu)                 |
 | ---------- | ------------------------- | ---------------- | -------------------------------------- |
 | `admin`    | `admin@skycinema.demo`    | `SkyCinema@2026` | Toàn hệ thống                          |
-| `manager`  | `manager@skycinema.demo`  | `SkyCinema@2026` | `00000000-0000-4000-8000-000000000101` |
-| `staff`    | `staff@skycinema.demo`    | `SkyCinema@2026` | `00000000-0000-4000-8000-000000000101` |
+| `manager`  | `manager@skycinema.demo`  | `SkyCinema@2026` | `00000000-0000-4000-8000-000000000401` |
+| `staff`    | `staff@skycinema.demo`    | `SkyCinema@2026` | `00000000-0000-4000-8000-000000000401` |
 | `customer` | `customer@skycinema.demo` | `SkyCinema@2026` | Không áp dụng                          |

@@ -8,3 +8,8 @@
 - API hiện xem trên Swagger của từng dịch vụ khi chạy local; hợp đồng nghiệp vụ được từng chủ API bổ sung từ schema trong mã nguồn.
 
 Đây là nơi nộp tài liệu thực tế trong quá trình làm. Chưa có ERD hoàn chỉnh; các file thiết kế bên dưới là mẫu làm việc, không phải thiết kế đã duyệt.
+
+## Bàn giao tuần 1 — Chính
+
+- [Sản phẩm, vị trí mã nguồn và hướng dẫn demo](week-1-chinh.md).
+- Giao diện mẫu: `/payments?bookingRef=SKY-DEMO-0001` và `/payments/result?bookingRef=SKY-DEMO-0001`; đủ chờ/thành công/thất bại/hết hạn, chưa nối Core thật.

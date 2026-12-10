@@ -57,7 +57,7 @@ export function PasswordField({
               : `Hiện ${label.toLowerCase()}`
           }
           aria-pressed={visible}
-          className="absolute top-1/2 right-1.5 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
+          className="absolute top-1/2 right-1.5 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           {visible ? (
             <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -67,18 +67,18 @@ export function PasswordField({
         </button>
       </div>
       {hint ? (
-        <div id={hintId} className="text-xs text-slate-600">
+        <p id={hintId} className="text-xs text-muted-foreground">
           {hint}
-        </div>
+        </p>
       ) : null}
       {error ? (
-        <div
+        <p
           id={errorId}
           role="alert"
-          className="text-sm font-medium text-red-700"
+          className="text-sm font-medium text-destructive"
         >
           {error}
-        </div>
+        </p>
       ) : null}
     </div>
   );
