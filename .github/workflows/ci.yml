@@ -57,6 +57,8 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: docker compose up --build -d --wait
+        env:
+          PAYMENT_SERVICE_SECRET: local-payment-service-secret-change-me
       - run: docker compose exec -T core-db createdb -U sky_core sky_core_test
       - run: docker compose exec -T notification-db createdb -U sky_notification sky_notification_test
       - run: docker compose exec -T payment-db createdb -U sky_payment sky_payment_test
