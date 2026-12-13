@@ -1,4 +1,4 @@
-﻿import { randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import type { Knex } from 'knex';
@@ -25,7 +25,10 @@ import {
   HttpPaymentServiceClient,
   type PaymentServiceClient,
 } from '../services/core/src/modules/bookings/payment-client';
-import { SeededSeatLayoutProvider } from '../services/core/src/modules/bookings/seat-layout-provider';
+import {
+  SeededSeatLayoutProvider,
+  type ShowtimeLayout,
+} from '../services/core/src/modules/bookings/seat-layout-provider';
 import { sendPaymentCallback } from '../services/payment/src/modules/callbacks/sender';
 import { createPaymentRouter } from '../services/payment/src/modules/transactions/routes';
 import type { PaymentService } from '../services/payment/src/modules/transactions/service';
@@ -113,9 +116,10 @@ async function createGuestBookingViaApi(
   app: ReturnType<typeof createApp>,
   seatIds: string[] = ['seat-A1'],
   combos: Array<{ comboId: string; quantity: number }> = [],
+  showtimeId = 'demo-showtime-01',
 ) {
   const holdRes = await request(app)
-    .post('/api/v1/showtimes/demo-showtime-01/holds')
+    .post(`/api/v1/showtimes/${showtimeId}/holds`)
     .send({ seatIds });
   expect(holdRes.status).toBe(201);
   const guestCookie = extractCookie(holdRes, 'sky_guest_session');
@@ -969,82 +973,112 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
   });
 });
 
-describe.skipIf(!process.env.CORE_TEST_DATABASE_URL)(
-  'Bookings Checkout & Payment (Live PostgreSQL)',
-  () => {
-    let pgDb: Knex;
-    let pgApp: ReturnType<typeof createApp>;
+const pgUrl = process.env.CORE_TEST_DATABASE_URL?.trim();
 
-    beforeAll(async () => {
-      pgDb = createPgTestDb();
-      await pgDb.migrate.latest();
-      const paymentClient = new FakePaymentServiceClient();
-      pgApp = createApp({
-        database: pgDb,
-        bookingsRepository: new PgBookingsRepository(pgDb),
-        seatLayoutProvider: new SeededSeatLayoutProvider(),
-        comboCatalogProvider: new SeededComboCatalogProvider(),
-        paymentServiceClient: paymentClient,
-        paymentCallbackSecret: CALLBACK_SECRET,
-      });
+describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
+  const pgTestShowtimeId = `pg-checkout-showtime-${randomUUID()}`;
+  let pgDb: Knex | null = null;
+  let pgApp: ReturnType<typeof createApp> | null = null;
+
+  beforeAll(async () => {
+    if (!pgUrl) {
+      throw new Error('CORE_TEST_DATABASE_URL is required for PG tests');
+    }
+    pgDb = await createPgTestDb(pgUrl);
+    const baseProvided = await new SeededSeatLayoutProvider().getShowtimeLayout(
+      'demo-showtime-01',
+    );
+    if (!baseProvided) {
+      throw new Error('Missing seeded template layout demo-showtime-01');
+    }
+    const isolatedLayout: ShowtimeLayout = {
+      ...baseProvided.layout,
+      showtimeId: pgTestShowtimeId,
+      startsAtIso: new Date(Date.now() + 2 * 60 * 60_000).toISOString(),
+    };
+    const paymentClient = new FakePaymentServiceClient();
+    pgApp = createApp({
+      database: pgDb,
+      bookingsRepository: new PgBookingsRepository(pgDb),
+      seatLayoutProvider: new SeededSeatLayoutProvider([isolatedLayout]),
+      comboCatalogProvider: new SeededComboCatalogProvider(),
+      paymentServiceClient: paymentClient,
+      paymentCallbackSecret: CALLBACK_SECRET,
     });
+  });
 
-    afterAll(async () => {
+  afterAll(async () => {
+    if (pgDb) {
+      const bookingRows = await pgDb('bookings')
+        .where('showtime_id', pgTestShowtimeId)
+        .select('id');
+      const bookingIds = bookingRows.map((row) => String(row.id));
+      if (bookingIds.length > 0) {
+        await pgDb('tickets').whereIn('booking_id', bookingIds).del();
+        await pgDb('bookings').whereIn('id', bookingIds).del();
+      }
+      await pgDb('seat_holds').where('showtime_id', pgTestShowtimeId).del();
       await pgDb.destroy();
+    }
+  });
+
+  it('runs full checkout, payment proxy, HMAC callback, and lookup on live PostgreSQL', async () => {
+    if (!pgApp) {
+      throw new Error('PostgreSQL test app was not initialized');
+    }
+    const { guestCookie, booking } = await createGuestBookingViaApi(
+      pgApp,
+      ['seat-A1'],
+      [],
+      pgTestShowtimeId,
+    );
+    const txRes = await request(pgApp)
+      .post(`/api/v1/bookings/${booking.id}/payments`)
+      .set('Cookie', guestCookie);
+    expect(txRes.status).toBe(201);
+    const txId = paymentTransactionResponseSchema.parse(txRes.body).data
+      .paymentTransactionId;
+
+    const rawCb = JSON.stringify({
+      paymentTransactionId: txId,
+      bookingRef: booking.bookingCode,
+      paymentEventId: `evt-pg-${randomUUID()}`,
+      status: 'succeeded',
+      amountVnd: booking.totalVnd,
+      confirmedAtIso: new Date().toISOString(),
     });
+    const sig = signPaymentCallback(
+      rawCb,
+      Math.floor(Date.now() / 1000),
+      CALLBACK_SECRET,
+    );
+    const cbRes = await request(pgApp)
+      .post('/api/v1/internal/bookings/payment-callback')
+      .set('Content-Type', 'application/json')
+      .set('X-Payment-Timestamp', sig.timestampHeader)
+      .set('X-Payment-Signature', sig.signatureHeader)
+      .send(rawCb);
+    expect(cbRes.status).toBe(200);
+    expect(paymentCallbackAckSchema.parse(cbRes.body).data.outcome).toBe(
+      'confirmed',
+    );
 
-    it('runs full checkout, payment proxy, HMAC callback, and lookup on live PostgreSQL', async () => {
-      const { guestCookie, booking } = await createGuestBookingViaApi(pgApp, [
-        'seat-A1',
-      ]);
-      const txRes = await request(pgApp)
-        .post(`/api/v1/bookings/${booking.id}/payments`)
-        .set('Cookie', guestCookie);
-      expect(txRes.status).toBe(201);
-      const txId = paymentTransactionResponseSchema.parse(txRes.body).data
-        .paymentTransactionId;
-
-      const rawCb = JSON.stringify({
-        paymentTransactionId: txId,
-        bookingRef: booking.bookingCode,
-        paymentEventId: `evt-pg-${randomUUID()}`,
-        status: 'succeeded',
-        amountVnd: booking.totalVnd,
-        confirmedAtIso: new Date().toISOString(),
+    const lookupRes = await request(pgApp)
+      .post('/api/v1/bookings/lookup')
+      .send({
+        bookingCode: booking.bookingCode,
+        email: 'an.nguyen@skycinema.vn',
       });
-      const sig = signPaymentCallback(
-        rawCb,
-        Math.floor(Date.now() / 1000),
-        CALLBACK_SECRET,
-      );
-      const cbRes = await request(pgApp)
-        .post('/api/v1/internal/bookings/payment-callback')
-        .set('Content-Type', 'application/json')
-        .set('X-Payment-Timestamp', sig.timestampHeader)
-        .set('X-Payment-Signature', sig.signatureHeader)
-        .send(rawCb);
-      expect(cbRes.status).toBe(200);
-      expect(paymentCallbackAckSchema.parse(cbRes.body).data.outcome).toBe(
-        'confirmed',
-      );
+    expect(lookupRes.status).toBe(200);
+    const lookupCookie = extractCookie(lookupRes, 'sky_booking_lookup');
 
-      const lookupRes = await request(pgApp)
-        .post('/api/v1/bookings/lookup')
-        .send({
-          bookingCode: booking.bookingCode,
-          email: 'an.nguyen@skycinema.vn',
-        });
-      expect(lookupRes.status).toBe(200);
-      const lookupCookie = extractCookie(lookupRes, 'sky_booking_lookup');
-
-      const detailRes = await request(pgApp)
-        .get(`/api/v1/bookings/${booking.id}`)
-        .set('Cookie', lookupCookie);
-      expect(detailRes.status).toBe(200);
-      const detail = bookingDetailResponseSchema.parse(detailRes.body).data;
-      expect(detail.visibility).toBe('masked');
-      expect(detail.status).toBe('confirmed');
-      expect(detail.ticket?.ticketCode).toMatch(/^TKT-/);
-    });
-  },
-);
+    const detailRes = await request(pgApp)
+      .get(`/api/v1/bookings/${booking.id}`)
+      .set('Cookie', lookupCookie);
+    expect(detailRes.status).toBe(200);
+    const detail = bookingDetailResponseSchema.parse(detailRes.body).data;
+    expect(detail.visibility).toBe('masked');
+    expect(detail.status).toBe('confirmed');
+    expect(detail.ticket?.ticketCode).toMatch(/^TKT-/);
+  });
+});
