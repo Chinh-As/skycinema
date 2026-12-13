@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BookingDetailData } from '@skycinema/contracts';
 import type { SeatType } from './seat-map-logic';
 
 export const CANCELLATION_CUTOFF_MINUTES = 60;
@@ -43,6 +44,10 @@ export interface BookingRecord {
   customerNameMasked: string;
   customerEmailMasked: string;
   customerEmailNormalized: string;
+  customerPhoneDisplay?: string;
+  visibility?: 'full' | 'masked';
+  qrPayload?: string | null;
+  serverNowIso?: string | null;
   seats: BookingSeatLine[];
   combos: ComboItem[];
   seatsSubtotalVnd: number;
@@ -397,3 +402,76 @@ export const recipientSchema = z.object({
 });
 
 export type RecipientFormValues = z.infer<typeof recipientSchema>;
+
+const STATUS_LABEL_MAP: Record<string, string> = {
+  pending_payment: 'Chờ thanh toán',
+  confirmed: 'Đã xác nhận thanh toán',
+  cancelled: 'Đã hủy đặt chỗ',
+  expired: 'Hết hạn giữ ghế',
+};
+
+export function mapBookingDetailToRecord(
+  detail: BookingDetailData,
+): BookingRecord {
+  return {
+    bookingId: detail.id,
+    bookingCode: detail.bookingCode,
+    ticketCode: detail.ticket?.ticketCode ?? null,
+    showtimeId: detail.showtime.showtimeId,
+    movieTitle: detail.showtime.movieTitle,
+    ageRating: detail.showtime.ageRating,
+    formatLabel: detail.showtime.formatLabel,
+    cinemaId: detail.showtime.cinemaId,
+    cinemaName: detail.showtime.cinemaName,
+    roomName: detail.showtime.roomName,
+    startsAtIso: detail.showtime.startsAtIso,
+    customerNameMasked:
+      detail.visibility === 'full'
+        ? (detail.customer.name ?? detail.customer.nameMasked)
+        : detail.customer.nameMasked,
+    customerEmailMasked:
+      detail.visibility === 'full'
+        ? (detail.customer.email ?? detail.customer.emailMasked)
+        : detail.customer.emailMasked,
+    customerEmailNormalized: (
+      detail.customer.email ?? detail.customer.emailMasked
+    )
+      .trim()
+      .toLowerCase(),
+    customerPhoneDisplay:
+      detail.visibility === 'full'
+        ? (detail.customer.phone ?? detail.customer.phoneMasked)
+        : detail.customer.phoneMasked,
+    visibility: detail.visibility,
+    qrPayload: detail.ticket?.qrPayload ?? null,
+    serverNowIso: detail.serverNowIso,
+    seats: detail.seats.map((s) => ({
+      code: s.seatCode,
+      type: s.seatType,
+      priceVnd: s.unitPriceVnd,
+      seatCount: s.seatCount,
+    })),
+    combos: detail.combos.map((c) => ({
+      id: c.comboId,
+      name: c.comboName,
+      description: '',
+      priceVnd: c.unitPriceVnd,
+      quantity: c.quantity,
+    })),
+    seatsSubtotalVnd: detail.seatsSubtotalVnd,
+    combosSubtotalVnd: detail.combosSubtotalVnd,
+    totalVnd: detail.totalVnd,
+    status: detail.status,
+    checkInStatus:
+      detail.ticket?.status === 'used' ? 'checked_in' : 'not_checked_in',
+    checkedInAtIso: null,
+    checkedInBy: null,
+    holdExpiresAtIso: detail.holdExpiresAtIso,
+    createdAtIso: detail.createdAtIso,
+    statusHistory: detail.statusHistory.map((h) => ({
+      label: h.reason || STATUS_LABEL_MAP[h.toStatus] || h.toStatus,
+      atIso: h.createdAtIso,
+    })),
+    demoMode: false,
+  };
+}

@@ -3,9 +3,25 @@ import {
   errorSchema,
   releaseSeatHoldResponseSchema,
   seatConflictDetailsSchema,
+  seatHoldDetailResponseSchema,
   showtimeSeatsResponseSchema,
+  type SeatHoldDetailResponse,
 } from '@skycinema/contracts';
 import type { SeatHoldSession, ShowtimeSeatMapData } from './seat-map-logic';
+
+function buildAuthHeaders(
+  accessToken?: string | null,
+  extra?: Record<string, string>,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...extra,
+  };
+  if (accessToken && accessToken.trim().length > 0) {
+    headers.Authorization = `Bearer ${accessToken.trim()}`;
+  }
+  return headers;
+}
 
 const API_BASE = (import.meta.env.VITE_API_URL || '/api/v1').replace(
   /\/+$/,
@@ -110,14 +126,14 @@ async function parseApiError(
 
 export async function fetchShowtimeSeatMap(
   showtimeId: string,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; accessToken?: string | null },
 ): Promise<ShowtimeSeatMapData> {
   const response = await fetch(
     `${API_BASE}/showtimes/${encodeURIComponent(showtimeId)}/seats`,
     {
       method: 'GET',
       credentials: 'include',
-      headers: { Accept: 'application/json' },
+      headers: buildAuthHeaders(options?.accessToken),
       signal: options?.signal,
     },
   );
@@ -161,6 +177,7 @@ export async function fetchShowtimeSeatMap(
 export async function createSeatHold(
   showtimeId: string,
   seatIds: readonly string[],
+  options?: { accessToken?: string | null },
 ): Promise<SeatHoldSession> {
   if (seatIds.length === 0) {
     throw new Error('Vui lòng chọn ít nhất 1 ghế trước khi giữ chỗ.');
@@ -171,10 +188,9 @@ export async function createSeatHold(
     {
       method: 'POST',
       credentials: 'include',
-      headers: {
+      headers: buildAuthHeaders(options?.accessToken, {
         'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      }),
       body: JSON.stringify({ seatIds: [...seatIds] }),
     },
   );
@@ -197,7 +213,32 @@ export async function createSeatHold(
   };
 }
 
-export async function releaseSeatHold(holdId: string): Promise<{
+export async function fetchSeatHoldById(
+  holdId: string,
+  options?: { signal?: AbortSignal; accessToken?: string | null },
+): Promise<SeatHoldDetailResponse['data']> {
+  const response = await fetch(
+    `${API_BASE}/holds/${encodeURIComponent(holdId)}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers: buildAuthHeaders(options?.accessToken),
+      signal: options?.signal,
+    },
+  );
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  const json: unknown = await response.json();
+  return seatHoldDetailResponseSchema.parse(json).data;
+}
+
+export async function releaseSeatHold(
+  holdId: string,
+  options?: { accessToken?: string | null },
+): Promise<{
   released: boolean;
   holdId: string;
   status: 'released' | 'expired';
@@ -207,7 +248,7 @@ export async function releaseSeatHold(holdId: string): Promise<{
     {
       method: 'DELETE',
       credentials: 'include',
-      headers: { Accept: 'application/json' },
+      headers: buildAuthHeaders(options?.accessToken),
     },
   );
 

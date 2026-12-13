@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { useAuth } from '@/features/auth/auth-context';
 import { formatDate, formatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import {
@@ -101,6 +102,7 @@ export default function SeatSelectionPage() {
   const { showtimeId = 'demo-showtime-01' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { accessToken } = useAuth();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [holdSession, setHoldSession] = useState<SeatHoldSession | null>(null);
@@ -125,8 +127,9 @@ export default function SeatSelectionPage() {
   const getServerNowMs = () => Date.now() + serverClockOffsetMsRef.current;
 
   const seatMapQuery = useQuery({
-    queryKey: ['showtime-seat-map', showtimeId],
-    queryFn: ({ signal }) => fetchShowtimeSeatMap(showtimeId, { signal }),
+    queryKey: ['showtime-seat-map', showtimeId, Boolean(accessToken)],
+    queryFn: ({ signal }) =>
+      fetchShowtimeSeatMap(showtimeId, { signal, accessToken }),
     refetchInterval: SEAT_MAP_POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
     retry: false,
@@ -223,7 +226,9 @@ export default function SeatSelectionPage() {
         setSelectedIds([]);
         setHoldSuccessMessage(null);
         setIsExpiredDialogOpen(true);
-        void releaseSeatHold(holdSession.holdId).catch(() => undefined);
+        void releaseSeatHold(holdSession.holdId, { accessToken }).catch(
+          () => undefined,
+        );
         void queryClient.invalidateQueries({
           queryKey: ['showtime-seat-map', showtimeId],
         });
@@ -308,7 +313,9 @@ export default function SeatSelectionPage() {
     setHoldSuccessMessage(null);
 
     try {
-      const session = await createSeatHold(showtimeId, selectedIds);
+      const session = await createSeatHold(showtimeId, selectedIds, {
+        accessToken,
+      });
       if (session.serverNowIso) {
         serverClockOffsetMsRef.current = computeServerClockOffsetMs(
           session.serverNowIso,
@@ -364,7 +371,7 @@ export default function SeatSelectionPage() {
 
     setIsSubmitting(true);
     try {
-      await releaseSeatHold(holdSession.holdId);
+      await releaseSeatHold(holdSession.holdId, { accessToken });
       syncedHoldIdRef.current = null;
       setHoldSession(null);
       setRemainingSeconds(0);
@@ -398,7 +405,9 @@ export default function SeatSelectionPage() {
 
   const handleConfirmSwitchShowtime = async (targetShowtimeId: string) => {
     if (holdSession) {
-      await releaseSeatHold(holdSession.holdId).catch(() => undefined);
+      await releaseSeatHold(holdSession.holdId, { accessToken }).catch(
+        () => undefined,
+      );
       syncedHoldIdRef.current = null;
       setHoldSession(null);
     }
