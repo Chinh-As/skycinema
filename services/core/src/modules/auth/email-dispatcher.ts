@@ -1,6 +1,20 @@
 import { env } from '../../config';
 
+export class EmailDeliveryError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'EmailDeliveryError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export type VerificationEmailPayload = {
+  userId: string;
+  idempotencyKey: string;
   to: string;
   fullName: string;
   verifyUrl: string;
@@ -8,6 +22,8 @@ export type VerificationEmailPayload = {
 };
 
 export type PasswordResetEmailPayload = {
+  userId: string;
+  idempotencyKey: string;
   to: string;
   fullName: string;
   resetUrl: string;
@@ -19,59 +35,96 @@ export interface AuthEmailDispatcher {
   sendPasswordResetEmail(payload: PasswordResetEmailPayload): Promise<void>;
 }
 
-async function postInternalAuthEmail(
-  template: 'email_verification' | 'password_reset',
-  payload: Record<string, unknown>,
-): Promise<void> {
-  if (!env.NOTIFICATION_API_URL) {
-    return;
-  }
+export type AuthEmailDispatcherOptions = {
+  apiUrl?: string;
+  serviceToken?: string;
+  fetchImpl?: typeof fetch;
+};
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (env.NOTIFICATION_SERVICE_TOKEN) {
-    headers['X-Service-Token'] = env.NOTIFICATION_SERVICE_TOKEN;
-  }
+export function createAuthEmailDispatcher(
+  options: AuthEmailDispatcherOptions = {},
+): AuthEmailDispatcher {
+  const apiUrl = options.apiUrl ?? env.NOTIFICATION_API_URL;
+  const serviceToken = options.serviceToken ?? env.NOTIFICATION_SERVICE_TOKEN;
+  const fetchImpl = options.fetchImpl ?? fetch;
 
-  try {
-    const response = await fetch(
-      `${env.NOTIFICATION_API_URL.replace(/\/$/, '')}/internal/auth-emails`,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ template, ...payload }),
-        signal: AbortSignal.timeout(5000),
-      },
-    );
-    if (!response.ok) {
-      console.warn(
-        `[auth-email] Notification API returned ${response.status} for ${template}`,
+  async function postInternalAuthEmail(
+    template: 'verify_email' | 'reset_password',
+    payload: {
+      userId: string;
+      idempotencyKey: string;
+      email: string;
+      fullName: string;
+      actionUrl: string;
+      expiresAt: string;
+    },
+  ): Promise<void> {
+    if (!apiUrl || !serviceToken) {
+      throw new EmailDeliveryError(
+        503,
+        'EMAIL_SERVICE_UNAVAILABLE',
+        'Dịch vụ gửi email chưa được cấu hình',
       );
     }
-  } catch {
-    console.warn(
-      `[auth-email] Failed to reach Notification API for ${template}`,
-    );
-  }
-}
 
-export function createAuthEmailDispatcher(): AuthEmailDispatcher {
+    let response: Response;
+    try {
+      response = await fetchImpl(
+        `${apiUrl.replace(/\/$/, '')}/internal/auth-emails`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Service-Token': serviceToken,
+            'Idempotency-Key': payload.idempotencyKey,
+          },
+          body: JSON.stringify({
+            template,
+            userId: payload.userId,
+            email: payload.email,
+            fullName: payload.fullName,
+            actionUrl: payload.actionUrl,
+            expiresAt: payload.expiresAt,
+          }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+    } catch {
+      throw new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể kết nối tới dịch vụ gửi email. Vui lòng thử lại sau.',
+      );
+    }
+
+    if (!response.ok) {
+      throw new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể gửi email xác thực lúc này. Vui lòng thử lại sau.',
+      );
+    }
+  }
+
   return {
     async sendVerificationEmail(payload) {
-      await postInternalAuthEmail('email_verification', {
-        to: payload.to,
+      await postInternalAuthEmail('verify_email', {
+        userId: payload.userId,
+        idempotencyKey: payload.idempotencyKey,
+        email: payload.to,
         fullName: payload.fullName,
-        verifyUrl: payload.verifyUrl,
+        actionUrl: payload.verifyUrl,
         expiresAt: payload.expiresAt.toISOString(),
       });
     },
 
     async sendPasswordResetEmail(payload) {
-      await postInternalAuthEmail('password_reset', {
-        to: payload.to,
+      await postInternalAuthEmail('reset_password', {
+        userId: payload.userId,
+        idempotencyKey: payload.idempotencyKey,
+        email: payload.to,
         fullName: payload.fullName,
-        resetUrl: payload.resetUrl,
+        actionUrl: payload.resetUrl,
         expiresAt: payload.expiresAt.toISOString(),
       });
     },

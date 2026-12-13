@@ -73,6 +73,14 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
       },
       409: { description: 'Email đã được đăng ký', content: errorJsonContent },
       429: { description: 'Quá nhiều yêu cầu', content: errorJsonContent },
+      502: {
+        description: 'Gửi email xác thực thất bại',
+        content: errorJsonContent,
+      },
+      503: {
+        description: 'Dịch vụ gửi email chưa sẵn sàng',
+        content: errorJsonContent,
+      },
     },
   });
 
@@ -123,6 +131,14 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
         content: errorJsonContent,
       },
       429: { description: 'Quá nhiều yêu cầu', content: errorJsonContent },
+      502: {
+        description: 'Gửi lại email xác thực thất bại',
+        content: errorJsonContent,
+      },
+      503: {
+        description: 'Dịch vụ gửi email chưa sẵn sàng',
+        content: errorJsonContent,
+      },
     },
   });
 
@@ -173,7 +189,10 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
         description: 'Cookie không hợp lệ hoặc phiên đã bị thu hồi',
         content: errorJsonContent,
       },
-      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
+      403: {
+        description: 'Origin không được phép hoặc tài khoản đã bị khóa',
+        content: errorJsonContent,
+      },
     },
   });
 
@@ -185,6 +204,7 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
     security: [{ [refreshCookie.name]: [] }],
     responses: {
       200: { description: 'Đăng xuất thành công', content: messageJsonContent },
+      403: { description: 'Origin không được phép', content: errorJsonContent },
     },
   });
 
@@ -211,6 +231,14 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
         content: errorJsonContent,
       },
       429: { description: 'Quá nhiều yêu cầu', content: errorJsonContent },
+      502: {
+        description: 'Gửi email đặt lại mật khẩu thất bại',
+        content: errorJsonContent,
+      },
+      503: {
+        description: 'Dịch vụ gửi email chưa sẵn sàng',
+        content: errorJsonContent,
+      },
     },
   });
 

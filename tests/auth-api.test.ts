@@ -3,11 +3,14 @@ import bcrypt from 'bcrypt';
 import express from 'express';
 import { SignJWT } from 'jose';
 import request from 'supertest';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createApp } from '../services/core/src/app';
 import {
+  createAuthEmailDispatcher,
   DuplicateEmailError,
+  EmailDeliveryError,
   optionalAuth,
+  requireAllowedOrigin,
   requireAuth,
   requireCinemaScope,
   requireRole,
@@ -22,8 +25,10 @@ import {
   type CreateActionTokenInput,
   type CreateRefreshTokenInput,
   type CreateUserInput,
+  type PasswordResetEmailPayload,
   type RefreshTokenRecord,
   type UserRecord,
+  type VerificationEmailPayload,
 } from '../services/core/src/modules/auth';
 
 class InMemoryAuthRepository implements AuthRepository {
@@ -86,6 +91,18 @@ class InMemoryAuthRepository implements AuthRepository {
       const now = new Date();
       existing.lastLoginAt = now;
       existing.updatedAt = now;
+    }
+  }
+
+  async deleteUnverifiedUser(userId: string): Promise<void> {
+    const existing = this.users.get(userId);
+    if (existing?.status === 'pending_verification') {
+      this.users.delete(userId);
+      for (const [tokenId, token] of this.actionTokens.entries()) {
+        if (token.userId === userId) {
+          this.actionTokens.delete(tokenId);
+        }
+      }
     }
   }
 
@@ -417,6 +434,8 @@ class InMemoryAuthRepository implements AuthRepository {
 
 class InMemoryAuthEmailDispatcher implements AuthEmailDispatcher {
   readonly verificationEmails: Array<{
+    userId: string;
+    idempotencyKey: string;
     to: string;
     fullName: string;
     verifyUrl: string;
@@ -424,32 +443,51 @@ class InMemoryAuthEmailDispatcher implements AuthEmailDispatcher {
   }> = [];
 
   readonly passwordResetEmails: Array<{
+    userId: string;
+    idempotencyKey: string;
     to: string;
     fullName: string;
     resetUrl: string;
     token: string;
   }> = [];
 
-  async sendVerificationEmail(payload: {
-    to: string;
-    fullName: string;
-    verifyUrl: string;
-  }): Promise<void> {
+  nextVerificationError: Error | null = null;
+  nextPasswordResetError: Error | null = null;
+
+  async sendVerificationEmail(
+    payload: VerificationEmailPayload,
+  ): Promise<void> {
+    if (this.nextVerificationError) {
+      const err = this.nextVerificationError;
+      this.nextVerificationError = null;
+      throw err;
+    }
     const url = new URL(payload.verifyUrl);
     this.verificationEmails.push({
-      ...payload,
+      userId: payload.userId,
+      idempotencyKey: payload.idempotencyKey,
+      to: payload.to,
+      fullName: payload.fullName,
+      verifyUrl: payload.verifyUrl,
       token: url.searchParams.get('token') ?? '',
     });
   }
 
-  async sendPasswordResetEmail(payload: {
-    to: string;
-    fullName: string;
-    resetUrl: string;
-  }): Promise<void> {
+  async sendPasswordResetEmail(
+    payload: PasswordResetEmailPayload,
+  ): Promise<void> {
+    if (this.nextPasswordResetError) {
+      const err = this.nextPasswordResetError;
+      this.nextPasswordResetError = null;
+      throw err;
+    }
     const url = new URL(payload.resetUrl);
     this.passwordResetEmails.push({
-      ...payload,
+      userId: payload.userId,
+      idempotencyKey: payload.idempotencyKey,
+      to: payload.to,
+      fullName: payload.fullName,
+      resetUrl: payload.resetUrl,
       token: url.searchParams.get('token') ?? '',
     });
   }
@@ -1174,6 +1212,205 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       for (const [path, method] of expectedPaths) {
         expect(res.body.paths[path]?.[method]).toBeDefined();
       }
+    });
+  });
+
+  describe('Origin CSRF protection & email delivery error handling', () => {
+    it('rejects foreign or null Origin/Referer with 403 on refresh and logout without revoking valid session', async () => {
+      const { cookie } = await loginAs('customer@skycinema.demo');
+
+      const badRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'https://evil.example')
+        .set('Cookie', cookie);
+      expect(badRefresh.status).toBe(403);
+      expect(badRefresh.body.error.code).toBe('FORBIDDEN_ORIGIN');
+
+      const nullOriginRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'null')
+        .set('Cookie', cookie);
+      expect(nullOriginRefresh.status).toBe(403);
+
+      const badRefererLogout = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Referer', 'https://evil.example/phishing')
+        .set('Cookie', cookie);
+      expect(badRefererLogout.status).toBe(403);
+      expect(badRefererLogout.body.error.code).toBe('FORBIDDEN_ORIGIN');
+
+      // Session remained intact and succeeds with allowed Origin
+      const validRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', cookie);
+      expect(validRefresh.status).toBe(200);
+      expect(validRefresh.body.data.accessToken).toBeTypeOf('string');
+
+      const rotatedCookie = cookiePair(validRefresh.headers['set-cookie']);
+      const validLogout = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', rotatedCookie);
+      expect(validLogout.status).toBe(200);
+    });
+
+    it('rejects malformed Origin header directly on requireAllowedOrigin middleware', async () => {
+      const testApp = express();
+      testApp.use((req, _res, next) => {
+        req.id = 'req-origin-test';
+        next();
+      });
+      testApp.post('/check-origin', requireAllowedOrigin, (_req, res) => {
+        res.status(200).json({ ok: true });
+      });
+
+      const res = await request(testApp)
+        .post('/check-origin')
+        .set('Origin', 'not-a-valid-url');
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
+    });
+
+    it('rolls back newly created unverified user if verification email dispatch fails on register', async () => {
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể gửi email xác thực lúc này. Vui lòng thử lại sau.',
+      );
+
+      const failRes = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Nguyen Email Fail',
+        email: 'email-fail@skycinema.demo',
+        password: 'Password1!',
+      });
+      expect(failRes.status).toBe(502);
+      expect(failRes.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
+      expect(repo.getRawByEmail('email-fail@skycinema.demo')).toBeNull();
+      expect(repo.actionTokens.size).toBe(0);
+
+      // Retrying registration with the same email succeeds cleanly after recovery
+      const retryRes = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Nguyen Email Fail',
+        email: 'email-fail@skycinema.demo',
+        password: 'Password1!',
+      });
+      expect(retryRes.status).toBe(201);
+      expect(emailDispatcher.verificationEmails).toHaveLength(1);
+    });
+
+    it('propagates 502 and revokes action token when resend-verification or forgot-password email delivery fails', async () => {
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể gửi lại email xác thực.',
+      );
+
+      const resendFail = await request(app)
+        .post('/api/v1/auth/resend-verification')
+        .send({ email: 'pending@skycinema.demo' });
+      expect(resendFail.status).toBe(502);
+      expect(resendFail.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
+      for (const token of repo.actionTokens.values()) {
+        expect(token.revokedAt).not.toBeNull();
+      }
+
+      emailDispatcher.nextPasswordResetError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể gửi email đặt lại mật khẩu.',
+      );
+      const forgotFail = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'customer@skycinema.demo' });
+      expect(forgotFail.status).toBe(502);
+      expect(forgotFail.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
+      for (const token of repo.actionTokens.values()) {
+        expect(token.revokedAt).not.toBeNull();
+      }
+    });
+  });
+
+  describe('AuthEmailDispatcher HTTP client', () => {
+    it('throws 503 when Notification integration is not configured', async () => {
+      const dispatcher = createAuthEmailDispatcher({
+        apiUrl: '',
+        serviceToken: '',
+      });
+      await expect(
+        dispatcher.sendVerificationEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'verify_test_key_001',
+          to: 'customer@skycinema.demo',
+          fullName: 'Customer',
+          verifyUrl: 'http://localhost:5173/verify-email?token=abc',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 503,
+        code: 'EMAIL_SERVICE_UNAVAILABLE',
+      });
+    });
+
+    it('posts to /internal/auth-emails with service token + idempotency key and throws 502 on failures', async () => {
+      const fetchMock = vi.fn<typeof fetch>();
+      const dispatcher = createAuthEmailDispatcher({
+        apiUrl: 'http://notification.local:3003/api/v1/',
+        serviceToken: 'test-internal-service-token-at-least-32-chars',
+        fetchImpl: fetchMock,
+      });
+
+      fetchMock.mockResolvedValueOnce(new Response('{}', { status: 201 }));
+      await dispatcher.sendVerificationEmail({
+        userId: USER_IDS.customer,
+        idempotencyKey: 'verify_token_1234',
+        to: 'customer@skycinema.demo',
+        fullName: 'Nguyễn An',
+        verifyUrl: 'http://localhost:5173/verify-email?token=abc',
+        expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://notification.local:3003/api/v1/internal/auth-emails',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            'X-Service-Token': 'test-internal-service-token-at-least-32-chars',
+            'Idempotency-Key': 'verify_token_1234',
+          }),
+        }),
+      );
+
+      fetchMock.mockResolvedValueOnce(
+        new Response('{"error":"bad"}', { status: 502 }),
+      );
+      await expect(
+        dispatcher.sendPasswordResetEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'reset_token_1234',
+          to: 'customer@skycinema.demo',
+          fullName: 'Nguyễn An',
+          resetUrl: 'http://localhost:5173/reset-password?token=xyz',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+
+      fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+      await expect(
+        dispatcher.sendPasswordResetEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'reset_token_5678',
+          to: 'customer@skycinema.demo',
+          fullName: 'Nguyễn An',
+          resetUrl: 'http://localhost:5173/reset-password?token=xyz',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
     });
   });
 });

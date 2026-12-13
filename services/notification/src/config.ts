@@ -12,6 +12,8 @@ export const env = z
     DEMO_EMAIL_ENABLED: z.enum(['true', 'false']).default('false'),
     DEMO_EMAIL_API_KEY: z.string().default(''),
     DEMO_PAYLOAD_KEY: z.string().default(''),
+    NOTIFICATION_SERVICE_TOKEN: z.string().default(''),
+    NOTIFICATION_PAYLOAD_KEY: z.string().default(''),
     SMTP_HOST: z.string().default('localhost'),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
     SMTP_FROM: z.string().email().default('no-reply@skycinema.test'),
@@ -41,6 +43,24 @@ export const env = z
           path: ['SMTP_HOST'],
           message: 'Demo supports local Mailpit only',
         });
+    }
+    if (value.NOTIFICATION_SERVICE_TOKEN.length > 0) {
+      if (value.NOTIFICATION_SERVICE_TOKEN.length < 32) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['NOTIFICATION_SERVICE_TOKEN'],
+          message: 'Notification service token requires at least 32 characters',
+        });
+      }
+      const payloadKey =
+        value.NOTIFICATION_PAYLOAD_KEY || value.DEMO_PAYLOAD_KEY;
+      if (!/^[a-f0-9]{64}$/i.test(payloadKey)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['NOTIFICATION_PAYLOAD_KEY'],
+          message: 'Payload key requires 32 bytes in hex',
+        });
+      }
     }
   })
   .parse(process.env);

@@ -8,7 +8,10 @@ import type {
   UpdateProfileRequest,
 } from '@skycinema/contracts';
 import { env } from '../../config';
-import type { AuthEmailDispatcher } from './email-dispatcher';
+import {
+  EmailDeliveryError,
+  type AuthEmailDispatcher,
+} from './email-dispatcher';
 import { signAccessToken } from './jwt';
 import {
   DuplicateEmailError,
@@ -63,6 +66,16 @@ function buildFrontendActionUrl(path: string, rawToken: string): string {
   return `${base}${path}?token=${encodeURIComponent(rawToken)}`;
 }
 
+function toEmailHttpError(
+  error: unknown,
+  fallbackMessage: string,
+): AuthHttpError {
+  if (error instanceof EmailDeliveryError) {
+    return new AuthHttpError(error.status, error.code, error.message);
+  }
+  return new AuthHttpError(502, 'EMAIL_DELIVERY_FAILED', fallbackMessage);
+}
+
 export function createAuthService(
   repo: AuthRepository,
   emailDispatcher: AuthEmailDispatcher,
@@ -75,7 +88,7 @@ export function createAuthService(
     await repo.revokeActiveActionTokens(user.id, 'email_verification');
     const rawToken = generateOpaqueToken();
     const expiresAt = addSeconds(new Date(), env.EMAIL_VERIFY_TTL_SECONDS);
-    await repo.createActionToken({
+    const actionToken = await repo.createActionToken({
       userId: user.id,
       purpose: 'email_verification',
       tokenHash: hashOpaqueToken(rawToken),
@@ -83,6 +96,8 @@ export function createAuthService(
     });
 
     await emailDispatcher.sendVerificationEmail({
+      userId: user.id,
+      idempotencyKey: `verify_${actionToken.id}`,
       to: user.email,
       fullName: user.fullName,
       verifyUrl: buildFrontendActionUrl('/verify-email', rawToken),
@@ -128,7 +143,15 @@ export function createAuthService(
         throw error;
       }
 
-      await issueEmailVerification(created);
+      try {
+        await issueEmailVerification(created);
+      } catch (error) {
+        await repo.deleteUnverifiedUser(created.id);
+        throw toEmailHttpError(
+          error,
+          'Không thể gửi email xác thực. Vui lòng thử lại sau.',
+        );
+      }
       return toAuthUser(created);
     },
 
@@ -194,7 +217,15 @@ export function createAuthService(
         return { message: genericMessage };
       }
 
-      await issueEmailVerification(user);
+      try {
+        await issueEmailVerification(user);
+      } catch (error) {
+        await repo.revokeActiveActionTokens(user.id, 'email_verification');
+        throw toEmailHttpError(
+          error,
+          'Không thể gửi lại email xác thực. Vui lòng thử lại sau.',
+        );
+      }
       return { message: genericMessage };
     },
 
@@ -408,19 +439,29 @@ export function createAuthService(
       const rawToken = generateOpaqueToken();
       const expiresAt = addSeconds(new Date(), env.PASSWORD_RESET_TTL_SECONDS);
 
-      await repo.createActionToken({
+      const actionToken = await repo.createActionToken({
         userId: user.id,
         purpose: 'password_reset',
         tokenHash: hashOpaqueToken(rawToken),
         expiresAt,
       });
 
-      await emailDispatcher.sendPasswordResetEmail({
-        to: user.email,
-        fullName: user.fullName,
-        resetUrl: buildFrontendActionUrl('/reset-password', rawToken),
-        expiresAt,
-      });
+      try {
+        await emailDispatcher.sendPasswordResetEmail({
+          userId: user.id,
+          idempotencyKey: `reset_${actionToken.id}`,
+          to: user.email,
+          fullName: user.fullName,
+          resetUrl: buildFrontendActionUrl('/reset-password', rawToken),
+          expiresAt,
+        });
+      } catch (error) {
+        await repo.revokeActiveActionTokens(user.id, 'password_reset');
+        throw toEmailHttpError(
+          error,
+          'Không thể gửi email đặt lại mật khẩu. Vui lòng thử lại sau.',
+        );
+      }
 
       return { message: genericMessage };
     },

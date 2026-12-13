@@ -6,7 +6,9 @@ export {
 } from './router';
 export {
   createAuthEmailDispatcher,
+  EmailDeliveryError,
   type AuthEmailDispatcher,
+  type AuthEmailDispatcherOptions,
   type PasswordResetEmailPayload,
   type VerificationEmailPayload,
 } from './email-dispatcher';
@@ -23,6 +25,7 @@ export {
   type CreateUserInput,
 } from './repository';
 export {
+  requireAllowedOrigin,
   requireAuth,
   optionalAuth,
   requireRole,

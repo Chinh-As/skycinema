@@ -19,7 +19,7 @@ import {
 import { env } from '../../config';
 import { createAdminUsersService } from './admin-users.service';
 import type { AuthEmailDispatcher } from './email-dispatcher';
-import { requireAuth, requireRole } from './middleware';
+import { requireAllowedOrigin, requireAuth, requireRole } from './middleware';
 import type { AuthRepository } from './repository';
 import { AuthHttpError, createAuthService } from './service';
 
@@ -154,7 +154,7 @@ export function createAuthRouter(
     });
   });
 
-  router.post('/refresh', async (req, res) => {
+  router.post('/refresh', requireAllowedOrigin, async (req, res) => {
     try {
       const session = await service.refresh(
         getCookieToken(req),
@@ -174,7 +174,7 @@ export function createAuthRouter(
     }
   });
 
-  router.post('/logout', async (req, res) => {
+  router.post('/logout', requireAllowedOrigin, async (req, res) => {
     await service.logout(getCookieToken(req));
     clearRefreshCookie(res);
     res.status(200).json({ data: { message: 'Đăng xuất thành công' } });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 export * from './auth';
+export * from './auth-email';
 export * from './cinemas';
 export const healthSchema = z.object({
   data: z.object({ service: z.string(), status: z.literal('ok') }),

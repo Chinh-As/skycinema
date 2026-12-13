@@ -61,6 +61,7 @@ export interface AuthRepository {
   findByEmail(normalizedEmail: string): Promise<UserRecord | null>;
   findById(id: string): Promise<UserRecord | null>;
   createUser(input: CreateUserInput): Promise<UserRecord>;
+  deleteUnverifiedUser(userId: string): Promise<void>;
   updateLastLoginAt(userId: string): Promise<void>;
 
   createRefreshToken(
@@ -341,6 +342,12 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
       await knex('users')
         .where({ id: userId })
         .update({ last_login_at: now, updated_at: now });
+    },
+
+    async deleteUnverifiedUser(userId: string): Promise<void> {
+      await knex('users')
+        .where({ id: userId, status: 'pending_verification' })
+        .del();
     },
 
     async createRefreshToken(
