@@ -6,6 +6,7 @@ import {
   canCancelBooking,
   clearLiveHoldHandoff,
   isLiveHoldExpired,
+  mapBookingDetailToRecord,
   maskEmail,
   maskFullName,
   readLiveHoldHandoff,
@@ -331,6 +332,101 @@ describe('bookings business logic', () => {
           'Số điện thoại',
         );
       }
+    });
+
+    it('maps live BookingDetailData to BookingRecord and checks live hold expiry', () => {
+      const mapped = mapBookingDetailToRecord({
+        id: '11111111-1111-4111-8111-111111111111',
+        bookingCode: 'SKC-20261213-ABCD2345',
+        status: 'confirmed',
+        visibility: 'full',
+        showtime: {
+          showtimeId: 'demo-showtime-01',
+          movieId: 'movie-1',
+          movieTitle: 'Đào, Phở và Piano',
+          ageRating: 'T13',
+          formatLabel: '2D Phụ đề',
+          cinemaId: 'cinema-nguyen-trai',
+          cinemaName: 'SkyCinema Nguyễn Trãi',
+          roomName: 'Phòng 03',
+          startsAtIso: '2026-12-20T19:30:00+07:00',
+        },
+        seats: [
+          {
+            seatId: 'seat-A1',
+            seatCode: 'A1',
+            seatType: 'standard',
+            seatCount: 1,
+            unitPriceVnd: 75_000,
+          },
+        ],
+        combos: [
+          {
+            comboId: 'combo-solo',
+            comboName: 'Combo Sky Solo',
+            quantity: 2,
+            unitPriceVnd: 79_000,
+            lineTotalVnd: 158_000,
+          },
+        ],
+        seatsSubtotalVnd: 75_000,
+        combosSubtotalVnd: 158_000,
+        totalVnd: 233_000,
+        holdExpiresAtIso: '2026-12-13T15:05:00+07:00',
+        confirmedAtIso: '2026-12-13T15:02:00+07:00',
+        cancelledAtIso: null,
+        expiredAtIso: null,
+        serverNowIso: '2026-12-13T15:02:00+07:00',
+        createdAtIso: '2026-12-13T15:01:00+07:00',
+        paymentTransactionRef: 'tx-1',
+        customer: {
+          name: 'Nguyễn Văn An',
+          email: 'an@skycinema.vn',
+          phone: '0901234567',
+          nameMasked: 'N*** V*** A***',
+          emailMasked: 'an***@skycinema.vn',
+          phoneMasked: '090***4567',
+        },
+        ticket: {
+          ticketCode: 'TKT-1234567890AB',
+          qrPayload: '{"v":1}',
+          status: 'valid',
+          issuedAtIso: '2026-12-13T15:02:00+07:00',
+        },
+        statusHistory: [
+          {
+            fromStatus: 'pending_payment',
+            toStatus: 'confirmed',
+            reason: 'Thanh toán thành công',
+            actorType: 'payment_callback',
+            createdAtIso: '2026-12-13T15:02:00+07:00',
+          },
+        ],
+      });
+
+      expect(mapped.demoMode).toBe(false);
+      expect(mapped.ticketCode).toBe('TKT-1234567890AB');
+      expect(mapped.totalVnd).toBe(233_000);
+      expect(
+        isLiveHoldExpired(
+          {
+            source: 'live-hold',
+            holdId: 'h1',
+            showtimeId: 's1',
+            movieTitle: 'M',
+            ageRating: 'P',
+            format: '2D',
+            cinemaName: 'C',
+            roomName: 'R',
+            startsAtIso: '2026-12-20T19:30:00+07:00',
+            seats: [],
+            ticketSubtotalVnd: 75_000,
+            expiresAtIso: '2026-12-13T15:05:00.000Z',
+            serverTimeOffsetMs: 0,
+          },
+          Date.parse('2026-12-13T15:05:01.000Z'),
+        ),
+      ).toBe(true);
     });
   });
 });

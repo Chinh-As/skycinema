@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
+  createBookingRequestSchema,
   createSeatHoldRequestSchema,
+  lookupBookingRequestSchema,
   paymentCallbackAckSchema,
   paymentCallbackPayloadSchema,
   paymentTransactionRequestSchema,
@@ -11,6 +13,23 @@ import {
   signPaymentCallback,
   verifyPaymentCallbackSignature,
 } from '@skycinema/contracts/payment-signature';
+import {
+  signLookupCookieValue,
+  verifyLookupCookieValue,
+} from '../services/core/src/modules/bookings/guest-session';
+import {
+  maskEmail,
+  maskFullName,
+  maskPhone,
+} from '../services/core/src/modules/bookings/pii-masking';
+import { HttpPaymentServiceClient } from '../services/core/src/modules/bookings/payment-client';
+import {
+  CinemasApiComboCatalogProvider,
+  SeededComboCatalogProvider,
+  createDefaultComboCatalogProvider,
+} from '../services/core/src/modules/bookings/combo-catalog-provider';
+import { BookingsError } from '../services/core/src/modules/bookings/bookings.errors';
+import { openapi } from '../services/core/src/openapi';
 
 describe('Bookings & Payment Contracts (Spec 003)', () => {
   const secret = 'test_shared_payment_callback_secret_32bytes';
@@ -200,5 +219,362 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
       },
     });
     expect(parsedMap.data.activeHold).toBeNull();
+  });
+
+  it('masks PII consistently and signs/verifies sky_booking_lookup cookie with expiry', () => {
+    expect(maskFullName('Nguyễn Anh Thái')).toBe('N*** A*** T***');
+    expect(maskEmail('khachhang@skycinema.vn')).toBe('kh***@skycinema.vn');
+    expect(maskPhone('0901234567')).toBe('090***4567');
+
+    const nowSec = 1_796_630_000;
+    const token = signLookupCookieValue(
+      { bookingIds: ['id-1', 'id-2'], exp: nowSec + 1800 },
+      secret,
+    );
+    expect(verifyLookupCookieValue(token, secret, nowSec + 60)).toEqual({
+      bookingIds: ['id-1', 'id-2'],
+      exp: nowSec + 1800,
+    });
+    expect(verifyLookupCookieValue(token, secret, nowSec + 1801)).toBeNull();
+    expect(
+      verifyLookupCookieValue(`${token}tampered`, secret, nowSec),
+    ).toBeNull();
+
+    expect(
+      createBookingRequestSchema.safeParse({
+        holdId: '11111111-1111-4111-8111-111111111111',
+        customerName: 'Nguyễn Văn An',
+        customerEmail: 'an@skycinema.vn',
+        customerPhone: '0901234567',
+        combos: [{ comboId: 'combo-solo', quantity: 2 }],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      lookupBookingRequestSchema.safeParse({
+        bookingCode: 'SKC-20261213-ABCD2345',
+        email: 'an@skycinema.vn',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('registers all 11 Spec 005 bookings endpoints in OpenAPI 3.1 document', () => {
+    const paths = openapi.paths ?? {};
+    const expectedPaths = [
+      '/api/v1/showtimes/{showtimeId}/seats',
+      '/api/v1/showtimes/{showtimeId}/holds',
+      '/api/v1/holds/{holdId}',
+      '/api/v1/bookings/combos',
+      '/api/v1/bookings',
+      '/api/v1/bookings/lookup',
+      '/api/v1/bookings/{bookingId}',
+      '/api/v1/bookings/{bookingId}/payments',
+      '/api/v1/bookings/{bookingId}/payments/{paymentTransactionId}',
+      '/api/v1/internal/bookings/payment-callback',
+    ];
+    for (const p of expectedPaths) {
+      expect(paths[p]).toBeDefined();
+    }
+    expect(paths['/api/v1/holds/{holdId}']?.get).toBeDefined();
+    expect(paths['/api/v1/holds/{holdId}']?.delete).toBeDefined();
+    expect(openapi.components?.securitySchemes).toMatchObject({
+      bearerAuth: { type: 'http', scheme: 'bearer' },
+      guestSessionCookie: {
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'sky_guest_session',
+      },
+      lookupSessionCookie: {
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'sky_booking_lookup',
+      },
+      paymentHmac: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-Payment-Signature',
+      },
+    });
+  });
+
+  it('handles HttpPaymentServiceClient configuration, success, idempotent replay, 404, 503 and error cases', async () => {
+    const validPayload = {
+      bookingRef: 'SKC-20261213-ABCD2345',
+      amountVnd: 150_000,
+      currency: 'VND' as const,
+      expiresAtIso: '2026-12-13T15:05:00.000Z',
+      description: 'SkyCinema SKC-20261213-ABCD2345',
+      idempotencyKey: 'tx-init:SKC-20261213-ABCD2345',
+    };
+    const txResponse = {
+      data: {
+        paymentTransactionId: 'pay_tx_01J9XYZ',
+        bookingRef: validPayload.bookingRef,
+        amountVnd: 150_000,
+        currency: 'VND',
+        status: 'pending',
+        checkoutUrl: 'http://localhost:8080/payments?tx=pay_tx_01J9XYZ',
+        expiresAtIso: '2026-12-13T15:05:00.000Z',
+      },
+    };
+
+    const unconfigured = new HttpPaymentServiceClient({
+      baseUrl: '',
+      secret: 'short',
+    });
+    await expect(
+      unconfigured.createTransaction(validPayload),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'PAYMENT_NOT_CONFIGURED',
+    });
+    await expect(
+      unconfigured.getTransaction('pay_tx_01J9XYZ'),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'PAYMENT_NOT_CONFIGURED',
+    });
+
+    const fetchCreated = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify(txResponse), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const clientCreated = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003/',
+      secret,
+      fetchFn: fetchCreated,
+    });
+    const created = await clientCreated.createTransaction(validPayload);
+    expect(created.fresh).toBe(true);
+    expect(created.response.data.paymentTransactionId).toBe('pay_tx_01J9XYZ');
+
+    const fetchReplay = vi.fn<typeof fetch>().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify(txResponse), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const clientReplay = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003',
+      secret,
+      fetchFn: fetchReplay,
+    });
+    const replayed = await clientReplay.createTransaction(validPayload);
+    expect(replayed.fresh).toBe(false);
+
+    const fetchedTx = await clientReplay.getTransaction('pay_tx_01J9XYZ');
+    expect(fetchedTx?.data.bookingRef).toBe(validPayload.bookingRef);
+
+    const client404 = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003',
+      secret,
+      fetchFn: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(null, { status: 404 })),
+    });
+    expect(await client404.getTransaction('missing')).toBeNull();
+
+    const client503 = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003',
+      secret,
+      fetchFn: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(null, { status: 503 })),
+    });
+    await expect(client503.createTransaction(validPayload)).rejects.toThrow(
+      BookingsError,
+    );
+    await expect(
+      client503.getTransaction('pay_tx_01J9XYZ'),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'PAYMENT_NOT_CONFIGURED',
+    });
+
+    const clientBadStatus = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003',
+      secret,
+      fetchFn: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(null, { status: 500 })),
+    });
+    await expect(
+      clientBadStatus.createTransaction(validPayload),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+    await expect(
+      clientBadStatus.getTransaction('pay_tx_01J9XYZ'),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+
+    const clientBadJson = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003',
+      secret,
+      fetchFn: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response('not-json', { status: 200 })),
+    });
+    await expect(
+      clientBadJson.createTransaction(validPayload),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+    await expect(
+      clientBadJson.getTransaction('pay_tx_01J9XYZ'),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+
+    const clientBadSchema = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003',
+      secret,
+      fetchFn: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ data: {} }), { status: 200 }),
+        ),
+    });
+    await expect(
+      clientBadSchema.createTransaction(validPayload),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+    await expect(
+      clientBadSchema.getTransaction('pay_tx_01J9XYZ'),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+
+    const clientNetworkErr = new HttpPaymentServiceClient({
+      baseUrl: 'http://payment:3003',
+      secret,
+      fetchFn: vi
+        .fn<typeof fetch>()
+        .mockRejectedValue(new Error('ECONNREFUSED')),
+    });
+    await expect(
+      clientNetworkErr.createTransaction(validPayload),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+    await expect(
+      clientNetworkErr.getTransaction('pay_tx_01J9XYZ'),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'PAYMENT_SERVICE_ERROR',
+    });
+  });
+
+  it('handles CinemasApiComboCatalogProvider upstream shapes and seeded fallback', async () => {
+    const fallback = new SeededComboCatalogProvider();
+    const arrayProvider = new CinemasApiComboCatalogProvider(
+      'http://core:3001/',
+      fallback,
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'combo-a',
+                name: 'Combo A',
+                description: 'Desc A',
+                priceVnd: 85_000,
+                isActive: true,
+              },
+              {
+                id: 'combo-inactive',
+                name: 'Combo B',
+                description: 'Desc B',
+                priceVnd: 95_000,
+                isActive: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    const arrayRes = await arrayProvider.listActiveCombos();
+    expect(arrayRes.source).toBe('cinemas_api');
+    expect(arrayRes.combos.map((c) => c.id)).toEqual(['combo-a']);
+
+    const wrappedProvider = new CinemasApiComboCatalogProvider(
+      'http://core:3001',
+      fallback,
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            data: {
+              combos: [
+                {
+                  id: 'combo-wrapped',
+                  name: 'Combo Wrapped',
+                  description: 'Desc W',
+                  priceVnd: 99_000,
+                  isActive: true,
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    const wrappedRes = await wrappedProvider.listActiveCombos();
+    expect(wrappedRes.source).toBe('cinemas_api');
+    expect(wrappedRes.combos[0]?.id).toBe('combo-wrapped');
+
+    const httpErrProvider = new CinemasApiComboCatalogProvider(
+      'http://core:3001',
+      fallback,
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(null, { status: 500 })),
+    );
+    expect((await httpErrProvider.listActiveCombos()).source).toBe(
+      'seeded_fallback',
+    );
+
+    const badSchemaProvider = new CinemasApiComboCatalogProvider(
+      'http://core:3001',
+      fallback,
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ wrong: true }), { status: 200 }),
+        ),
+    );
+    expect((await badSchemaProvider.listActiveCombos()).source).toBe(
+      'seeded_fallback',
+    );
+
+    const throwProvider = new CinemasApiComboCatalogProvider(
+      'http://core:3001',
+      fallback,
+      vi.fn<typeof fetch>().mockRejectedValue(new Error('timeout')),
+    );
+    expect((await throwProvider.listActiveCombos()).source).toBe(
+      'seeded_fallback',
+    );
+
+    expect(
+      createDefaultComboCatalogProvider('http://core:3001'),
+    ).toBeInstanceOf(CinemasApiComboCatalogProvider);
+    expect(createDefaultComboCatalogProvider()).toBeInstanceOf(
+      SeededComboCatalogProvider,
+    );
   });
 });

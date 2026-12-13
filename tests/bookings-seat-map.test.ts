@@ -3,6 +3,7 @@ import {
   SeatConflictError,
   ShowtimeNotFoundError,
   createSeatHold,
+  fetchSeatHoldById,
   fetchShowtimeSeatMap,
   releaseSeatHold,
 } from '../apps/web/src/features/bookings/seat-map-api';
@@ -359,5 +360,54 @@ describe('bookings seat-map-api client (T016)', () => {
 
     const hold = await createSeatHold('demo-showtime-01', ['seat-A1']);
     expect(hold.serverNowIso).toBe(serverNowIso);
+  });
+
+  it('sends Authorization Bearer header when accessToken is provided and parses fetchSeatHoldById', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: {
+            holdId: '11111111-1111-4111-8111-111111111111',
+            showtimeId: 'demo-showtime-01',
+            movieId: 'movie-1',
+            movieTitle: 'Đào, Phở và Piano',
+            ageRating: 'T13',
+            formatLabel: '2D Phụ đề',
+            cinemaId: 'cinema-nguyen-trai',
+            cinemaName: 'SkyCinema Nguyễn Trãi',
+            roomName: 'Phòng 03',
+            startsAtIso: '2026-12-20T19:30:00+07:00',
+            seats: [
+              {
+                id: 'seat-A1',
+                code: 'A1',
+                type: 'standard',
+                seatCount: 1,
+                unitPriceVnd: 75_000,
+              },
+            ],
+            seatsSubtotalVnd: 75_000,
+            expiresAtIso: '2026-12-20T19:05:00+07:00',
+            serverNowIso: '2026-12-20T19:00:00+07:00',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const detail = await fetchSeatHoldById(
+      '11111111-1111-4111-8111-111111111111',
+      { accessToken: 'test-jwt-token' },
+    );
+    expect(detail.seatsSubtotalVnd).toBe(75_000);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/v1/holds/11111111-1111-4111-8111-111111111111',
+      expect.objectContaining({
+        credentials: 'include',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer test-jwt-token',
+        }),
+      }),
+    );
   });
 });
