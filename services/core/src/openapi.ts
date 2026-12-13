@@ -5,15 +5,21 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import {
+  bookingCombosResponseSchema,
+  bookingDetailResponseSchema,
+  createBookingRequestSchema,
   createSeatHoldRequestSchema,
   createSeatHoldResponseSchema,
   errorSchema,
   healthSchema,
+  lookupBookingRequestSchema,
+  lookupBookingResponseSchema,
   paymentCallbackAckSchema,
   paymentCallbackPayloadSchema,
   paymentTransactionRequestSchema,
   paymentTransactionResponseSchema,
   releaseSeatHoldResponseSchema,
+  seatHoldDetailResponseSchema,
   showtimeSeatsResponseSchema,
 } from '@skycinema/contracts';
 import { registerAuthOpenApi } from './modules/auth/openapi';
@@ -52,6 +58,31 @@ registry.registerComponent(
   'PaymentCallbackAck',
   toOpenApiSchemaComponent(paymentCallbackAckSchema),
 );
+registry.registerComponent('securitySchemes', 'bearerAuth', {
+  type: 'http',
+  scheme: 'bearer',
+  bearerFormat: 'JWT',
+  description: 'JWT Access Token của thành viên/nhân sự',
+});
+registry.registerComponent('securitySchemes', 'guestSessionCookie', {
+  type: 'apiKey',
+  in: 'cookie',
+  name: 'sky_guest_session',
+  description: 'Cookie phiên khách vãng lai (HttpOnly, SameSite=Strict)',
+});
+registry.registerComponent('securitySchemes', 'lookupSessionCookie', {
+  type: 'apiKey',
+  in: 'cookie',
+  name: 'sky_booking_lookup',
+  description: 'Cookie phiên tra cứu ký HMAC-SHA256 (TTL 30 phút)',
+});
+registry.registerComponent('securitySchemes', 'paymentHmac', {
+  type: 'apiKey',
+  in: 'header',
+  name: 'X-Payment-Signature',
+  description:
+    'Chữ ký HMAC-SHA256 trên rawBody kèm header X-Payment-Timestamp (±300s)',
+});
 
 registry.registerPath({
   method: 'get',
@@ -81,6 +112,7 @@ registry.registerPath({
   method: 'get',
   path: '/api/v1/showtimes/{showtimeId}/seats',
   summary: 'Đọc sơ đồ ghế và trạng thái chiếm giữ hiện hành của suất chiếu',
+  security: [{ bearerAuth: [] }, { guestSessionCookie: [] }, {}],
   request: {
     params: z.object({ showtimeId: z.string().min(1) }),
   },
@@ -108,6 +140,7 @@ registry.registerPath({
   path: '/api/v1/showtimes/{showtimeId}/holds',
   summary:
     'Tạo hoặc thay thế nguyên tử phiên giữ ghế với thời hạn do server quyết định',
+  security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
   request: {
     params: z.object({ showtimeId: z.string().min(1) }),
     body: {
@@ -142,6 +175,7 @@ registry.registerPath({
   method: 'delete',
   path: '/api/v1/holds/{holdId}',
   summary: 'Giải phóng phiên giữ ghế thuộc chủ sở hữu hiện tại',
+  security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
   request: {
     params: z.object({ holdId: z.string().uuid() }),
   },
@@ -163,6 +197,277 @@ registry.registerPath({
     },
     409: {
       description: 'Phiên giữ đã chuyển thành đơn đặt chỗ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/holds/{holdId}',
+  summary: 'Đọc chi tiết phiên giữ ghế còn hiệu lực của chủ sở hữu',
+  security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
+  request: {
+    params: z.object({ holdId: z.string().uuid() }),
+  },
+  responses: {
+    200: {
+      description: 'Thông tin suất chiếu và ghế đang giữ',
+      content: {
+        'application/json': { schema: seatHoldDetailResponseSchema },
+      },
+    },
+    403: {
+      description: 'Không phải chủ sở hữu phiên giữ ghế',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    404: {
+      description: 'Không tìm thấy phiên giữ ghế',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    409: {
+      description: 'Phiên giữ đã hết hạn hoặc đã chuyển thành đơn đặt chỗ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/bookings/combos',
+  summary: 'Lấy danh mục combo bắp nước đang mở bán kèm đơn giá VND từ server',
+  security: [],
+  responses: {
+    200: {
+      description: 'Danh mục combo đang mở bán',
+      content: {
+        'application/json': { schema: bookingCombosResponseSchema },
+      },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/bookings',
+  summary:
+    'Tạo đơn đặt chỗ từ phiên giữ ghế cho Guest/Customer với tổng tiền tính tại server',
+  security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
+  request: {
+    body: {
+      content: {
+        'application/json': { schema: createBookingRequestSchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: 'Tạo đơn đặt chỗ thành công ở trạng thái pending_payment',
+      content: {
+        'application/json': { schema: bookingDetailResponseSchema },
+      },
+    },
+    400: {
+      description: 'Dữ liệu đầu vào hoặc combo không hợp lệ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    401: {
+      description: 'Thiếu phiên khách hàng hoặc token đăng nhập',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    403: {
+      description: 'Không có quyền sử dụng phiên giữ ghế',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    409: {
+      description: 'Phiên giữ đã hết hạn, đã chuyển đơn hoặc hết giờ mở bán',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/bookings/lookup',
+  summary:
+    'Tra cứu đơn đặt chỗ bằng mã đặt chỗ và email (có rate limit & cấp cookie tra cứu)',
+  security: [],
+  request: {
+    body: {
+      content: {
+        'application/json': { schema: lookupBookingRequestSchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Tóm tắt đơn đặt chỗ đã che thông tin cá nhân',
+      content: {
+        'application/json': { schema: lookupBookingResponseSchema },
+      },
+    },
+    404: {
+      description: 'Không tìm thấy đơn khớp mã và email',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    429: {
+      description: 'Vượt ngưỡng tần suất tra cứu',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/bookings/{bookingId}',
+  summary:
+    'Đọc chi tiết đơn đặt chỗ theo mã UUID hoặc bookingCode với phân quyền & mức che PII phù hợp',
+  security: [
+    { bearerAuth: [] },
+    { guestSessionCookie: [] },
+    { lookupSessionCookie: [] },
+  ],
+  request: {
+    params: z.object({ bookingId: z.string().min(1) }),
+  },
+  responses: {
+    200: {
+      description: 'Chi tiết đơn đặt chỗ (full hoặc masked theo quyền)',
+      content: {
+        'application/json': { schema: bookingDetailResponseSchema },
+      },
+    },
+    401: {
+      description: 'Chưa xác thực phiên chủ đơn hoặc tra cứu',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    403: {
+      description: 'Không có quyền hoặc ngoài phạm vi cụm rạp',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    404: {
+      description: 'Không tìm thấy đơn đặt chỗ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/bookings/{bookingId}/payments',
+  summary:
+    'Core proxy khởi tạo giao dịch thanh toán sang Payment Service (kiểm tra chủ đơn)',
+  security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
+  request: {
+    params: z.object({ bookingId: z.string().min(1) }),
+  },
+  responses: {
+    200: {
+      description: 'Trả lại giao dịch pending đang hiệu lực (lũy đẳng)',
+      content: {
+        'application/json': { schema: paymentTransactionResponseSchema },
+      },
+    },
+    201: {
+      description: 'Khởi tạo giao dịch thanh toán mới thành công',
+      content: {
+        'application/json': { schema: paymentTransactionResponseSchema },
+      },
+    },
+    401: {
+      description: 'Chưa xác thực chủ đơn',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    403: {
+      description: 'Không phải chủ sở hữu đơn đặt chỗ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    404: {
+      description: 'Không tìm thấy đơn đặt chỗ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    409: {
+      description: 'Đơn đã hết hạn hoặc không ở trạng thái chờ thanh toán',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    502: {
+      description: 'Dịch vụ thanh toán lỗi hoặc quá thời gian chờ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    503: {
+      description: 'Chưa cấu hình kết nối dịch vụ thanh toán',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/bookings/{bookingId}/payments/{paymentTransactionId}',
+  summary: 'Core proxy đọc trạng thái giao dịch thanh toán thuộc đơn đặt chỗ',
+  security: [
+    { bearerAuth: [] },
+    { guestSessionCookie: [] },
+    { lookupSessionCookie: [] },
+  ],
+  request: {
+    params: z.object({
+      bookingId: z.string().min(1),
+      paymentTransactionId: z.string().min(1),
+    }),
+  },
+  responses: {
+    200: {
+      description: 'Trạng thái giao dịch hiện hành từ dịch vụ Payment',
+      content: {
+        'application/json': { schema: paymentTransactionResponseSchema },
+      },
+    },
+    401: {
+      description: 'Chưa xác thực',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    403: {
+      description: 'Không có quyền hoặc ngoài phạm vi cụm rạp',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    404: {
+      description: 'Không tìm thấy đơn hoặc giao dịch không thuộc đơn',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/internal/bookings/payment-callback',
+  summary:
+    'Nhận callback kết quả thanh toán từ Payment Service (xác minh HMAC-SHA256, chống trùng, phát hành vé)',
+  security: [{ paymentHmac: [] }],
+  request: {
+    headers: z.object({
+      'X-Payment-Timestamp': z.string(),
+      'X-Payment-Signature': z.string(),
+    }),
+    body: {
+      content: {
+        'application/json': { schema: paymentCallbackPayloadSchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: 'ACK kết quả xử lý callback (lũy đẳng)',
+      content: {
+        'application/json': { schema: paymentCallbackAckSchema },
+      },
+    },
+    400: {
+      description: 'Payload callback không hợp lệ',
+      content: { 'application/json': { schema: errorSchema } },
+    },
+    401: {
+      description: 'Chữ ký HMAC hoặc dấu thời gian không hợp lệ',
       content: { 'application/json': { schema: errorSchema } },
     },
   },

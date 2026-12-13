@@ -1,0 +1,188 @@
+import {
+  paymentTransactionResponseSchema,
+  type PaymentTransactionRequest,
+  type PaymentTransactionResponse,
+} from '@skycinema/contracts';
+import { BookingsError } from './bookings.errors';
+
+export interface CreatePaymentTransactionResult {
+  fresh: boolean;
+  response: PaymentTransactionResponse;
+}
+
+export interface PaymentServiceClient {
+  createTransaction(
+    input: PaymentTransactionRequest,
+  ): Promise<CreatePaymentTransactionResult>;
+  getTransaction(
+    paymentTransactionId: string,
+  ): Promise<PaymentTransactionResponse | null>;
+}
+
+export class HttpPaymentServiceClient implements PaymentServiceClient {
+  private readonly baseUrl: string;
+  private readonly secret: string;
+  private readonly timeoutMs: number;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(options: {
+    baseUrl?: string;
+    secret?: string;
+    timeoutMs?: number;
+    fetchFn?: typeof fetch;
+  }) {
+    this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
+    this.secret = options.secret ?? '';
+    this.timeoutMs = options.timeoutMs ?? 5000;
+    this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  private assertConfigured(): void {
+    if (!this.baseUrl || this.secret.length < 32) {
+      throw new BookingsError(
+        503,
+        'PAYMENT_NOT_CONFIGURED',
+        'Dịch vụ thanh toán chưa được cấu hình kết nối nội bộ.',
+      );
+    }
+  }
+
+  async createTransaction(
+    input: PaymentTransactionRequest,
+  ): Promise<CreatePaymentTransactionResult> {
+    this.assertConfigured();
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(
+        `${this.baseUrl}/api/v1/payments/transactions`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-Service-Secret': this.secret,
+          },
+          body: JSON.stringify(input),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        },
+      );
+    } catch {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Không thể kết nối dịch vụ thanh toán. Vui lòng thử lại.',
+      );
+    }
+
+    if (response.status === 503) {
+      throw new BookingsError(
+        503,
+        'PAYMENT_NOT_CONFIGURED',
+        'Dịch vụ thanh toán chưa sẵn sàng cấu hình nội bộ.',
+      );
+    }
+
+    if (!response.ok) {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Dịch vụ thanh toán không thể khởi tạo giao dịch lúc này.',
+      );
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = await response.json();
+    } catch {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Phản hồi từ dịch vụ thanh toán không hợp lệ.',
+      );
+    }
+
+    const parsed = paymentTransactionResponseSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Dữ liệu giao dịch từ dịch vụ thanh toán không khớp hợp đồng.',
+      );
+    }
+
+    return {
+      fresh: response.status === 201,
+      response: parsed.data,
+    };
+  }
+
+  async getTransaction(
+    paymentTransactionId: string,
+  ): Promise<PaymentTransactionResponse | null> {
+    this.assertConfigured();
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(
+        `${this.baseUrl}/api/v1/payments/transactions/${encodeURIComponent(paymentTransactionId)}`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'X-Service-Secret': this.secret,
+          },
+          signal: AbortSignal.timeout(this.timeoutMs),
+        },
+      );
+    } catch {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Không thể kết nối dịch vụ thanh toán để đọc trạng thái giao dịch.',
+      );
+    }
+
+    if (response.status === 404) {
+      return null;
+    }
+
+    if (response.status === 503) {
+      throw new BookingsError(
+        503,
+        'PAYMENT_NOT_CONFIGURED',
+        'Dịch vụ thanh toán chưa sẵn sàng cấu hình nội bộ.',
+      );
+    }
+
+    if (!response.ok) {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Không thể đọc trạng thái giao dịch từ dịch vụ thanh toán.',
+      );
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = await response.json();
+    } catch {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Phản hồi trạng thái giao dịch không hợp lệ.',
+      );
+    }
+
+    const parsed = paymentTransactionResponseSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Dữ liệu trạng thái giao dịch không khớp hợp đồng.',
+      );
+    }
+
+    return parsed.data;
+  }
+}

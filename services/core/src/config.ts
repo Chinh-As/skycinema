@@ -27,6 +27,20 @@ const rawEnv = z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
     CINEMAS_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_SERVICE_SECRET: z
+      .string()
+      .trim()
+      .min(32, 'PAYMENT_SERVICE_SECRET phải có ít nhất 32 ký tự.')
+      .optional()
+      .or(z.literal(''))
+      .transform((v) => (v ? v : undefined)),
+    PAYMENT_REQUEST_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(5000),
+    LOOKUP_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(15),
     PAYMENT_CALLBACK_SECRET: z
       .string()
       .min(16)

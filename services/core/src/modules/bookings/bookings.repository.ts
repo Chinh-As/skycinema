@@ -1,7 +1,20 @@
+import { randomBytes } from 'node:crypto';
 import type { Knex } from 'knex';
-import type { SeatLayoutItem, SeatHoldSummary } from '@skycinema/contracts';
+import type {
+  BookingStatusDto,
+  BookingTicketDto,
+  PaymentCallbackAck,
+  PaymentCallbackPayload,
+  SeatHoldSummary,
+  SeatLayoutItem,
+} from '@skycinema/contracts';
 import { BookingsError } from './bookings.errors';
-import { actorKey, isSameActor, type BookingActor } from './guest-session';
+import {
+  actorKey,
+  isSameActor,
+  type BookingActor,
+  type BookingRequestContext,
+} from './guest-session';
 
 export const HOLD_DURATION_MS = 5 * 60_000;
 export const ONLINE_SALES_CUTOFF_MS = 15 * 60_000;
@@ -36,6 +49,85 @@ export interface ReleaseHoldResult {
   status: 'released' | 'expired';
 }
 
+export interface HoldDetailItemRecord {
+  seatId: string;
+  seatCode: string;
+  seatType: 'standard' | 'vip' | 'couple';
+  seatCount: 1 | 2;
+  unitPriceVnd: number;
+}
+
+export interface HoldDetailRecord {
+  holdId: string;
+  showtimeId: string;
+  seats: HoldDetailItemRecord[];
+  seatsSubtotalVnd: number;
+  expiresAt: Date;
+  serverNow: Date;
+}
+
+export interface CreateBookingComboLineInput {
+  comboId: string;
+  comboName: string;
+  quantity: number;
+  unitPriceVnd: number;
+}
+
+export interface CreateBookingFromHoldInput {
+  holdId: string;
+  startsAt: Date;
+  context: BookingRequestContext;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  combos: readonly CreateBookingComboLineInput[];
+}
+
+export interface BookingDetailRecord {
+  id: string;
+  bookingCode: string;
+  showtimeId: string;
+  userId: string | null;
+  guestSessionHash: string | null;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  seatsSubtotalVnd: number;
+  combosSubtotalVnd: number;
+  totalVnd: number;
+  status: BookingStatusDto;
+  holdExpiresAt: Date;
+  confirmedAt: Date | null;
+  cancelledAt: Date | null;
+  expiredAt: Date | null;
+  createdAt: Date;
+  serverNow: Date;
+  paymentTransactionRef: string | null;
+  seats: Array<{
+    seatId: string;
+    seatCode: string;
+    seatType: 'standard' | 'vip' | 'couple';
+    seatCount: 1 | 2;
+    unitPriceVnd: number;
+  }>;
+  combos: Array<{
+    comboId: string;
+    comboName: string;
+    quantity: number;
+    unitPriceVnd: number;
+    lineTotalVnd: number;
+  }>;
+  ticket: BookingTicketDto | null;
+  statusHistory: Array<{
+    fromStatus: BookingStatusDto | null;
+    toStatus: BookingStatusDto;
+    reason: string;
+    actorType:
+      'user' | 'guest' | 'staff' | 'admin' | 'system' | 'payment_callback';
+    createdAtIso: string;
+  }>;
+}
+
 export interface BookingsRepository {
   getActiveOccupanciesForShowtime(
     showtimeId: string,
@@ -44,10 +136,64 @@ export interface BookingsRepository {
 
   createOrReplaceHoldAtomic(input: CreateHoldInput): Promise<CreateHoldResult>;
 
+  getHoldById(
+    holdId: string,
+    context: BookingRequestContext,
+  ): Promise<HoldDetailRecord>;
+
   releaseHold(
     holdId: string,
     actor: BookingActor | null,
   ): Promise<ReleaseHoldResult>;
+
+  createBookingFromHold(
+    input: CreateBookingFromHoldInput,
+  ): Promise<BookingDetailRecord>;
+
+  findBookingByIdOrCode(idOrCode: string): Promise<BookingDetailRecord | null>;
+
+  lookupBookingByCodeAndEmail(
+    bookingCode: string,
+    email: string,
+  ): Promise<BookingDetailRecord | null>;
+
+  setPaymentTransactionRef(bookingId: string, txId: string): Promise<void>;
+
+  countFailedPaymentEvents(bookingId: string): Promise<number>;
+
+  hasPaymentTransactionForBooking(
+    bookingId: string,
+    txId: string,
+  ): Promise<boolean>;
+
+  handlePaymentCallbackAtomic(
+    payload: PaymentCallbackPayload,
+  ): Promise<PaymentCallbackAck['data']>;
+}
+
+const BOOKING_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function generateTicketCode(): string {
+  const bytes = randomBytes(12);
+  let suffix = '';
+  for (let i = 0; i < 12; i += 1) {
+    suffix += BOOKING_CODE_ALPHABET[bytes[i] % BOOKING_CODE_ALPHABET.length];
+  }
+  return `TKT-${suffix}`;
+}
+
+export function generateBookingCode(now: Date): string {
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(now.getUTCDate()).padStart(2, '0');
+  const bytes = randomBytes(8);
+  let suffix = '';
+  for (let i = 0; i < 8; i += 1) {
+    suffix += BOOKING_CODE_ALPHABET[bytes[i] % BOOKING_CODE_ALPHABET.length];
+  }
+  return `SKC-${y}${m}${d}-${suffix}`;
 }
 
 function isPgUniqueViolation(err: unknown): boolean {
@@ -461,6 +607,840 @@ export class PgBookingsRepository implements BookingsRepository {
         released: true,
         holdId,
         status: nextStatus,
+      };
+    });
+  }
+
+  async getHoldById(
+    holdId: string,
+    context: BookingRequestContext,
+  ): Promise<HoldDetailRecord> {
+    return this.db.transaction(async (trx) => {
+      const hold = await trx('seat_holds')
+        .where('id', holdId)
+        .forUpdate()
+        .first();
+
+      if (!hold) {
+        throw new BookingsError(
+          404,
+          'HOLD_NOT_FOUND',
+          'Không tìm thấy phiên giữ ghế.',
+        );
+      }
+
+      const matchesUser =
+        context.auth !== null &&
+        hold.holder_type === 'user' &&
+        hold.user_id !== null &&
+        String(hold.user_id) === context.auth.userId;
+      const matchesGuest =
+        context.guestSessionHash !== null &&
+        hold.holder_type === 'guest' &&
+        hold.guest_session_hash !== null &&
+        String(hold.guest_session_hash) === context.guestSessionHash;
+
+      if (!matchesUser && !matchesGuest) {
+        throw new BookingsError(
+          403,
+          'HOLD_FORBIDDEN',
+          'Bạn không có quyền truy cập phiên giữ ghế này.',
+        );
+      }
+
+      if (hold.status === 'converted') {
+        throw new BookingsError(
+          409,
+          'HOLD_ALREADY_CONVERTED',
+          'Phiên giữ ghế đã được chuyển thành đơn đặt chỗ.',
+        );
+      }
+
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
+      const expiresAt = new Date(hold.expires_at);
+
+      if (hold.status === 'released') {
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã được giải phóng. Vui lòng chọn lại ghế.',
+        );
+      }
+
+      if (
+        hold.status === 'expired' ||
+        expiresAt.getTime() <= serverNow.getTime()
+      ) {
+        if (hold.status === 'active') {
+          await trx('seat_holds')
+            .where('id', holdId)
+            .update({ status: 'expired', updated_at: serverNow });
+          await trx('seat_hold_items')
+            .where('hold_id', holdId)
+            .andWhere('is_active', true)
+            .update({ is_active: false });
+        }
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+        );
+      }
+
+      const itemRows = await trx('seat_hold_items')
+        .where('hold_id', holdId)
+        .andWhere('is_active', true)
+        .orderBy('seat_code', 'asc')
+        .select(
+          'seat_id',
+          'seat_code',
+          'seat_type',
+          'seat_count',
+          'unit_price_vnd',
+        );
+
+      const seats: HoldDetailItemRecord[] = itemRows.map((row) => ({
+        seatId: String(row.seat_id),
+        seatCode: String(row.seat_code),
+        seatType: row.seat_type as 'standard' | 'vip' | 'couple',
+        seatCount: Number(row.seat_count) === 2 ? 2 : 1,
+        unitPriceVnd: Number(row.unit_price_vnd),
+      }));
+
+      return {
+        holdId: String(hold.id),
+        showtimeId: String(hold.showtime_id),
+        seats,
+        seatsSubtotalVnd: seats.reduce((sum, s) => sum + s.unitPriceVnd, 0),
+        expiresAt,
+        serverNow,
+      };
+    });
+  }
+
+  async createBookingFromHold(
+    input: CreateBookingFromHoldInput,
+  ): Promise<BookingDetailRecord> {
+    return this.db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [
+        `hold:${input.holdId}`,
+      ]);
+
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
+
+      const hold = await trx('seat_holds')
+        .where('id', input.holdId)
+        .forUpdate()
+        .first();
+
+      if (!hold) {
+        throw new BookingsError(
+          404,
+          'HOLD_NOT_FOUND',
+          'Không tìm thấy phiên giữ ghế.',
+        );
+      }
+
+      const matchesUser =
+        input.context.auth !== null &&
+        hold.holder_type === 'user' &&
+        hold.user_id !== null &&
+        String(hold.user_id) === input.context.auth.userId;
+      const matchesGuest =
+        input.context.guestSessionHash !== null &&
+        hold.holder_type === 'guest' &&
+        hold.guest_session_hash !== null &&
+        String(hold.guest_session_hash) === input.context.guestSessionHash;
+
+      if (!matchesUser && !matchesGuest) {
+        throw new BookingsError(
+          403,
+          'HOLD_FORBIDDEN',
+          'Bạn không có quyền tạo đặt chỗ từ phiên giữ ghế này.',
+        );
+      }
+
+      if (hold.status === 'converted') {
+        throw new BookingsError(
+          409,
+          'HOLD_ALREADY_CONVERTED',
+          'Phiên giữ ghế đã được chuyển thành đơn đặt chỗ.',
+        );
+      }
+
+      const holdExpiresAt = new Date(hold.expires_at);
+      if (hold.status === 'released') {
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã được giải phóng. Vui lòng chọn lại ghế.',
+        );
+      }
+
+      if (
+        hold.status === 'expired' ||
+        holdExpiresAt.getTime() <= serverNow.getTime()
+      ) {
+        if (hold.status === 'active') {
+          await trx('seat_holds')
+            .where('id', input.holdId)
+            .update({ status: 'expired', updated_at: serverNow });
+          await trx('seat_hold_items')
+            .where('hold_id', input.holdId)
+            .andWhere('is_active', true)
+            .update({ is_active: false });
+        }
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+        );
+      }
+
+      if (
+        input.startsAt.getTime() - ONLINE_SALES_CUTOFF_MS <=
+        serverNow.getTime()
+      ) {
+        throw new BookingsError(
+          409,
+          'ONLINE_SALES_CLOSED',
+          'Suất chiếu đã ngừng bán vé trực tuyến (trong vòng 15 phút trước giờ chiếu).',
+        );
+      }
+
+      const holdItems = await trx('seat_hold_items')
+        .where('hold_id', input.holdId)
+        .andWhere('is_active', true)
+        .orderBy('seat_code', 'asc')
+        .select(
+          'seat_id',
+          'seat_code',
+          'seat_type',
+          'seat_count',
+          'unit_price_vnd',
+        );
+
+      if (holdItems.length === 0) {
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Không còn ghế hiệu lực trong phiên giữ ghế này.',
+        );
+      }
+
+      const seats = holdItems.map((row) => ({
+        seatId: String(row.seat_id),
+        seatCode: String(row.seat_code),
+        seatType: row.seat_type as 'standard' | 'vip' | 'couple',
+        seatCount: (Number(row.seat_count) === 2 ? 2 : 1) as 1 | 2,
+        unitPriceVnd: Number(row.unit_price_vnd),
+      }));
+
+      const seatsSubtotalVnd = seats.reduce(
+        (sum, s) => sum + s.unitPriceVnd,
+        0,
+      );
+      const combos = input.combos.map((c) => ({
+        comboId: c.comboId,
+        comboName: c.comboName,
+        quantity: c.quantity,
+        unitPriceVnd: c.unitPriceVnd,
+        lineTotalVnd: c.quantity * c.unitPriceVnd,
+      }));
+      const combosSubtotalVnd = combos.reduce(
+        (sum, c) => sum + c.lineTotalVnd,
+        0,
+      );
+      const totalVnd = seatsSubtotalVnd + combosSubtotalVnd;
+
+      // Q2: seamless Guest -> Customer claim when browser carries both auth + guest hold cookie
+      const finalUserId =
+        input.context.auth?.userId ??
+        (hold.user_id ? String(hold.user_id) : null);
+      const finalGuestSessionHash =
+        input.context.guestSessionHash ??
+        (hold.guest_session_hash ? String(hold.guest_session_hash) : null);
+
+      await trx('seat_holds').where('id', input.holdId).update({
+        status: 'converted',
+        converted_at: serverNow,
+        updated_at: serverNow,
+      });
+
+      await trx('seat_hold_items')
+        .where('hold_id', input.holdId)
+        .andWhere('is_active', true)
+        .update({ is_active: false });
+
+      const bookingCode = generateBookingCode(serverNow);
+      const [insertedBooking] = await trx('bookings')
+        .insert({
+          booking_code: bookingCode,
+          seat_hold_id: input.holdId,
+          showtime_id: String(hold.showtime_id),
+          user_id: finalUserId,
+          guest_session_hash: finalGuestSessionHash,
+          customer_name: input.customerName,
+          customer_email: input.customerEmail,
+          customer_phone: input.customerPhone,
+          seats_subtotal_vnd: seatsSubtotalVnd,
+          combos_subtotal_vnd: combosSubtotalVnd,
+          total_vnd: totalVnd,
+          status: 'pending_payment',
+          hold_expires_at: holdExpiresAt,
+          created_at: serverNow,
+          updated_at: serverNow,
+        })
+        .returning(['id']);
+
+      const bookingId = String(insertedBooking.id);
+
+      await trx('booking_seats').insert(
+        seats.map((seat) => ({
+          booking_id: bookingId,
+          showtime_id: String(hold.showtime_id),
+          seat_id: seat.seatId,
+          seat_code: seat.seatCode,
+          seat_type: seat.seatType,
+          seat_count: seat.seatCount,
+          unit_price_vnd: seat.unitPriceVnd,
+          is_active: true,
+          created_at: serverNow,
+        })),
+      );
+
+      if (combos.length > 0) {
+        await trx('booking_combos').insert(
+          combos.map((combo) => ({
+            booking_id: bookingId,
+            combo_id: combo.comboId,
+            combo_name: combo.comboName,
+            quantity: combo.quantity,
+            unit_price_vnd: combo.unitPriceVnd,
+            line_total_vnd: combo.lineTotalVnd,
+            created_at: serverNow,
+          })),
+        );
+      }
+
+      const actorType = finalUserId ? 'user' : 'guest';
+      const actorId = finalUserId ?? finalGuestSessionHash;
+      const reason = 'Khởi tạo đơn đặt chỗ từ phiên giữ ghế';
+
+      await trx('booking_status_history').insert({
+        booking_id: bookingId,
+        from_status: null,
+        to_status: 'pending_payment',
+        reason,
+        actor_type: actorType,
+        actor_id: actorId,
+        created_at: serverNow,
+      });
+
+      return {
+        id: bookingId,
+        bookingCode,
+        showtimeId: String(hold.showtime_id),
+        userId: finalUserId,
+        guestSessionHash: finalGuestSessionHash,
+        customerName: input.customerName,
+        customerEmail: input.customerEmail,
+        customerPhone: input.customerPhone,
+        seatsSubtotalVnd,
+        combosSubtotalVnd,
+        totalVnd,
+        status: 'pending_payment',
+        holdExpiresAt,
+        confirmedAt: null,
+        cancelledAt: null,
+        expiredAt: null,
+        createdAt: serverNow,
+        serverNow,
+        paymentTransactionRef: null,
+        seats,
+        combos,
+        ticket: null,
+        statusHistory: [
+          {
+            fromStatus: null,
+            toStatus: 'pending_payment',
+            reason,
+            actorType,
+            createdAtIso: serverNow.toISOString(),
+          },
+        ],
+      };
+    });
+  }
+
+  private async hydrateBookingDetail(
+    trx: Knex.Transaction,
+    bookingRow: Record<string, unknown>,
+    serverNow: Date,
+  ): Promise<BookingDetailRecord> {
+    const bookingId = String(bookingRow.id);
+    const [seatRows, comboRows, ticketRow, historyRows] = await Promise.all([
+      trx('booking_seats')
+        .where('booking_id', bookingId)
+        .orderBy('seat_code', 'asc')
+        .select(
+          'seat_id',
+          'seat_code',
+          'seat_type',
+          'seat_count',
+          'unit_price_vnd',
+        ),
+      trx('booking_combos')
+        .where('booking_id', bookingId)
+        .orderBy('created_at', 'asc')
+        .select(
+          'combo_id',
+          'combo_name',
+          'quantity',
+          'unit_price_vnd',
+          'line_total_vnd',
+        ),
+      trx('tickets')
+        .where('booking_id', bookingId)
+        .first('ticket_code', 'qr_payload', 'status', 'issued_at'),
+      trx('booking_status_history')
+        .where('booking_id', bookingId)
+        .orderBy('created_at', 'asc')
+        .select(
+          'from_status',
+          'to_status',
+          'reason',
+          'actor_type',
+          'created_at',
+        ),
+    ]);
+
+    return {
+      id: bookingId,
+      bookingCode: String(bookingRow.booking_code),
+      showtimeId: String(bookingRow.showtime_id),
+      userId: bookingRow.user_id ? String(bookingRow.user_id) : null,
+      guestSessionHash: bookingRow.guest_session_hash
+        ? String(bookingRow.guest_session_hash)
+        : null,
+      customerName: String(bookingRow.customer_name),
+      customerEmail: String(bookingRow.customer_email),
+      customerPhone: String(bookingRow.customer_phone),
+      seatsSubtotalVnd: Number(bookingRow.seats_subtotal_vnd),
+      combosSubtotalVnd: Number(bookingRow.combos_subtotal_vnd),
+      totalVnd: Number(bookingRow.total_vnd),
+      status: bookingRow.status as BookingStatusDto,
+      holdExpiresAt: new Date(bookingRow.hold_expires_at as string | Date),
+      confirmedAt: bookingRow.confirmed_at
+        ? new Date(bookingRow.confirmed_at as string | Date)
+        : null,
+      cancelledAt: bookingRow.cancelled_at
+        ? new Date(bookingRow.cancelled_at as string | Date)
+        : null,
+      expiredAt: bookingRow.expired_at
+        ? new Date(bookingRow.expired_at as string | Date)
+        : null,
+      createdAt: new Date(bookingRow.created_at as string | Date),
+      serverNow,
+      paymentTransactionRef: bookingRow.payment_transaction_ref
+        ? String(bookingRow.payment_transaction_ref)
+        : null,
+      seats: seatRows.map((row) => ({
+        seatId: String(row.seat_id),
+        seatCode: String(row.seat_code),
+        seatType: row.seat_type as 'standard' | 'vip' | 'couple',
+        seatCount: (Number(row.seat_count) === 2 ? 2 : 1) as 1 | 2,
+        unitPriceVnd: Number(row.unit_price_vnd),
+      })),
+      combos: comboRows.map((row) => ({
+        comboId: String(row.combo_id),
+        comboName: String(row.combo_name),
+        quantity: Number(row.quantity),
+        unitPriceVnd: Number(row.unit_price_vnd),
+        lineTotalVnd: Number(row.line_total_vnd),
+      })),
+      ticket: ticketRow
+        ? {
+            ticketCode: String(ticketRow.ticket_code),
+            qrPayload: String(ticketRow.qr_payload),
+            status: ticketRow.status as 'valid' | 'used' | 'voided',
+            issuedAtIso: new Date(ticketRow.issued_at).toISOString(),
+          }
+        : null,
+      statusHistory: historyRows.map((row) => ({
+        fromStatus: (row.from_status as BookingStatusDto | null) ?? null,
+        toStatus: row.to_status as BookingStatusDto,
+        reason: String(row.reason),
+        actorType: row.actor_type as
+          'user' | 'guest' | 'staff' | 'admin' | 'system' | 'payment_callback',
+        createdAtIso: new Date(row.created_at).toISOString(),
+      })),
+    };
+  }
+
+  async findBookingByIdOrCode(
+    idOrCode: string,
+  ): Promise<BookingDetailRecord | null> {
+    const normalized = idOrCode.trim();
+    if (!normalized) return null;
+
+    return this.db.transaction(async (trx) => {
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
+
+      const query = trx('bookings').forUpdate();
+      if (UUID_REGEX.test(normalized)) {
+        query.where('id', normalized);
+      } else {
+        query.whereRaw('UPPER(booking_code) = UPPER(?)', [normalized]);
+      }
+
+      const row = await query.first();
+      if (!row) return null;
+
+      if (
+        row.status === 'pending_payment' &&
+        new Date(row.hold_expires_at).getTime() <= serverNow.getTime()
+      ) {
+        await trx('bookings').where('id', row.id).update({
+          status: 'expired',
+          expired_at: serverNow,
+          updated_at: serverNow,
+        });
+        await trx('booking_seats')
+          .where('booking_id', row.id)
+          .andWhere('is_active', true)
+          .update({ is_active: false });
+        await trx('booking_status_history').insert({
+          booking_id: row.id,
+          from_status: 'pending_payment',
+          to_status: 'expired',
+          reason: 'Hết hạn giữ ghế trước khi thanh toán hoàn tất',
+          actor_type: 'system',
+          actor_id: null,
+          created_at: serverNow,
+        });
+        row.status = 'expired';
+        row.expired_at = serverNow;
+      }
+
+      return this.hydrateBookingDetail(trx, row, serverNow);
+    });
+  }
+
+  async lookupBookingByCodeAndEmail(
+    bookingCode: string,
+    email: string,
+  ): Promise<BookingDetailRecord | null> {
+    return this.db.transaction(async (trx) => {
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
+
+      const row = await trx('bookings')
+        .whereRaw('UPPER(booking_code) = UPPER(?)', [bookingCode.trim()])
+        .whereRaw('LOWER(customer_email) = LOWER(?)', [email.trim()])
+        .forUpdate()
+        .first();
+
+      if (!row) return null;
+
+      if (
+        row.status === 'pending_payment' &&
+        new Date(row.hold_expires_at).getTime() <= serverNow.getTime()
+      ) {
+        await trx('bookings').where('id', row.id).update({
+          status: 'expired',
+          expired_at: serverNow,
+          updated_at: serverNow,
+        });
+        await trx('booking_seats')
+          .where('booking_id', row.id)
+          .andWhere('is_active', true)
+          .update({ is_active: false });
+        await trx('booking_status_history').insert({
+          booking_id: row.id,
+          from_status: 'pending_payment',
+          to_status: 'expired',
+          reason: 'Hết hạn giữ ghế trước khi thanh toán hoàn tất',
+          actor_type: 'system',
+          actor_id: null,
+          created_at: serverNow,
+        });
+        row.status = 'expired';
+        row.expired_at = serverNow;
+      }
+
+      return this.hydrateBookingDetail(trx, row, serverNow);
+    });
+  }
+
+  async setPaymentTransactionRef(
+    bookingId: string,
+    txId: string,
+  ): Promise<void> {
+    await this.db('bookings')
+      .where('id', bookingId)
+      .update({
+        payment_transaction_ref: txId,
+        updated_at: this.db.raw('clock_timestamp()'),
+      });
+  }
+
+  async countFailedPaymentEvents(bookingId: string): Promise<number> {
+    const row = await this.db('booking_payment_events')
+      .where('booking_id', bookingId)
+      .andWhere('callback_status', 'failed')
+      .count<{ count: string }>('* as count')
+      .first();
+    return Number(row?.count ?? 0);
+  }
+
+  async hasPaymentTransactionForBooking(
+    bookingId: string,
+    txId: string,
+  ): Promise<boolean> {
+    const bookingMatch = await this.db('bookings')
+      .where('id', bookingId)
+      .andWhere('payment_transaction_ref', txId)
+      .first('id');
+    if (bookingMatch) return true;
+
+    const eventMatch = await this.db('booking_payment_events')
+      .where('booking_id', bookingId)
+      .andWhere('payment_transaction_id', txId)
+      .first('id');
+    return Boolean(eventMatch);
+  }
+
+  async handlePaymentCallbackAtomic(
+    payload: PaymentCallbackPayload,
+  ): Promise<PaymentCallbackAck['data']> {
+    return this.db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [
+        `booking:${payload.bookingRef}`,
+      ]);
+
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
+
+      const existingEvent = await trx('booking_payment_events')
+        .where('payment_event_id', payload.paymentEventId)
+        .first();
+
+      if (existingEvent) {
+        let currentStatus: PaymentCallbackAck['data']['bookingStatus'] =
+          'unknown';
+        if (existingEvent.booking_id) {
+          const bookingRow = await trx('bookings')
+            .where('id', existingEvent.booking_id)
+            .first('status');
+          if (bookingRow?.status) {
+            currentStatus = bookingRow.status;
+          }
+        }
+        const outcome =
+          existingEvent.handling_outcome as PaymentCallbackAck['data']['outcome'];
+        return {
+          accepted: true,
+          alreadyProcessed: true,
+          bookingRef: String(existingEvent.booking_code),
+          bookingStatus: currentStatus,
+          outcome,
+          refundRequired:
+            outcome === 'late_payment_refund_required' ||
+            outcome === 'amount_mismatch',
+        };
+      }
+
+      const booking = await trx('bookings')
+        .whereRaw('UPPER(booking_code) = UPPER(?)', [payload.bookingRef])
+        .forUpdate()
+        .first();
+
+      if (!booking) {
+        await trx('booking_payment_events').insert({
+          booking_id: null,
+          booking_code: payload.bookingRef,
+          payment_event_id: payload.paymentEventId,
+          payment_transaction_id: payload.paymentTransactionId,
+          callback_status: payload.status,
+          amount_vnd: payload.amountVnd,
+          handling_outcome: 'booking_not_found',
+          confirmed_at: new Date(payload.confirmedAtIso),
+          received_at: serverNow,
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: payload.bookingRef,
+          bookingStatus: 'unknown',
+          outcome: 'booking_not_found',
+          refundRequired: false,
+        };
+      }
+
+      const bookingId = String(booking.id);
+      const bookingCode = String(booking.booking_code);
+      const holdExpiresAt = new Date(booking.hold_expires_at);
+      const isWithinHold = holdExpiresAt.getTime() > serverNow.getTime();
+      let currentStatus = booking.status as BookingStatusDto;
+
+      if (currentStatus === 'pending_payment' && !isWithinHold) {
+        await trx('bookings').where('id', bookingId).update({
+          status: 'expired',
+          expired_at: serverNow,
+          updated_at: serverNow,
+        });
+        await trx('booking_seats')
+          .where('booking_id', bookingId)
+          .andWhere('is_active', true)
+          .update({ is_active: false });
+        await trx('booking_status_history').insert({
+          booking_id: bookingId,
+          from_status: 'pending_payment',
+          to_status: 'expired',
+          reason: 'Hết hạn giữ ghế trước khi nhận callback thanh toán',
+          actor_type: 'system',
+          actor_id: null,
+          created_at: serverNow,
+        });
+        currentStatus = 'expired';
+      }
+
+      if (payload.status === 'failed') {
+        await trx('booking_payment_events').insert({
+          booking_id: bookingId,
+          booking_code: bookingCode,
+          payment_event_id: payload.paymentEventId,
+          payment_transaction_id: payload.paymentTransactionId,
+          callback_status: 'failed',
+          amount_vnd: payload.amountVnd,
+          handling_outcome: 'failed_expired_or_cancelled',
+          confirmed_at: new Date(payload.confirmedAtIso),
+          received_at: serverNow,
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: bookingCode,
+          bookingStatus: currentStatus,
+          outcome: 'failed_expired_or_cancelled',
+          refundRequired: false,
+        };
+      }
+
+      // payload.status === 'succeeded'
+      if (currentStatus !== 'pending_payment') {
+        await trx('booking_payment_events').insert({
+          booking_id: bookingId,
+          booking_code: bookingCode,
+          payment_event_id: payload.paymentEventId,
+          payment_transaction_id: payload.paymentTransactionId,
+          callback_status: 'succeeded',
+          amount_vnd: payload.amountVnd,
+          handling_outcome: 'late_payment_refund_required',
+          confirmed_at: new Date(payload.confirmedAtIso),
+          received_at: serverNow,
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: bookingCode,
+          bookingStatus: currentStatus,
+          outcome: 'late_payment_refund_required',
+          refundRequired: true,
+        };
+      }
+
+      if (payload.amountVnd !== Number(booking.total_vnd)) {
+        await trx('booking_payment_events').insert({
+          booking_id: bookingId,
+          booking_code: bookingCode,
+          payment_event_id: payload.paymentEventId,
+          payment_transaction_id: payload.paymentTransactionId,
+          callback_status: 'succeeded',
+          amount_vnd: payload.amountVnd,
+          handling_outcome: 'amount_mismatch',
+          confirmed_at: new Date(payload.confirmedAtIso),
+          received_at: serverNow,
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: bookingCode,
+          bookingStatus: currentStatus,
+          outcome: 'amount_mismatch',
+          refundRequired: true,
+        };
+      }
+
+      // Succeeded within hold window & exact amount match -> confirm + issue 1 ticket (Q4)
+      await trx('bookings').where('id', bookingId).update({
+        status: 'confirmed',
+        confirmed_at: serverNow,
+        payment_transaction_ref: payload.paymentTransactionId,
+        updated_at: serverNow,
+      });
+
+      const ticketCode = generateTicketCode();
+      const qrPayload = JSON.stringify({
+        v: 1,
+        ticketCode,
+        bookingCode,
+      });
+
+      await trx('tickets')
+        .insert({
+          booking_id: bookingId,
+          ticket_code: ticketCode,
+          qr_payload: qrPayload,
+          status: 'valid',
+          issued_at: serverNow,
+        })
+        .onConflict('booking_id')
+        .ignore();
+
+      await trx('booking_status_history').insert({
+        booking_id: bookingId,
+        from_status: 'pending_payment',
+        to_status: 'confirmed',
+        reason: 'Thanh toán thành công qua callback HMAC',
+        actor_type: 'payment_callback',
+        actor_id: payload.paymentTransactionId,
+        created_at: serverNow,
+      });
+
+      await trx('booking_payment_events').insert({
+        booking_id: bookingId,
+        booking_code: bookingCode,
+        payment_event_id: payload.paymentEventId,
+        payment_transaction_id: payload.paymentTransactionId,
+        callback_status: 'succeeded',
+        amount_vnd: payload.amountVnd,
+        handling_outcome: 'confirmed',
+        confirmed_at: new Date(payload.confirmedAtIso),
+        received_at: serverNow,
+      });
+
+      return {
+        accepted: true,
+        alreadyProcessed: false,
+        bookingRef: bookingCode,
+        bookingStatus: 'confirmed',
+        outcome: 'confirmed',
+        refundRequired: false,
       };
     });
   }
