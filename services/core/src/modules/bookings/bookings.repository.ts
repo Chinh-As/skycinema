@@ -391,13 +391,22 @@ export class PgBookingsRepository implements BookingsRepository {
           );
 
         if (expiredBookingIds.length > 0) {
+          const expiredIds = expiredBookingIds.map((r) => r.id);
           await trx('booking_seats')
-            .whereIn(
-              'booking_id',
-              expiredBookingIds.map((r) => r.id),
-            )
+            .whereIn('booking_id', expiredIds)
             .andWhere('is_active', true)
             .update({ is_active: false });
+          await trx('booking_status_history').insert(
+            expiredIds.map((id) => ({
+              booking_id: id,
+              from_status: 'pending_payment',
+              to_status: 'expired',
+              reason: 'Hết hạn giữ ghế trước khi thanh toán hoàn tất',
+              actor_type: 'system',
+              actor_id: null,
+              created_at: serverNow,
+            })),
+          );
         }
 
         // Atomically release existing active hold for the same actor & showtime
@@ -729,11 +738,6 @@ export class PgBookingsRepository implements BookingsRepository {
         `hold:${input.holdId}`,
       ]);
 
-      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
-        'SELECT clock_timestamp() AS server_now',
-      );
-      const serverNow = new Date(nowRes.rows[0].server_now);
-
       const hold = await trx('seat_holds')
         .where('id', input.holdId)
         .forUpdate()
@@ -746,6 +750,12 @@ export class PgBookingsRepository implements BookingsRepository {
           'Không tìm thấy phiên giữ ghế.',
         );
       }
+
+      // Read wall-clock time strictly AFTER acquiring the FOR UPDATE row lock
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
 
       const matchesUser =
         input.context.auth !== null &&
@@ -1091,11 +1101,6 @@ export class PgBookingsRepository implements BookingsRepository {
     if (!normalized) return null;
 
     return this.db.transaction(async (trx) => {
-      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
-        'SELECT clock_timestamp() AS server_now',
-      );
-      const serverNow = new Date(nowRes.rows[0].server_now);
-
       const query = trx('bookings').forUpdate();
       if (UUID_REGEX.test(normalized)) {
         query.where('id', normalized);
@@ -1105,6 +1110,12 @@ export class PgBookingsRepository implements BookingsRepository {
 
       const row = await query.first();
       if (!row) return null;
+
+      // Read wall-clock time strictly AFTER acquiring the FOR UPDATE row lock
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
 
       if (
         row.status === 'pending_payment' &&
@@ -1141,11 +1152,6 @@ export class PgBookingsRepository implements BookingsRepository {
     email: string,
   ): Promise<BookingDetailRecord | null> {
     return this.db.transaction(async (trx) => {
-      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
-        'SELECT clock_timestamp() AS server_now',
-      );
-      const serverNow = new Date(nowRes.rows[0].server_now);
-
       const row = await trx('bookings')
         .whereRaw('UPPER(booking_code) = UPPER(?)', [bookingCode.trim()])
         .whereRaw('LOWER(customer_email) = LOWER(?)', [email.trim()])
@@ -1153,6 +1159,12 @@ export class PgBookingsRepository implements BookingsRepository {
         .first();
 
       if (!row) return null;
+
+      // Read wall-clock time strictly AFTER acquiring the FOR UPDATE row lock
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
 
       if (
         row.status === 'pending_payment' &&
@@ -1227,13 +1239,8 @@ export class PgBookingsRepository implements BookingsRepository {
   ): Promise<PaymentCallbackAck['data']> {
     return this.db.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [
-        `booking:${payload.bookingRef}`,
+        `booking:${payload.bookingRef.trim().toUpperCase()}`,
       ]);
-
-      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
-        'SELECT clock_timestamp() AS server_now',
-      );
-      const serverNow = new Date(nowRes.rows[0].server_now);
 
       const existingEvent = await trx('booking_payment_events')
         .where('payment_event_id', payload.paymentEventId)
@@ -1268,6 +1275,12 @@ export class PgBookingsRepository implements BookingsRepository {
         .whereRaw('UPPER(booking_code) = UPPER(?)', [payload.bookingRef])
         .forUpdate()
         .first();
+
+      // Read wall-clock time strictly AFTER acquiring the FOR UPDATE row lock
+      const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+        'SELECT clock_timestamp() AS server_now',
+      );
+      const serverNow = new Date(nowRes.rows[0].server_now);
 
       if (!booking) {
         await trx('booking_payment_events').insert({

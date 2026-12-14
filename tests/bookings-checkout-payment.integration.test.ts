@@ -973,6 +973,204 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
   });
 });
 
+function createLockWaitMockDb(options: {
+  initialNowMs: number;
+  holdExpiresAtMs: number;
+  bookingRow?: Record<string, unknown>;
+  holdRow?: Record<string, unknown>;
+  advanceMsOnForUpdate: number;
+}) {
+  let clockMs = options.initialNowMs;
+  const updates: Array<{ table: string; data: Record<string, unknown> }> = [];
+  const inserts: Array<{ table: string; data: unknown }> = [];
+
+  const trxFn = ((table: string) => {
+    let isForUpdate = false;
+    const builder: Record<string, unknown> = {
+      where: () => builder,
+      whereRaw: () => builder,
+      andWhere: () => builder,
+      orderBy: () => builder,
+      select: async () => [],
+      forUpdate: () => {
+        isForUpdate = true;
+        return builder;
+      },
+      first: async () => {
+        if (table === 'booking_payment_events') {
+          return undefined;
+        }
+        if (isForUpdate) {
+          clockMs += options.advanceMsOnForUpdate;
+        }
+        if (table === 'bookings') {
+          return options.bookingRow ? { ...options.bookingRow } : undefined;
+        }
+        if (table === 'seat_holds') {
+          return options.holdRow ? { ...options.holdRow } : undefined;
+        }
+        return undefined;
+      },
+      update: async (data: Record<string, unknown>) => {
+        updates.push({ table, data });
+        return 1;
+      },
+      insert: async (data: unknown) => {
+        inserts.push({ table, data });
+        return [];
+      },
+    };
+    return builder;
+  }) as unknown as Knex.Transaction;
+
+  (trxFn as unknown as { raw: Knex['raw'] }).raw = (async (sql: string) => {
+    if (sql.includes('clock_timestamp()')) {
+      return { rows: [{ server_now: new Date(clockMs) }] };
+    }
+    return { rows: [] };
+  }) as unknown as Knex['raw'];
+
+  const db = {
+    transaction: async <T>(cb: (trx: Knex.Transaction) => Promise<T>) =>
+      cb(trxFn),
+  } as unknown as Knex;
+
+  return { db, updates, inserts };
+}
+
+describe('PgBookingsRepository post-lock clock_timestamp (lock-wait TOCTOU)', () => {
+  it('expires booking and requires refund when callback waits on row lock past hold_expires_at', async () => {
+    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+    const holdExpiresAt = new Date(t0 + 5_000);
+    const bookingId = randomUUID();
+    const mock = createLockWaitMockDb({
+      initialNowMs: t0,
+      holdExpiresAtMs: holdExpiresAt.getTime(),
+      advanceMsOnForUpdate: 10_000, // Lock wait pushes serverNow past holdExpiresAt
+      bookingRow: {
+        id: bookingId,
+        booking_code: 'SKC-20261214-LOCKWAIT',
+        showtime_id: 'demo-showtime-01',
+        status: 'pending_payment',
+        hold_expires_at: holdExpiresAt,
+        total_vnd: 95_000,
+      },
+    });
+
+    const repo = new PgBookingsRepository(mock.db);
+    const ack = await repo.handlePaymentCallbackAtomic({
+      paymentTransactionId: 'tx-lock-1',
+      bookingRef: 'SKC-20261214-LOCKWAIT',
+      paymentEventId: 'evt-lock-1',
+      status: 'succeeded',
+      amountVnd: 95_000,
+      confirmedAtIso: new Date(t0 + 1_000).toISOString(),
+    });
+
+    expect(ack.bookingStatus).toBe('expired');
+    expect(ack.outcome).toBe('late_payment_refund_required');
+    expect(ack.refundRequired).toBe(true);
+    expect(
+      mock.updates.some(
+        (u) => u.table === 'bookings' && u.data.status === 'expired',
+      ),
+    ).toBe(true);
+    expect(
+      mock.updates.some(
+        (u) => u.table === 'bookings' && u.data.status === 'confirmed',
+      ),
+    ).toBe(false);
+  });
+
+  it('expires pending booking in findBookingByIdOrCode and lookupBookingByCodeAndEmail when lock wait passes hold_expires_at', async () => {
+    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+    const holdExpiresAt = new Date(t0 + 5_000);
+    const baseRow = {
+      id: randomUUID(),
+      booking_code: 'SKC-20261214-LOOKUP',
+      showtime_id: 'demo-showtime-01',
+      user_id: null,
+      guest_session_hash: 'hash-1',
+      customer_name: 'Nguyen Van A',
+      customer_email: 'a@skycinema.vn',
+      customer_phone: '0901234567',
+      seats_subtotal_vnd: 95_000,
+      combos_subtotal_vnd: 0,
+      total_vnd: 95_000,
+      status: 'pending_payment',
+      hold_expires_at: holdExpiresAt,
+      confirmed_at: null,
+      cancelled_at: null,
+      expired_at: null,
+      created_at: new Date(t0 - 60_000),
+      payment_transaction_ref: null,
+    };
+
+    const mockFind = createLockWaitMockDb({
+      initialNowMs: t0,
+      holdExpiresAtMs: holdExpiresAt.getTime(),
+      advanceMsOnForUpdate: 10_000,
+      bookingRow: baseRow,
+    });
+    const found = await new PgBookingsRepository(
+      mockFind.db,
+    ).findBookingByIdOrCode(baseRow.booking_code);
+    expect(found?.status).toBe('expired');
+
+    const mockLookup = createLockWaitMockDb({
+      initialNowMs: t0,
+      holdExpiresAtMs: holdExpiresAt.getTime(),
+      advanceMsOnForUpdate: 10_000,
+      bookingRow: baseRow,
+    });
+    const lookedUp = await new PgBookingsRepository(
+      mockLookup.db,
+    ).lookupBookingByCodeAndEmail(baseRow.booking_code, 'a@skycinema.vn');
+    expect(lookedUp?.status).toBe('expired');
+  });
+
+  it('rejects createBookingFromHold with HOLD_EXPIRED when lock wait passes hold expires_at', async () => {
+    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+    const holdExpiresAt = new Date(t0 + 5_000);
+    const holdId = randomUUID();
+    const mock = createLockWaitMockDb({
+      initialNowMs: t0,
+      holdExpiresAtMs: holdExpiresAt.getTime(),
+      advanceMsOnForUpdate: 10_000,
+      holdRow: {
+        id: holdId,
+        showtime_id: 'demo-showtime-01',
+        holder_type: 'guest',
+        user_id: null,
+        guest_session_hash: 'guest-hash-1',
+        status: 'active',
+        expires_at: holdExpiresAt,
+      },
+    });
+
+    const repo = new PgBookingsRepository(mock.db);
+    await expect(
+      repo.createBookingFromHold({
+        holdId,
+        startsAt: new Date(t0 + 2 * 60 * 60_000),
+        context: {
+          auth: null,
+          guestSessionHash: 'guest-hash-1',
+          lookupBookingIds: [],
+          primaryActor: {
+            holderType: 'guest',
+            guestSessionHash: 'guest-hash-1',
+          },
+        },
+        customerName: 'Nguyen Van A',
+        customerEmail: 'a@skycinema.vn',
+        customerPhone: '0901234567',
+        combos: [],
+      }),
+    ).rejects.toMatchObject({ code: 'HOLD_EXPIRED', status: 409 });
+  });
+});
+
 const pgUrl = process.env.CORE_TEST_DATABASE_URL?.trim();
 
 describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
@@ -1080,5 +1278,68 @@ describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
     expect(detail.visibility).toBe('masked');
     expect(detail.status).toBe('confirmed');
     expect(detail.ticket?.ticketCode).toMatch(/^TKT-/);
+  });
+
+  it('expires booking and requires refund when payment callback waits on row lock past hold_expires_at (Live PG)', async () => {
+    if (!pgApp || !pgDb) {
+      throw new Error('PostgreSQL test app was not initialized');
+    }
+    const { booking } = await createGuestBookingViaApi(
+      pgApp,
+      ['seat-A2'],
+      [],
+      pgTestShowtimeId,
+    );
+
+    // Set hold_expires_at to 300ms in the future so it is valid before the lock wait
+    await pgDb('bookings')
+      .where('id', booking.id)
+      .update({
+        hold_expires_at: pgDb.raw(
+          "clock_timestamp() + interval '300 milliseconds'",
+        ),
+      });
+
+    const rawCb = JSON.stringify({
+      paymentTransactionId: `tx-pg-lock-${randomUUID()}`,
+      bookingRef: booking.bookingCode,
+      paymentEventId: `evt-pg-lock-${randomUUID()}`,
+      status: 'succeeded',
+      amountVnd: booking.totalVnd,
+      confirmedAtIso: new Date().toISOString(),
+    });
+    const sig = signPaymentCallback(
+      rawCb,
+      Math.floor(Date.now() / 1000),
+      CALLBACK_SECRET,
+    );
+
+    let holdLockReleased!: () => void;
+    const lockAcquired = new Promise<void>((resolve) => {
+      holdLockReleased = resolve;
+    });
+
+    const blockerTx = pgDb.transaction(async (trx) => {
+      await trx('bookings').where('id', booking.id).forUpdate().first();
+      holdLockReleased();
+      await new Promise((r) => setTimeout(r, 600));
+    });
+
+    await lockAcquired;
+
+    const cbRes = await request(pgApp)
+      .post('/api/v1/internal/bookings/payment-callback')
+      .set('Content-Type', 'application/json')
+      .set('X-Payment-Timestamp', sig.timestampHeader)
+      .set('X-Payment-Signature', sig.signatureHeader)
+      .send(rawCb);
+
+    await blockerTx;
+
+    expect(cbRes.status).toBe(200);
+    const ack = paymentCallbackAckSchema.parse(cbRes.body).data;
+    expect(ack.bookingStatus).toBe('expired');
+    expect(ack.outcome).toBe('late_payment_refund_required');
+    expect(ack.refundRequired).toBe(true);
   });
 });
