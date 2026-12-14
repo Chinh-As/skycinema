@@ -803,9 +803,7 @@ export default function SeatSelectionPage() {
                   <button
                     key={option.showtimeId}
                     type="button"
-                    onClick={() =>
-                      void handleConfirmSwitchShowtime(option.showtimeId)
-                    }
+                    onClick={() => requestSwitchShowtime(option.showtimeId)}
                     className={cn(
                       'flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-control border px-4 py-3 text-left motion-safe:transition-colors duration-150',
                       option.showtimeId === showtimeId
