@@ -33,6 +33,7 @@ import { maskEmail, maskFullName, maskPhone } from './pii-masking';
 import {
   ONLINE_SALES_CUTOFF_MS,
   type BookingDetailRecord,
+  type BookingShowtimeSnapshot,
   type BookingsRepository,
   type CreateBookingComboLineInput,
 } from './bookings.repository';
@@ -41,9 +42,23 @@ import type { SeatLayoutProvider } from './seat-layout-provider';
 const MAX_SEAT_UNITS = 8;
 const MAX_COMBO_QTY_PER_ITEM = 10;
 
+function toShowtimeSnapshot(layout: ShowtimeLayout): BookingShowtimeSnapshot {
+  return {
+    showtimeId: layout.showtimeId,
+    movieId: layout.movieId,
+    movieTitle: layout.movieTitle,
+    ageRating: layout.ageRating,
+    formatLabel: layout.formatLabel,
+    cinemaId: layout.cinemaId,
+    cinemaName: layout.cinemaName,
+    roomName: layout.roomName,
+    startsAtIso: layout.startsAtIso,
+  };
+}
+
 export function toBookingDetailData(
   record: BookingDetailRecord,
-  layout: ShowtimeLayout,
+  showtime: BookingShowtimeSnapshot,
   visibility: BookingVisibilityDto,
 ): BookingDetailData {
   const nameMasked = maskFullName(record.customerName);
@@ -56,15 +71,15 @@ export function toBookingDetailData(
     status: record.status,
     visibility,
     showtime: {
-      showtimeId: layout.showtimeId,
-      movieId: layout.movieId,
-      movieTitle: layout.movieTitle,
-      ageRating: layout.ageRating,
-      formatLabel: layout.formatLabel,
-      cinemaId: layout.cinemaId,
-      cinemaName: layout.cinemaName,
-      roomName: layout.roomName,
-      startsAtIso: layout.startsAtIso,
+      showtimeId: showtime.showtimeId,
+      movieId: showtime.movieId,
+      movieTitle: showtime.movieTitle,
+      ageRating: showtime.ageRating,
+      formatLabel: showtime.formatLabel,
+      cinemaId: showtime.cinemaId,
+      cinemaName: showtime.cinemaName,
+      roomName: showtime.roomName,
+      startsAtIso: showtime.startsAtIso,
     },
     seats: record.seats.map((s) => ({ ...s })),
     combos: record.combos.map((c) => ({ ...c })),
@@ -169,6 +184,47 @@ export class BookingsService {
       401,
       'UNAUTHORIZED',
       'Vui lòng đăng nhập hoặc tra cứu vé để xem đơn đặt chỗ này.',
+    );
+  }
+
+  private async resolveBookingShowtime(
+    record: BookingDetailRecord,
+  ): Promise<BookingShowtimeSnapshot> {
+    try {
+      const provided = await this.layoutProvider.getShowtimeLayout(
+        record.showtimeId,
+      );
+      if (provided) {
+        return toShowtimeSnapshot(provided.layout);
+      }
+    } catch (err) {
+      if (
+        !(err instanceof BookingsError) ||
+        err.code !== 'UPSTREAM_CINEMAS_UNAVAILABLE' ||
+        (!record.showtimeSnapshot &&
+          !this.repository.findHistoricalShowtimeSnapshot)
+      ) {
+        throw err;
+      }
+    }
+
+    if (record.showtimeSnapshot) {
+      return record.showtimeSnapshot;
+    }
+
+    if (this.repository.findHistoricalShowtimeSnapshot) {
+      const historical = await this.repository.findHistoricalShowtimeSnapshot(
+        record.showtimeId,
+      );
+      if (historical) {
+        return historical;
+      }
+    }
+
+    throw new BookingsError(
+      404,
+      'SHOWTIME_NOT_FOUND',
+      `Không tìm thấy suất chiếu "${record.showtimeId}".`,
     );
   }
 
@@ -422,9 +478,11 @@ export class BookingsService {
       });
     }
 
+    const showtimeSnapshot = toShowtimeSnapshot(provided.layout);
     const record = await this.repository.createBookingFromHold({
       holdId: input.holdId,
       startsAt: new Date(provided.layout.startsAtIso),
+      showtimeSnapshot,
       context,
       customerName: input.customerName,
       customerEmail: input.customerEmail,
@@ -432,7 +490,7 @@ export class BookingsService {
       combos: comboLines,
     });
 
-    return toBookingDetailData(record, provided.layout, 'full');
+    return toBookingDetailData(record, showtimeSnapshot, 'full');
   }
 
   async getBookingDetail(
@@ -448,23 +506,13 @@ export class BookingsService {
       );
     }
 
-    const provided = await this.layoutProvider.getShowtimeLayout(
-      record.showtimeId,
-    );
-    if (!provided) {
-      throw new BookingsError(
-        404,
-        'SHOWTIME_NOT_FOUND',
-        `Không tìm thấy suất chiếu "${record.showtimeId}".`,
-      );
-    }
-
+    const showtime = await this.resolveBookingShowtime(record);
     const visibility = this.resolveBookingVisibility(
       record,
-      provided.layout.cinemaId,
+      showtime.cinemaId,
       context,
     );
-    return toBookingDetailData(record, provided.layout, visibility);
+    return toBookingDetailData(record, showtime, visibility);
   }
 
   async lookupGuestBooking(
@@ -483,16 +531,7 @@ export class BookingsService {
       );
     }
 
-    const provided = await this.layoutProvider.getShowtimeLayout(
-      record.showtimeId,
-    );
-    if (!provided) {
-      throw new BookingsError(
-        404,
-        'SHOWTIME_NOT_FOUND',
-        `Không tìm thấy suất chiếu "${record.showtimeId}".`,
-      );
-    }
+    const showtime = await this.resolveBookingShowtime(record);
 
     return {
       bookingId: record.id,
@@ -501,10 +540,10 @@ export class BookingsService {
         bookingCode: record.bookingCode,
         status: record.status,
         showtimeId: record.showtimeId,
-        movieTitle: provided.layout.movieTitle,
-        cinemaName: provided.layout.cinemaName,
-        roomName: provided.layout.roomName,
-        startsAtIso: provided.layout.startsAtIso,
+        movieTitle: showtime.movieTitle,
+        cinemaName: showtime.cinemaName,
+        roomName: showtime.roomName,
+        startsAtIso: showtime.startsAtIso,
         seatCodes: record.seats.map((s) => s.seatCode),
         totalVnd: record.totalVnd,
         holdExpiresAtIso: record.holdExpiresAt.toISOString(),
@@ -619,18 +658,8 @@ export class BookingsService {
       );
     }
 
-    const provided = await this.layoutProvider.getShowtimeLayout(
-      record.showtimeId,
-    );
-    if (!provided) {
-      throw new BookingsError(
-        404,
-        'SHOWTIME_NOT_FOUND',
-        `Không tìm thấy suất chiếu "${record.showtimeId}".`,
-      );
-    }
-
-    this.resolveBookingVisibility(record, provided.layout.cinemaId, context);
+    const showtime = await this.resolveBookingShowtime(record);
+    this.resolveBookingVisibility(record, showtime.cinemaId, context);
 
     const belongsToBooking =
       await this.repository.hasPaymentTransactionForBooking(

@@ -13,6 +13,7 @@ import {
   generateBookingCode,
   generateTicketCode,
   type BookingDetailRecord,
+  type BookingShowtimeSnapshot,
   type BookingsRepository,
   type CreateBookingFromHoldInput,
   type CreateHoldInput,
@@ -58,6 +59,10 @@ interface InMemoryBookedSeat {
 export class InMemoryBookingsRepository implements BookingsRepository {
   private readonly holds = new Map<string, InMemoryHoldRecord>();
   private readonly bookings = new Map<string, BookingDetailRecord>();
+  private readonly historicalShowtimes = new Map<
+    string,
+    BookingShowtimeSnapshot
+  >();
   private readonly bookingTxIds = new Map<string, Set<string>>();
   private readonly paymentEvents = new Map<
     string,
@@ -177,6 +182,27 @@ export class InMemoryBookingsRepository implements BookingsRepository {
         bs.isActive = false;
       }
     }
+  }
+
+  clearBookingShowtimeSnapshotForTest(
+    bookingId: string,
+    historicalFallback?: BookingShowtimeSnapshot,
+  ): void {
+    const booking = this.bookings.get(bookingId);
+    if (!booking) throw new Error(`Booking ${bookingId} not found`);
+    if (historicalFallback) {
+      this.historicalShowtimes.set(booking.showtimeId, {
+        ...historicalFallback,
+      });
+    }
+    booking.showtimeSnapshot = null;
+  }
+
+  async findHistoricalShowtimeSnapshot(
+    showtimeId: string,
+  ): Promise<BookingShowtimeSnapshot | null> {
+    const found = this.historicalShowtimes.get(showtimeId);
+    return found ? { ...found } : null;
   }
 
   countActiveItems(showtimeId: string, seatId: string): number {
@@ -654,6 +680,7 @@ export class InMemoryBookingsRepository implements BookingsRepository {
         id: bookingId,
         bookingCode,
         showtimeId: hold.showtimeId,
+        showtimeSnapshot: { ...input.showtimeSnapshot },
         userId: finalUserId,
         guestSessionHash: finalGuestSessionHash,
         customerName: input.customerName,
@@ -700,6 +727,9 @@ export class InMemoryBookingsRepository implements BookingsRepository {
   ): BookingDetailRecord {
     return {
       ...record,
+      showtimeSnapshot: record.showtimeSnapshot
+        ? { ...record.showtimeSnapshot }
+        : null,
       serverNow,
       seats: record.seats.map((s) => ({ ...s })),
       combos: record.combos.map((c) => ({ ...c })),

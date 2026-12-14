@@ -1153,6 +1153,17 @@ describe('PgBookingsRepository post-lock clock_timestamp (lock-wait TOCTOU)', ()
       repo.createBookingFromHold({
         holdId,
         startsAt: new Date(t0 + 2 * 60 * 60_000),
+        showtimeSnapshot: {
+          showtimeId: 'demo-showtime-01',
+          movieId: 'movie-dao-pho-piano',
+          movieTitle: 'Đào, Phở và Piano',
+          ageRating: 'T13',
+          formatLabel: '2D Phụ đề',
+          cinemaId: 'cinema-nguyen-trai',
+          cinemaName: 'SkyCinema Nguyễn Trãi',
+          roomName: 'Phòng 03',
+          startsAtIso: new Date(t0 + 2 * 60 * 60_000).toISOString(),
+        },
         context: {
           auth: null,
           guestSessionHash: 'guest-hash-1',
@@ -1168,6 +1179,134 @@ describe('PgBookingsRepository post-lock clock_timestamp (lock-wait TOCTOU)', ()
         combos: [],
       }),
     ).rejects.toMatchObject({ code: 'HOLD_EXPIRED', status: 409 });
+  });
+});
+
+describe('Historical showtime snapshot & fallback for issued tickets', () => {
+  it('returns 200 on detail, lookup, and payment status after showtime stops selling or starts', async () => {
+    const baseProvider = new SeededSeatLayoutProvider();
+    let showtimeAvailable = true;
+    const revocableLayoutProvider = {
+      async getShowtimeLayout(showtimeId: string) {
+        if (!showtimeAvailable) return null;
+        return baseProvider.getShowtimeLayout(showtimeId);
+      },
+    };
+    const repo = new InMemoryBookingsRepository();
+    const paymentClient = new FakePaymentServiceClient();
+    const app = createApp({
+      bookingsRepository: repo,
+      seatLayoutProvider: revocableLayoutProvider,
+      comboCatalogProvider: new SeededComboCatalogProvider(),
+      paymentServiceClient: paymentClient,
+      paymentCallbackSecret: CALLBACK_SECRET,
+      lookupRateLimitMax: 100,
+    });
+
+    const { guestCookie, booking } = await createGuestBookingViaApi(app);
+
+    const txRes = await request(app)
+      .post(`/api/v1/bookings/${booking.id}/payments`)
+      .set('Cookie', guestCookie);
+    expect(txRes.status).toBe(201);
+    const txId = paymentTransactionResponseSchema.parse(txRes.body).data
+      .paymentTransactionId;
+
+    const rawCb = JSON.stringify({
+      paymentTransactionId: txId,
+      bookingRef: booking.bookingCode,
+      paymentEventId: `evt-hist-${randomUUID()}`,
+      status: 'succeeded',
+      amountVnd: booking.totalVnd,
+      confirmedAtIso: new Date().toISOString(),
+    });
+    const sig = signPaymentCallback(
+      rawCb,
+      Math.floor(Date.now() / 1000),
+      CALLBACK_SECRET,
+    );
+    const cbRes = await request(app)
+      .post('/api/v1/internal/bookings/payment-callback')
+      .set('Content-Type', 'application/json')
+      .set('X-Payment-Timestamp', sig.timestampHeader)
+      .set('X-Payment-Signature', sig.signatureHeader)
+      .send(rawCb);
+    expect(cbRes.status).toBe(200);
+
+    // Simulate showtime stopping sales or starting -> seat-layout API returns 404 (null)
+    showtimeAvailable = false;
+
+    const detailRes = await request(app)
+      .get(`/api/v1/bookings/${booking.id}`)
+      .set('Cookie', guestCookie);
+    expect(detailRes.status).toBe(200);
+    const detail = bookingDetailResponseSchema.parse(detailRes.body).data;
+    expect(detail.status).toBe('confirmed');
+    expect(detail.ticket?.ticketCode).toMatch(/^TKT-/);
+    expect(detail.showtime.movieTitle).toBe(booking.showtime.movieTitle);
+
+    const lookupRes = await request(app).post('/api/v1/bookings/lookup').send({
+      bookingCode: booking.bookingCode,
+      email: 'an.nguyen@skycinema.vn',
+    });
+    expect(lookupRes.status).toBe(200);
+    const summary = lookupBookingResponseSchema.parse(lookupRes.body).data;
+    expect(summary.movieTitle).toBe(booking.showtime.movieTitle);
+    const lookupCookie = extractCookie(lookupRes, 'sky_booking_lookup');
+
+    const maskedDetailRes = await request(app)
+      .get(`/api/v1/bookings/${booking.id}`)
+      .set('Cookie', lookupCookie);
+    expect(maskedDetailRes.status).toBe(200);
+    expect(
+      bookingDetailResponseSchema.parse(maskedDetailRes.body).data.visibility,
+    ).toBe('masked');
+
+    const paymentStatusRes = await request(app)
+      .get(`/api/v1/bookings/${booking.id}/payments/${txId}`)
+      .set('Cookie', guestCookie);
+    expect(paymentStatusRes.status).toBe(200);
+  });
+
+  it('falls back to historical showtime query for legacy bookings without showtimeSnapshot', async () => {
+    const baseProvider = new SeededSeatLayoutProvider();
+    let showtimeAvailable = true;
+    const revocableLayoutProvider = {
+      async getShowtimeLayout(showtimeId: string) {
+        if (!showtimeAvailable) return null;
+        return baseProvider.getShowtimeLayout(showtimeId);
+      },
+    };
+    const repo = new InMemoryBookingsRepository();
+    const app = createApp({
+      bookingsRepository: repo,
+      seatLayoutProvider: revocableLayoutProvider,
+      comboCatalogProvider: new SeededComboCatalogProvider(),
+      paymentServiceClient: new FakePaymentServiceClient(),
+      paymentCallbackSecret: CALLBACK_SECRET,
+      lookupRateLimitMax: 100,
+    });
+
+    const { guestCookie, booking } = await createGuestBookingViaApi(app);
+    repo.clearBookingShowtimeSnapshotForTest(booking.id, {
+      ...booking.showtime,
+    });
+    showtimeAvailable = false;
+
+    const detailRes = await request(app)
+      .get(`/api/v1/bookings/${booking.id}`)
+      .set('Cookie', guestCookie);
+    expect(detailRes.status).toBe(200);
+    expect(
+      bookingDetailResponseSchema.parse(detailRes.body).data.showtime
+        .cinemaName,
+    ).toBe(booking.showtime.cinemaName);
+
+    const lookupRes = await request(app).post('/api/v1/bookings/lookup').send({
+      bookingCode: booking.bookingCode,
+      email: 'an.nguyen@skycinema.vn',
+    });
+    expect(lookupRes.status).toBe(200);
   });
 });
 

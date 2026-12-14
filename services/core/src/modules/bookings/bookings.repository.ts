@@ -73,9 +73,22 @@ export interface CreateBookingComboLineInput {
   unitPriceVnd: number;
 }
 
+export interface BookingShowtimeSnapshot {
+  showtimeId: string;
+  movieId: string;
+  movieTitle: string;
+  ageRating: string;
+  formatLabel: string;
+  cinemaId: string;
+  cinemaName: string;
+  roomName: string;
+  startsAtIso: string;
+}
+
 export interface CreateBookingFromHoldInput {
   holdId: string;
   startsAt: Date;
+  showtimeSnapshot: BookingShowtimeSnapshot;
   context: BookingRequestContext;
   customerName: string;
   customerEmail: string;
@@ -87,6 +100,7 @@ export interface BookingDetailRecord {
   id: string;
   bookingCode: string;
   showtimeId: string;
+  showtimeSnapshot: BookingShowtimeSnapshot | null;
   userId: string | null;
   guestSessionHash: string | null;
   customerName: string;
@@ -157,6 +171,10 @@ export interface BookingsRepository {
     email: string,
   ): Promise<BookingDetailRecord | null>;
 
+  findHistoricalShowtimeSnapshot?(
+    showtimeId: string,
+  ): Promise<BookingShowtimeSnapshot | null>;
+
   setPaymentTransactionRef(bookingId: string, txId: string): Promise<void>;
 
   countFailedPaymentEvents(bookingId: string): Promise<number>;
@@ -200,6 +218,47 @@ function isPgUniqueViolation(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const code = (err as { code?: unknown }).code;
   return code === '23505';
+}
+
+function parseShowtimeSnapshot(raw: unknown): BookingShowtimeSnapshot | null {
+  if (!raw) return null;
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  const record = obj as Record<string, unknown>;
+  const fields: Array<keyof BookingShowtimeSnapshot> = [
+    'showtimeId',
+    'movieId',
+    'movieTitle',
+    'ageRating',
+    'formatLabel',
+    'cinemaId',
+    'cinemaName',
+    'roomName',
+    'startsAtIso',
+  ];
+  for (const field of fields) {
+    if (typeof record[field] !== 'string' || record[field].length === 0) {
+      return null;
+    }
+  }
+  return {
+    showtimeId: String(record.showtimeId),
+    movieId: String(record.movieId),
+    movieTitle: String(record.movieTitle),
+    ageRating: String(record.ageRating),
+    formatLabel: String(record.formatLabel),
+    cinemaId: String(record.cinemaId),
+    cinemaName: String(record.cinemaName),
+    roomName: String(record.roomName),
+    startsAtIso: String(record.startsAtIso),
+  };
 }
 
 export class PgBookingsRepository implements BookingsRepository {
@@ -894,6 +953,7 @@ export class PgBookingsRepository implements BookingsRepository {
           booking_code: bookingCode,
           seat_hold_id: input.holdId,
           showtime_id: String(hold.showtime_id),
+          showtime_snapshot: JSON.stringify(input.showtimeSnapshot),
           user_id: finalUserId,
           guest_session_hash: finalGuestSessionHash,
           customer_name: input.customerName,
@@ -957,6 +1017,7 @@ export class PgBookingsRepository implements BookingsRepository {
         id: bookingId,
         bookingCode,
         showtimeId: String(hold.showtime_id),
+        showtimeSnapshot: { ...input.showtimeSnapshot },
         userId: finalUserId,
         guestSessionHash: finalGuestSessionHash,
         customerName: input.customerName,
@@ -1035,6 +1096,7 @@ export class PgBookingsRepository implements BookingsRepository {
       id: bookingId,
       bookingCode: String(bookingRow.booking_code),
       showtimeId: String(bookingRow.showtime_id),
+      showtimeSnapshot: parseShowtimeSnapshot(bookingRow.showtime_snapshot),
       userId: bookingRow.user_id ? String(bookingRow.user_id) : null,
       guestSessionHash: bookingRow.guest_session_hash
         ? String(bookingRow.guest_session_hash)
@@ -1194,6 +1256,59 @@ export class PgBookingsRepository implements BookingsRepository {
 
       return this.hydrateBookingDetail(trx, row, serverNow);
     });
+  }
+
+  async findHistoricalShowtimeSnapshot(
+    showtimeId: string,
+  ): Promise<BookingShowtimeSnapshot | null> {
+    if (!UUID_REGEX.test(showtimeId)) {
+      return null;
+    }
+
+    try {
+      const row = await this.db('showtimes as s')
+        .join('rooms as r', 's.room_id', 'r.id')
+        .join('cinemas as c', 'r.cinema_id', 'c.id')
+        .join('movies as m', 's.movie_id', 'm.id')
+        .where('s.id', showtimeId)
+        .first<{
+          showtime_id: string;
+          movie_id: string;
+          movie_title: string;
+          age_rating: string;
+          format: string;
+          cinema_id: string;
+          cinema_name: string;
+          room_name: string;
+          starts_at: Date | string;
+        }>({
+          showtime_id: 's.id',
+          movie_id: 'm.id',
+          movie_title: 'm.title',
+          age_rating: 'm.age_rating',
+          format: 's.format',
+          cinema_id: 'c.id',
+          cinema_name: 'c.name',
+          room_name: 'r.name',
+          starts_at: 's.starts_at',
+        });
+
+      if (!row) return null;
+
+      return {
+        showtimeId: String(row.showtime_id),
+        movieId: String(row.movie_id),
+        movieTitle: String(row.movie_title),
+        ageRating: String(row.age_rating),
+        formatLabel: String(row.format),
+        cinemaId: String(row.cinema_id),
+        cinemaName: String(row.cinema_name),
+        roomName: String(row.room_name),
+        startsAtIso: new Date(row.starts_at).toISOString(),
+      };
+    } catch {
+      return null;
+    }
   }
 
   async setPaymentTransactionRef(
