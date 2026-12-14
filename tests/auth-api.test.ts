@@ -453,16 +453,29 @@ class InMemoryAuthEmailDispatcher implements AuthEmailDispatcher {
 
   nextVerificationError: Error | null = null;
   nextPasswordResetError: Error | null = null;
+  failAfterRecordingVerification = false;
+  failAfterRecordingPasswordReset = false;
 
   async sendVerificationEmail(
     payload: VerificationEmailPayload,
   ): Promise<void> {
+    const url = new URL(payload.verifyUrl);
     if (this.nextVerificationError) {
       const err = this.nextVerificationError;
       this.nextVerificationError = null;
+      if (this.failAfterRecordingVerification) {
+        this.failAfterRecordingVerification = false;
+        this.verificationEmails.push({
+          userId: payload.userId,
+          idempotencyKey: payload.idempotencyKey,
+          to: payload.to,
+          fullName: payload.fullName,
+          verifyUrl: payload.verifyUrl,
+          token: url.searchParams.get('token') ?? '',
+        });
+      }
       throw err;
     }
-    const url = new URL(payload.verifyUrl);
     this.verificationEmails.push({
       userId: payload.userId,
       idempotencyKey: payload.idempotencyKey,
@@ -476,12 +489,23 @@ class InMemoryAuthEmailDispatcher implements AuthEmailDispatcher {
   async sendPasswordResetEmail(
     payload: PasswordResetEmailPayload,
   ): Promise<void> {
+    const url = new URL(payload.resetUrl);
     if (this.nextPasswordResetError) {
       const err = this.nextPasswordResetError;
       this.nextPasswordResetError = null;
+      if (this.failAfterRecordingPasswordReset) {
+        this.failAfterRecordingPasswordReset = false;
+        this.passwordResetEmails.push({
+          userId: payload.userId,
+          idempotencyKey: payload.idempotencyKey,
+          to: payload.to,
+          fullName: payload.fullName,
+          resetUrl: payload.resetUrl,
+          token: url.searchParams.get('token') ?? '',
+        });
+      }
       throw err;
     }
-    const url = new URL(payload.resetUrl);
     this.passwordResetEmails.push({
       userId: payload.userId,
       idempotencyKey: payload.idempotencyKey,
@@ -1272,11 +1296,12 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
     });
 
-    it('rolls back newly created unverified user if verification email dispatch fails on register', async () => {
+    it('rolls back newly created unverified user only when verification email is definitely not sent on register', async () => {
       emailDispatcher.nextVerificationError = new EmailDeliveryError(
         502,
         'EMAIL_DELIVERY_FAILED',
         'Không thể gửi email xác thực lúc này. Vui lòng thử lại sau.',
+        { deliveryUncertain: false },
       );
 
       const failRes = await request(app).post('/api/v1/auth/register').send({
@@ -1299,11 +1324,50 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       expect(emailDispatcher.verificationEmails).toHaveLength(1);
     });
 
-    it('propagates 502 and revokes action token when resend-verification or forgot-password email delivery fails', async () => {
+    it('keeps newly created account and active token when verification email times out so delivered link still verifies and logs in', async () => {
+      emailDispatcher.failAfterRecordingVerification = true;
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_UNCERTAIN',
+        'Chưa xác nhận được trạng thái gửi email.',
+        { deliveryUncertain: true },
+      );
+
+      const timeoutRes = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Nguyen Email Timeout',
+        email: 'email-timeout@skycinema.demo',
+        password: 'Password1!',
+      });
+      expect(timeoutRes.status).toBe(502);
+      expect(timeoutRes.body.error.code).toBe('EMAIL_DELIVERY_UNCERTAIN');
+
+      // Account and verification token were preserved
+      const createdUser = repo.getRawByEmail('email-timeout@skycinema.demo');
+      expect(createdUser).not.toBeNull();
+      expect(createdUser?.status).toBe('pending_verification');
+      expect(emailDispatcher.verificationEmails).toHaveLength(1);
+
+      const receivedToken = emailDispatcher.verificationEmails[0].token;
+      const verifyRes = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: receivedToken });
+      expect(verifyRes.status).toBe(200);
+
+      const loginRes = await request(app).post('/api/v1/auth/login').send({
+        email: 'email-timeout@skycinema.demo',
+        password: 'Password1!',
+      });
+      expect(loginRes.status).toBe(200);
+      expect(loginRes.body.data.accessToken).toBeTypeOf('string');
+    });
+
+    it('revokes action token only on definite send failure and preserves token on timeout for resend/forgot-password', async () => {
+      // Definite failure revokes the newly generated token
       emailDispatcher.nextVerificationError = new EmailDeliveryError(
         502,
         'EMAIL_DELIVERY_FAILED',
         'Không thể gửi lại email xác thực.',
+        { deliveryUncertain: false },
       );
 
       const resendFail = await request(app)
@@ -1315,10 +1379,32 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         expect(token.revokedAt).not.toBeNull();
       }
 
+      // Timeout on resend-verification preserves the token so delivered email works
+      emailDispatcher.failAfterRecordingVerification = true;
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_UNCERTAIN',
+        'Chưa xác nhận được trạng thái gửi email.',
+        { deliveryUncertain: true },
+      );
+      const resendTimeout = await request(app)
+        .post('/api/v1/auth/resend-verification')
+        .send({ email: 'pending@skycinema.demo' });
+      expect(resendTimeout.status).toBe(502);
+      expect(resendTimeout.body.error.code).toBe('EMAIL_DELIVERY_UNCERTAIN');
+
+      const deliveredVerifyToken = emailDispatcher.verificationEmails[0].token;
+      const verifyAfterTimeout = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: deliveredVerifyToken });
+      expect(verifyAfterTimeout.status).toBe(200);
+
+      // Definite failure on forgot-password revokes reset token
       emailDispatcher.nextPasswordResetError = new EmailDeliveryError(
         502,
         'EMAIL_DELIVERY_FAILED',
         'Không thể gửi email đặt lại mật khẩu.',
+        { deliveryUncertain: false },
       );
       const forgotFail = await request(app)
         .post('/api/v1/auth/forgot-password')
@@ -1326,13 +1412,35 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       expect(forgotFail.status).toBe(502);
       expect(forgotFail.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
       for (const token of repo.actionTokens.values()) {
-        expect(token.revokedAt).not.toBeNull();
+        if (token.purpose === 'password_reset') {
+          expect(token.revokedAt).not.toBeNull();
+        }
       }
+
+      // Timeout on forgot-password preserves reset token so delivered link still resets password
+      emailDispatcher.failAfterRecordingPasswordReset = true;
+      emailDispatcher.nextPasswordResetError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_UNCERTAIN',
+        'Chưa xác nhận được trạng thái gửi email.',
+        { deliveryUncertain: true },
+      );
+      const forgotTimeout = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'customer@skycinema.demo' });
+      expect(forgotTimeout.status).toBe(502);
+      expect(forgotTimeout.body.error.code).toBe('EMAIL_DELIVERY_UNCERTAIN');
+
+      const deliveredResetToken = emailDispatcher.passwordResetEmails[0].token;
+      const resetAfterTimeout = await request(app)
+        .post('/api/v1/auth/reset-password')
+        .send({ token: deliveredResetToken, newPassword: 'NewPassword1!' });
+      expect(resetAfterTimeout.status).toBe(200);
     });
   });
 
   describe('AuthEmailDispatcher HTTP client', () => {
-    it('throws 503 when Notification integration is not configured', async () => {
+    it('throws 503 with deliveryUncertain=false when Notification integration is not configured', async () => {
       const dispatcher = createAuthEmailDispatcher({
         apiUrl: '',
         serviceToken: '',
@@ -1349,10 +1457,11 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       ).rejects.toMatchObject({
         status: 503,
         code: 'EMAIL_SERVICE_UNAVAILABLE',
+        deliveryUncertain: false,
       });
     });
 
-    it('posts to /internal/auth-emails with service token + idempotency key and throws 502 on failures', async () => {
+    it('classifies definite 502 (SMTP_REJECTED) vs uncertain 502/timeout cleanly', async () => {
       const fetchMock = vi.fn<typeof fetch>();
       const dispatcher = createAuthEmailDispatcher({
         apiUrl: 'http://notification.local:3003/api/v1/',
@@ -1380,8 +1489,17 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         }),
       );
 
+      // Notification explicitly reported deliveryUncertain: false (SMTP rejected before acceptance)
       fetchMock.mockResolvedValueOnce(
-        new Response('{"error":"bad"}', { status: 502 }),
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'EMAIL_SEND_FAILED',
+              details: { deliveryUncertain: false },
+            },
+          }),
+          { status: 502 },
+        ),
       );
       await expect(
         dispatcher.sendPasswordResetEmail({
@@ -1395,9 +1513,38 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       ).rejects.toMatchObject({
         status: 502,
         code: 'EMAIL_DELIVERY_FAILED',
+        deliveryUncertain: false,
       });
 
-      fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+      // Notification reported SMTP_UNCERTAIN (deliveryUncertain: true)
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'EMAIL_SEND_FAILED',
+              details: { deliveryUncertain: true },
+            },
+          }),
+          { status: 502 },
+        ),
+      );
+      await expect(
+        dispatcher.sendPasswordResetEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'reset_token_uncertain',
+          to: 'customer@skycinema.demo',
+          fullName: 'Nguyễn An',
+          resetUrl: 'http://localhost:5173/reset-password?token=xyz',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'EMAIL_DELIVERY_UNCERTAIN',
+        deliveryUncertain: true,
+      });
+
+      // Network timeout / fetch abort -> uncertain
+      fetchMock.mockRejectedValueOnce(new Error('ETIMEDOUT'));
       await expect(
         dispatcher.sendPasswordResetEmail({
           userId: USER_IDS.customer,
@@ -1409,7 +1556,8 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         }),
       ).rejects.toMatchObject({
         status: 502,
-        code: 'EMAIL_DELIVERY_FAILED',
+        code: 'EMAIL_DELIVERY_UNCERTAIN',
+        deliveryUncertain: true,
       });
     });
   });

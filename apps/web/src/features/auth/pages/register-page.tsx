@@ -19,6 +19,7 @@ export function RegisterPage() {
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors },
   } = useForm<RegisterFormValues>({
     resolver: zodResolver(registerFormSchema),
@@ -56,6 +57,9 @@ export function RegisterPage() {
       : registerMutation.isError
         ? 'Không thể tạo tài khoản lúc này. Vui lòng thử lại.'
         : null;
+  const isUncertainEmailError =
+    registerMutation.error instanceof ApiError &&
+    registerMutation.error.code === 'EMAIL_DELIVERY_UNCERTAIN';
 
   return (
     <AuthCard
@@ -156,9 +160,18 @@ export function RegisterPage() {
         {serverError ? (
           <div
             role="alert"
-            className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
+            className="space-y-2 rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
           >
-            {serverError}
+            <p>{serverError}</p>
+            {isUncertainEmailError ? (
+              <Link
+                to="/verify-email"
+                state={{ email: getValues('email').trim() }}
+                className="inline-block font-semibold text-accent-foreground underline underline-offset-4"
+              >
+                Gửi lại email xác thực
+              </Link>
+            ) : null}
           </div>
         ) : null}
 

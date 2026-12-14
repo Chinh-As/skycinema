@@ -22,6 +22,7 @@ interface NotificationJobRow {
   idempotency_key: string;
   request_hash: string;
   status: AuthEmailResponse['data']['status'];
+  last_error_code: string | null;
   attempt_count: number;
   created_at: Date | string;
   sent_at: Date | string | null;
@@ -141,9 +142,13 @@ export function createAuthEmailService(options: {
       });
 
       if (!claimed.fresh) {
+        const failed = claimed.job.status === 'failed';
         return {
           fresh: false,
-          failed: claimed.job.status === 'failed',
+          failed,
+          deliveryUncertain: failed
+            ? claimed.job.last_error_code !== 'SMTP_REJECTED'
+            : false,
           response: toDto(claimed.job),
         };
       }
@@ -198,6 +203,7 @@ export function createAuthEmailService(options: {
       return {
         fresh: true,
         failed: Boolean(errorCode),
+        deliveryUncertain: errorCode === 'SMTP_UNCERTAIN',
         response: (await this.get(id))!,
       };
     },

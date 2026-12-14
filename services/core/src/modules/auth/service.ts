@@ -66,6 +66,12 @@ function buildFrontendActionUrl(path: string, rawToken: string): string {
   return `${base}${path}?token=${encodeURIComponent(rawToken)}`;
 }
 
+function isDefinitelyNotSent(error: unknown): boolean {
+  return (
+    error instanceof EmailDeliveryError && error.deliveryUncertain === false
+  );
+}
+
 function toEmailHttpError(
   error: unknown,
   fallbackMessage: string,
@@ -73,7 +79,7 @@ function toEmailHttpError(
   if (error instanceof EmailDeliveryError) {
     return new AuthHttpError(error.status, error.code, error.message);
   }
-  return new AuthHttpError(502, 'EMAIL_DELIVERY_FAILED', fallbackMessage);
+  return new AuthHttpError(502, 'EMAIL_DELIVERY_UNCERTAIN', fallbackMessage);
 }
 
 export function createAuthService(
@@ -146,10 +152,12 @@ export function createAuthService(
       try {
         await issueEmailVerification(created);
       } catch (error) {
-        await repo.deleteUnverifiedUser(created.id);
+        if (isDefinitelyNotSent(error)) {
+          await repo.deleteUnverifiedUser(created.id);
+        }
         throw toEmailHttpError(
           error,
-          'Không thể gửi email xác thực. Vui lòng thử lại sau.',
+          'Chưa xác nhận được trạng thái gửi email. Vui lòng kiểm tra hộp thư hoặc dùng chức năng gửi lại email xác thực.',
         );
       }
       return toAuthUser(created);
@@ -220,10 +228,12 @@ export function createAuthService(
       try {
         await issueEmailVerification(user);
       } catch (error) {
-        await repo.revokeActiveActionTokens(user.id, 'email_verification');
+        if (isDefinitelyNotSent(error)) {
+          await repo.revokeActiveActionTokens(user.id, 'email_verification');
+        }
         throw toEmailHttpError(
           error,
-          'Không thể gửi lại email xác thực. Vui lòng thử lại sau.',
+          'Chưa xác nhận được trạng thái gửi email. Vui lòng kiểm tra hộp thư hoặc thử gửi lại sau.',
         );
       }
       return { message: genericMessage };
@@ -456,10 +466,12 @@ export function createAuthService(
           expiresAt,
         });
       } catch (error) {
-        await repo.revokeActiveActionTokens(user.id, 'password_reset');
+        if (isDefinitelyNotSent(error)) {
+          await repo.revokeActiveActionTokens(user.id, 'password_reset');
+        }
         throw toEmailHttpError(
           error,
-          'Không thể gửi email đặt lại mật khẩu. Vui lòng thử lại sau.',
+          'Chưa xác nhận được trạng thái gửi email đặt lại mật khẩu. Vui lòng kiểm tra hộp thư hoặc thử lại sau.',
         );
       }
 

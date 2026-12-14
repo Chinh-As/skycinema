@@ -47,6 +47,7 @@ function setup(configured = true) {
     send: vi.fn(async () => ({
       fresh: true,
       failed: false,
+      deliveryUncertain: false,
       response: sampleResponse,
     })),
   };
@@ -190,6 +191,7 @@ describe('Internal auth email HTTP API', () => {
     service.send.mockResolvedValueOnce({
       fresh: false,
       failed: false,
+      deliveryUncertain: false,
       response: sampleResponse,
     });
     const replay = await request(app)
@@ -212,6 +214,7 @@ describe('Internal auth email HTTP API', () => {
     service.send.mockResolvedValueOnce({
       fresh: true,
       failed: true,
+      deliveryUncertain: false,
       response: { data: { ...sampleResponse.data, status: 'failed' } },
     });
     const failed = await request(app)
@@ -221,7 +224,23 @@ describe('Internal auth email HTTP API', () => {
       .send(samplePayload);
     expect(failed.status).toBe(502);
     expect(failed.body.error.code).toBe('EMAIL_SEND_FAILED');
+    expect(failed.body.error.details.deliveryUncertain).toBe(false);
     expect(failed.body.data.id).toBe(sampleResponse.data.id);
+
+    service.send.mockResolvedValueOnce({
+      fresh: true,
+      failed: true,
+      deliveryUncertain: true,
+      response: { data: { ...sampleResponse.data, status: 'failed' } },
+    });
+    const uncertainFailed = await request(app)
+      .post('/api/v1/internal/auth-emails')
+      .set('X-Service-Token', SERVICE_TOKEN)
+      .set('Idempotency-Key', 'verify_token_003')
+      .send(samplePayload);
+    expect(uncertainFailed.status).toBe(502);
+    expect(uncertainFailed.body.error.code).toBe('EMAIL_SEND_FAILED');
+    expect(uncertainFailed.body.error.details.deliveryUncertain).toBe(true);
   });
 
   it('exposes /api/v1/internal/auth-emails and ServiceToken in Notification OpenAPI', async () => {
@@ -311,6 +330,7 @@ describe('Internal auth email HTTP API', () => {
       service.send.mockResolvedValueOnce({
         fresh: true,
         failed: true,
+        deliveryUncertain: false,
         response: { data: { ...sampleResponse.data, status: 'failed' } },
       });
       const failRes = await request(coreApp)
@@ -323,6 +343,23 @@ describe('Internal auth email HTTP API', () => {
       expect(failRes.status).toBe(502);
       expect(failRes.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
       expect(users.has('00000000-0000-4000-8000-000000000901')).toBe(false);
+
+      service.send.mockResolvedValueOnce({
+        fresh: true,
+        failed: true,
+        deliveryUncertain: true,
+        response: { data: { ...sampleResponse.data, status: 'failed' } },
+      });
+      const uncertainRes = await request(coreApp)
+        .post('/api/v1/auth/register')
+        .send({
+          fullName: 'Nguyen Timeout',
+          email: 'timeoutroundtrip@skycinema.demo',
+          password: 'Password1!',
+        });
+      expect(uncertainRes.status).toBe(502);
+      expect(uncertainRes.body.error.code).toBe('EMAIL_DELIVERY_UNCERTAIN');
+      expect(users.has('00000000-0000-4000-8000-000000000901')).toBe(true);
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.close((err) => (err ? reject(err) : resolve())),

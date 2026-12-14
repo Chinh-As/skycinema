@@ -62,7 +62,12 @@ export function createAuthEmailRouter(options: {
           ...result.response,
           error: {
             code: 'EMAIL_SEND_FAILED',
-            message: 'Gửi email xác thực thất bại',
+            message: result.deliveryUncertain
+              ? 'Chưa xác nhận được kết quả gửi email xác thực'
+              : 'Gửi email xác thực thất bại',
+            details: {
+              deliveryUncertain: Boolean(result.deliveryUncertain),
+            },
           },
           requestId: String(req.id),
         });
