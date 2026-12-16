@@ -165,11 +165,9 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await dialog.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(dialog).toBeHidden();
   await expect(
-    page
-      .getByRole('article')
-      .filter({
-        has: page.locator('a[href="/showtimes/' + showtime.id + '/seats"]'),
-      }),
+    page.getByRole('article').filter({
+      has: page.locator('a[href="/showtimes/' + showtime.id + '/seats"]'),
+    }),
   ).toContainText('Đang mở bán');
   const response = await page.request.get('/api/v1/showtimes?date=' + day);
   expect(response.ok()).toBe(true);
