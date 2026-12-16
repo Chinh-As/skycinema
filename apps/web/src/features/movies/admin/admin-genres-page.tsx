@@ -10,7 +10,11 @@ import { Skeleton } from '../../../components/ui/skeleton';
 import { Table } from '../../../components/ui/table';
 import { useToast } from '../../../components/ui/toast-context';
 import { normalizeSearchText } from '../../../lib/text';
-import { AdminApiError, type AdminGenre } from './admin-movies-api';
+import {
+  AdminApiError,
+  adminErrorDescription,
+  type AdminGenre,
+} from './admin-movies-api';
 import { genreNameSchema } from './movie-schema';
 import { useAdminGenres, useGenreMutations } from './use-admin-movies';
 
@@ -259,7 +263,10 @@ export default function AdminGenresPage() {
       <EmptyState
         variant="error"
         title="Chưa tải được thể loại"
-        description="Kết nối đang gián đoạn. Bạn thử lại sau ít phút nhé."
+        description={adminErrorDescription(
+          query.error,
+          'Kết nối đang gián đoạn. Bạn thử lại sau ít phút nhé.',
+        )}
         action={
           <Button variant="secondary" onClick={() => void query.refetch()}>
             Thử lại

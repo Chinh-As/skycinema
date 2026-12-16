@@ -1,0 +1,198 @@
+import { z } from 'zod';
+
+export const AGE_RATINGS = ['P', 'K', 'T13', 'T16', 'T18'] as const;
+export const MOVIE_STATUSES = ['draft', 'active', 'inactive'] as const;
+export const RELEASE_STATES = ['now-showing', 'coming-soon'] as const;
+export const MOVIE_SORTS = [
+  'featured',
+  'releaseDate',
+  '-releaseDate',
+  'title',
+] as const;
+export const SHOWTIME_FORMATS = ['2D', '3D', 'IMAX'] as const;
+export const TIME_SLOT_HOURS = {
+  morning: [0, 12],
+  afternoon: [12, 17],
+  evening: [17, 22],
+  late: [22, 24],
+} as const;
+export const FEATURED_RANK_MAX = 20;
+export const MOVIE_PAGE_SIZE_MAX = 100;
+export const MOVIE_SUGGESTION_LIMIT = 6;
+export const MOVIE_GENRES_MAX = 5;
+
+const id = z.uuid();
+const IMAGE_URL = /^(https?:\/\/|\/)\S+$/;
+const HTTP_URL = /^https?:\/\/\S+$/;
+const FEATURED_RANK_MESSAGE = `Thứ tự nổi bật từ 1 đến ${FEATURED_RANK_MAX}`;
+
+const optionalText = (max: number) =>
+  z.string().trim().max(max, `Tối đa ${max} ký tự`).nullable();
+
+function queryInteger(max: number) {
+  return z.preprocess(
+    (value) =>
+      typeof value === 'string' && /^[1-9][0-9]*$/.test(value)
+        ? Number(value)
+        : value,
+    z.number().int().min(1).max(max),
+  );
+}
+
+export const movieInputSchema = z.strictObject({
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Nhập tên phim')
+    .max(200, 'Tên phim tối đa 200 ký tự'),
+  originalTitle: optionalText(200),
+  description: z
+    .string()
+    .trim()
+    .min(1, 'Nhập mô tả phim')
+    .max(2000, 'Mô tả tối đa 2000 ký tự'),
+  durationMinutes: z
+    .number({ error: 'Nhập thời lượng bằng số phút' })
+    .int('Thời lượng là số nguyên')
+    .min(1, 'Thời lượng từ 1 đến 600 phút')
+    .max(600, 'Thời lượng từ 1 đến 600 phút'),
+  releaseDate: z.iso.date('Chọn ngày khởi chiếu'),
+  ageRating: z.enum(AGE_RATINGS, { error: 'Chọn nhãn tuổi' }),
+  status: z.enum(MOVIE_STATUSES, { error: 'Chọn trạng thái' }),
+  genreIds: z
+    .array(id)
+    .min(1, 'Chọn ít nhất một thể loại')
+    .max(MOVIE_GENRES_MAX, `Chọn tối đa ${MOVIE_GENRES_MAX} thể loại`)
+    .refine((ids) => new Set(ids).size === ids.length, 'Thể loại bị trùng'),
+  director: optionalText(200),
+  cast: optionalText(500),
+  posterUrl: z
+    .string()
+    .max(500)
+    .regex(IMAGE_URL, 'Đường dẫn ảnh bắt đầu bằng http(s):// hoặc /')
+    .nullable(),
+  backdropUrl: z
+    .string()
+    .max(500)
+    .regex(IMAGE_URL, 'Đường dẫn ảnh bắt đầu bằng http(s):// hoặc /')
+    .nullable(),
+  trailerUrl: z
+    .string()
+    .max(500)
+    .regex(HTTP_URL, 'URL trailer bắt đầu bằng http:// hoặc https://')
+    .nullable(),
+  featuredRank: z
+    .number({ error: 'Thứ tự nổi bật là số' })
+    .int('Thứ tự nổi bật là số nguyên')
+    .min(1, FEATURED_RANK_MESSAGE)
+    .max(FEATURED_RANK_MAX, FEATURED_RANK_MESSAGE)
+    .nullable(),
+});
+export const movieUpdateSchema = movieInputSchema
+  .partial()
+  .refine(
+    (value) => Object.keys(value).length > 0,
+    'Không có trường nào để sửa',
+  );
+
+export const genreNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Nhập tên thể loại')
+  .max(50, 'Tên thể loại tối đa 50 ký tự');
+export const genreInputSchema = z.strictObject({ name: genreNameSchema });
+
+export const movieParamsSchema = z.object({ movieId: id });
+export const genreParamsSchema = z.object({ genreId: id });
+
+export const movieListQuerySchema = z.strictObject({
+  releaseState: z.enum(RELEASE_STATES).default('now-showing'),
+  q: z.string().trim().max(100).optional(),
+  genreId: id.optional(),
+  cinemaId: id.optional(),
+  date: z.iso.date().optional(),
+  format: z.enum(SHOWTIME_FORMATS).optional(),
+  timeSlot: z
+    .enum(Object.keys(TIME_SLOT_HOURS) as [keyof typeof TIME_SLOT_HOURS])
+    .optional(),
+  sort: z.enum(MOVIE_SORTS).optional(),
+  page: queryInteger(1_000_000).default(1),
+  pageSize: queryInteger(MOVIE_PAGE_SIZE_MAX).default(12),
+});
+export const movieSuggestQuerySchema = z.strictObject({
+  q: z.string().trim().min(1).max(100),
+});
+export const adminMovieListQuerySchema = z.strictObject({
+  q: z.string().trim().max(100).optional(),
+  genreId: id.optional(),
+  status: z.enum(MOVIE_STATUSES).optional(),
+  page: queryInteger(1_000_000).default(1),
+  pageSize: queryInteger(MOVIE_PAGE_SIZE_MAX).default(20),
+});
+
+export const genreSchema = z.object({
+  id,
+  name: z.string(),
+  slug: z.string(),
+});
+export const movieSchema = z.object({
+  id,
+  title: z.string(),
+  originalTitle: z.string().nullable(),
+  description: z.string(),
+  durationMinutes: z.number().int(),
+  releaseDate: z.iso.date(),
+  ageRating: z.enum(AGE_RATINGS),
+  status: z.enum(MOVIE_STATUSES),
+  releaseState: z.enum(RELEASE_STATES),
+  posterUrl: z.string().nullable(),
+  backdropUrl: z.string().nullable(),
+  trailerUrl: z.string().nullable(),
+  director: z.string().nullable(),
+  cast: z.string().nullable(),
+  featuredRank: z.number().int().nullable(),
+  genres: z.array(genreSchema),
+});
+export const adminMovieSchema = movieSchema.extend({
+  showtimeCount: z.number().int().nonnegative(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export const adminGenreSchema = genreSchema.extend({
+  movieCount: z.number().int().nonnegative(),
+});
+
+const paginationSchema = z.object({
+  page: z.number().int().positive(),
+  pageSize: z.number().int().min(1).max(MOVIE_PAGE_SIZE_MAX),
+  total: z.number().int().nonnegative(),
+});
+export const movieListResponseSchema = z.object({
+  data: z.array(movieSchema),
+  pagination: paginationSchema,
+});
+export const movieItemsResponseSchema = z.object({
+  data: z.array(movieSchema),
+});
+export const movieResponseSchema = z.object({ data: movieSchema });
+export const genreListResponseSchema = z.object({ data: z.array(genreSchema) });
+export const adminMovieListResponseSchema = z.object({
+  data: z.array(adminMovieSchema),
+  pagination: paginationSchema,
+});
+export const adminMovieResponseSchema = z.object({ data: adminMovieSchema });
+export const adminGenreListResponseSchema = z.object({
+  data: z.array(adminGenreSchema),
+});
+export const adminGenreResponseSchema = z.object({ data: adminGenreSchema });
+
+export type MovieInput = z.infer<typeof movieInputSchema>;
+export type MovieUpdate = z.infer<typeof movieUpdateSchema>;
+export type MovieListQuery = z.infer<typeof movieListQuerySchema>;
+export type AdminMovieListQuery = z.infer<typeof adminMovieListQuerySchema>;
+export type MovieDto = z.infer<typeof movieSchema>;
+export type AdminMovieDto = z.infer<typeof adminMovieSchema>;
+export type GenreDto = z.infer<typeof genreSchema>;
+export type AdminGenreDto = z.infer<typeof adminGenreSchema>;
+export type MovieSort = (typeof MOVIE_SORTS)[number];
+export type TimeSlotValue = keyof typeof TIME_SLOT_HOURS;

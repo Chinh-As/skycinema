@@ -19,7 +19,11 @@ import { useDemoState } from '../../../hooks/use-demo-state';
 import { formatDate, formatDuration, fromDateKey } from '../../../lib/format';
 import { Poster } from '../components/poster';
 import type { MovieStatus } from '../types';
-import { AdminApiError, type AdminMovie } from './admin-movies-api';
+import {
+  AdminApiError,
+  adminErrorDescription,
+  type AdminMovie,
+} from './admin-movies-api';
 import {
   ADMIN_PAGE_SIZE,
   applyAdminMovieChanges,
@@ -300,7 +304,10 @@ export default function AdminMoviesPage() {
       <EmptyState
         variant="error"
         title="Chưa tải được danh sách phim"
-        description="Kết nối đang gián đoạn. Bạn thử lại sau ít phút nhé."
+        description={adminErrorDescription(
+          query.error,
+          'Kết nối đang gián đoạn. Bạn thử lại sau ít phút nhé.',
+        )}
         action={
           <Button variant="secondary" onClick={() => void query.refetch()}>
             Thử lại
