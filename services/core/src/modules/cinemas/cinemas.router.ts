@@ -1,3 +1,5 @@
+import { requireCurrentCinemaAccess } from './cinema-permissions';
+import { CinemaInUse } from './cinemas.repository';
 import { Router, type ErrorRequestHandler } from 'express';
 import { requireAuth, requireRole } from '../auth';
 import type { Knex } from 'knex';
@@ -52,6 +54,20 @@ const handleCinemaError: ErrorRequestHandler = (
     return;
   }
 
+  if (error instanceof CinemaInUse) {
+    res
+      .status(409)
+      .json({
+        error: {
+          code: 'CINEMA_IN_USE',
+          message:
+            'Không thể ngừng hoạt động khi còn suất đang mở bán hoặc đang chiếu.',
+        },
+        requestId,
+      });
+    return;
+  }
+
   if (error instanceof CinemaResourceNotFound) {
     res.status(404).json({
       error: { code: `${error.resource}_NOT_FOUND`, message: error.message },
@@ -90,7 +106,11 @@ const handleCinemaError: ErrorRequestHandler = (
 export function createCinemasRouter(db: Knex) {
   const router = Router();
   const cinemas = createCinemasRepository(db);
-  router.use(requireAuth, requireRole('admin', 'manager'));
+  router.use(
+    requireAuth,
+    requireRole('admin', 'manager'),
+    requireCurrentCinemaAccess(db),
+  );
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (req.auth?.role === 'manager' && !['GET', 'HEAD'].includes(req.method)) {

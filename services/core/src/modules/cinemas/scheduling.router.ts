@@ -1,3 +1,4 @@
+import { requireCurrentCinemaAccess } from './cinema-permissions';
 import { Router, type ErrorRequestHandler, type Request } from 'express';
 import type { Knex } from 'knex';
 import { ZodError } from 'zod';
@@ -67,8 +68,9 @@ export function createSchedulingRouter(db: Knex) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  const admin = [requireAuth, requireRole('admin')];
-  const operator = [requireAuth, requireRole('admin', 'manager')];
+  const current = requireCurrentCinemaAccess(db);
+  const admin = [requireAuth, requireRole('admin'), current];
+  const operator = [requireAuth, requireRole('admin', 'manager'), current];
   router.get('/showtimes', async (req, res) => {
     res.json(
       await listScreenings(db, scheduleQuerySchema.parse(req.query), 'public'),

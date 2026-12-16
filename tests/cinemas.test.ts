@@ -119,13 +119,14 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       seeds: { directory: 'services/core/seeds', extension: 'cjs' },
     });
     await database.migrate.latest();
+    await database.seed.run({ specific: '002_auth_demo.cjs' });
     await database.seed.run({ specific: '003_movies_demo.cjs' });
     await database.seed.run({ specific: '004_cinemas_demo.cjs' });
     await database.seed.run({ specific: '005_showtimes_reporting_demo.cjs' });
     app = createApp({ database });
     testToken = (
       await signAccessToken({
-        userId: randomUUID(),
+        userId: '00000000-0000-4000-8000-000000000001',
         role: 'admin',
         cinemaIds: [],
       })
@@ -574,8 +575,18 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
     ) {
       return (
         'Bearer ' +
-        (await signAccessToken({ userId: randomUUID(), role, cinemaIds }))
-          .accessToken
+        (
+          await signAccessToken({
+            userId:
+              role === 'admin'
+                ? '00000000-0000-4000-8000-000000000001'
+                : role === 'manager'
+                  ? '00000000-0000-4000-8000-000000000002'
+                  : '00000000-0000-4000-8000-000000000004',
+            role,
+            cinemaIds,
+          })
+        ).accessToken
       );
     }
     beforeAll(async () => {
@@ -605,6 +616,28 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         .expect(403);
       await api('get', root, await token('customer')).expect(403);
       await api('get', root, adminToken).expect(200);
+    });
+    it('rejects stale manager access after lock, demotion or removal from the cinema', async () => {
+      const id = '00000000-0000-4000-8000-000000000002';
+      const user = database('users').where({ id });
+      const assignment = database('user_cinema_assignments').where({
+        user_id: id,
+      });
+      try {
+        await user.clone().update({ status: 'locked' });
+        await api('post', path).send(input).expect(403);
+        await user.clone().update({ status: 'active', role: 'customer' });
+        await api('get', root).expect(403);
+        await user.clone().update({ role: 'manager' });
+        await assignment.clone().update({ cinema_id: randomUUID() });
+        await api('post', path).send(input).expect(404);
+        await api('get', root)
+          .expect(200)
+          .expect((r) => expect(r.body.data).toEqual([]));
+      } finally {
+        await user.update({ status: 'active', role: 'manager' });
+        await assignment.update({ cinema_id: demoCinemaId });
+      }
     });
     it('lists active movie choices with pagination', async () => {
       await api('get', path + '/films?pageSize=1')
@@ -703,6 +736,13 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         .send({ seatIds: ['00000000-0000-4000-8000-000000000607'] })
         .expect(201);
       expect(hold.body.data.subtotalVnd).toBe(190000);
+      for (const endpoint of [root + demoRoomPath, root + '/' + demoCinemaId]) {
+        await api('patch', endpoint, adminToken)
+          .send({ isActive: false })
+          .expect(409)
+          .expect((r) => expect(r.body.error.code).toBe('CINEMA_IN_USE'));
+      }
+      await request(core).get(layoutPath(data.id)).expect(200);
     });
     it('rejects inverted time windows and invalid days', async () => {
       await request(core)

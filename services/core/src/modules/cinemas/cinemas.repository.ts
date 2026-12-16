@@ -121,6 +121,23 @@ const readSnapshot = {
   readOnly: true,
 } as const;
 
+export class CinemaInUse extends Error {}
+
+// Opening sales locks the same room and cinema FOR SHARE. Check after acquiring
+// the exclusive lock so concurrent opening and deactivation cannot both commit.
+async function checkDeactivation(trx: Knex, cinemaId: string, roomId?: string) {
+  const target = roomId
+    ? trx('rooms').where({ id: roomId, cinema_id: cinemaId })
+    : trx('cinemas').where({ id: cinemaId });
+  if (!(await target.forUpdate().first('id'))) return;
+  const active = trx('showtimes as s')
+    .join('rooms as r', 's.room_id', 'r.id')
+    .where('r.cinema_id', cinemaId)
+    .whereIn('s.status', ['on_sale', 'started']);
+  if (roomId) active.where('s.room_id', roomId);
+  if (await active.first('s.id')) throw new CinemaInUse();
+}
+
 export function createCinemasRepository(db: Knex) {
   const cinema = (database: Knex, cinemaId: string) =>
     database<CinemaRow>('cinemas').where({ id: cinemaId });
@@ -146,10 +163,13 @@ export function createCinemasRepository(db: Knex) {
       return cinemaDto(row);
     },
     async updateCinema(cinemaId: string, input: UpdateCinema) {
-      const [row] = await cinema(db, cinemaId)
-        .update({ ...databaseFields(input), updated_at: db.fn.now() })
-        .returning('*');
-      return row && cinemaDto(row);
+      return db.transaction(async (trx) => {
+        if (input.isActive === false) await checkDeactivation(trx, cinemaId);
+        const [row] = await cinema(trx, cinemaId)
+          .update({ ...databaseFields(input), updated_at: db.fn.now() })
+          .returning('*');
+        return row && cinemaDto(row);
+      });
     },
     listRooms(cinemaId: string, query: CinemasListQuery) {
       return db.transaction(async (trx) => {
@@ -176,11 +196,15 @@ export function createCinemasRepository(db: Knex) {
       roomId: string,
       input: UpdateCinemaRoom,
     ) {
-      const [row] = await rooms(db, cinemaId)
-        .where({ id: roomId })
-        .update({ ...databaseFields(input), updated_at: db.fn.now() })
-        .returning('*');
-      return row && roomDto(row);
+      return db.transaction(async (trx) => {
+        if (input.isActive === false)
+          await checkDeactivation(trx, cinemaId, roomId);
+        const [row] = await rooms(trx, cinemaId)
+          .where({ id: roomId })
+          .update({ ...databaseFields(input), updated_at: db.fn.now() })
+          .returning('*');
+        return row && roomDto(row);
+      });
     },
     getRoomSeats(
       cinemaId: string,
