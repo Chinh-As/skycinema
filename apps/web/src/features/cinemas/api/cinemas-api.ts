@@ -52,16 +52,19 @@ export function createCoreCinemaApi(token: string): CinemaAdminApi {
   ): Promise<z.output<S>> {
     let response: Response;
     try {
-      response = await fetch(`/api/v1/cinemas${path}`, {
-        method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(input ? { 'Content-Type': 'application/json' } : {}),
+      response = await fetch(
+        `${import.meta.env.VITE_API_URL || '/api/v1'}/cinemas${path}`,
+        {
+          method,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            ...(input ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: input ? JSON.stringify(input) : undefined,
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
         },
-        body: input ? JSON.stringify(input) : undefined,
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
+      );
     } catch {
       throw new CinemaAdminError(
         'Không thể kết nối Core. Hãy kiểm tra dịch vụ rồi thử lại.',

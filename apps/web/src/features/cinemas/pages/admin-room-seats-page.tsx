@@ -14,7 +14,6 @@ import { Skeleton, SkeletonGroup } from '../../../components/ui/skeleton';
 import { cn } from '../../../lib/utils';
 import { useCinemaAdmin } from '../admin/cinema-admin-layout';
 import { CinemaAdminError } from '../api/cinemas-api';
-import { findPreviewRoomCinema } from '../api/cinemas-preview';
 
 const seatTypes = {
   standard: {
@@ -100,10 +99,8 @@ function PhysicalSeatMap({ data }: { data: CinemaRoomSeats }) {
 export default function AdminRoomSeatsPage() {
   const { roomId } = useParams();
   const [params] = useSearchParams();
-  const { api, queryKey, sampleData } = useCinemaAdmin();
-  const cinemaId =
-    params.get('cinemaId') ??
-    (sampleData && roomId ? findPreviewRoomCinema(roomId) : undefined);
+  const { api, queryKey } = useCinemaAdmin();
+  const cinemaId = params.get('cinemaId');
   const ids = cinemaRoomParamsSchema.safeParse({ cinemaId, roomId });
   const query = useQuery({
     queryKey: [...queryKey, 'room-seats', cinemaId, roomId],
@@ -141,7 +138,7 @@ export default function AdminRoomSeatsPage() {
           </Link>
         </Button>
       </div>
-      <AdminPageHeader title={heading} sampleData={sampleData} />
+      <AdminPageHeader title={heading} sampleData={false} />
       <div className="min-w-0 rounded-panel border border-border bg-card shadow-panel">
         {missing ? (
           <EmptyState
