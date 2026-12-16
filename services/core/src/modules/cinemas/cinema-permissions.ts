@@ -14,15 +14,13 @@ export function requireCurrentCinemaAccess(db: Knex): RequestHandler {
       user.status !== 'active' ||
       user.role !== claims.role
     ) {
-      res
-        .status(403)
-        .json({
-          error: {
-            code: 'FORBIDDEN',
-            message: 'Quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.',
-          },
-          requestId: String(req.id),
-        });
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.',
+        },
+        requestId: String(req.id),
+      });
       return;
     }
     claims.cinemaIds = claims.cinemaIds.filter((id) =>

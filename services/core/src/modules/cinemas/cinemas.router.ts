@@ -55,16 +55,14 @@ const handleCinemaError: ErrorRequestHandler = (
   }
 
   if (error instanceof CinemaInUse) {
-    res
-      .status(409)
-      .json({
-        error: {
-          code: 'CINEMA_IN_USE',
-          message:
-            'Không thể ngừng hoạt động khi còn suất đang mở bán hoặc đang chiếu.',
-        },
-        requestId,
-      });
+    res.status(409).json({
+      error: {
+        code: 'CINEMA_IN_USE',
+        message:
+          'Không thể ngừng hoạt động khi còn suất đang mở bán hoặc đang chiếu.',
+      },
+      requestId,
+    });
     return;
   }
 
