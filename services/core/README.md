@@ -2,7 +2,7 @@
 
 Core API dùng Express và TypeScript. Liveness: /api/v1/health; database readiness: /api/v1/ready; Swagger: /docs.
 
-Mô-đun [rạp, phòng và sơ đồ ghế](src/modules/cinemas/README.md) có API tuần 1 và dữ liệu mẫu.
+Mô-đun [rạp, phòng, sơ đồ ghế, suất chiếu, giá và combo](src/modules/cinemas/README.md) có API quản trị dùng JWT, lịch chiếu công khai và dữ liệu mẫu.
 
 Copy .env.example thành .env khi chạy local. Chạy từ gốc: npm run dev -w @skycinema/core. Migration/seed: npm run db:migrate -w @skycinema/core, npm run db:seed -w @skycinema/core.
 
