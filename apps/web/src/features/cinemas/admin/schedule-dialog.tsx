@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CinemaCombo, ScheduleItem } from '@skycinema/contracts';
+import { MAX_CINEMA_UNIT_PRICE } from '@skycinema/contracts';
 import { type FormEvent, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,7 +31,7 @@ export type Action =
 const amount = {
   type: 'number',
   min: 0,
-  max: 2147483647,
+  max: MAX_CINEMA_UNIT_PRICE,
   step: 1,
   required: true,
 } as const;
@@ -218,6 +219,7 @@ export function ScheduleDialog({
                 {seatLabels[key]} (VND)
                 <Input
                   {...amount}
+                  min={1}
                   name={key}
                   defaultValue={action.item.prices[key]}
                 />

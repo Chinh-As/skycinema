@@ -12,10 +12,13 @@ const status = z.enum([
 ]);
 const time = z.iso.time({ precision: -1 });
 const money = z.int().min(0).max(2147483647);
+// Payment stores the entire order in one int4: 8 seats and at most 20 x 10 combos.
+export const MAX_CINEMA_UNIT_PRICE = Math.floor(2147483647 / (8 + 20 * 10));
+const ticketPrice = z.int().min(1).max(MAX_CINEMA_UNIT_PRICE);
 export const priceSheetSchema = z.strictObject({
-  standard: money,
-  vip: money,
-  couple: money,
+  standard: ticketPrice,
+  vip: ticketPrice,
+  couple: ticketPrice,
 });
 export const showtimeInputSchema = z.strictObject({
   movieId: id,
@@ -53,7 +56,8 @@ export const scheduleItemSchema = showtimeInputSchema.extend({
   minPriceVnd: money.nullable(),
   onlineBookingClosed: z.boolean(),
   capacityAtSale: z.number().nullable(),
-  prices: priceSheetSchema.partial(),
+  // Keep legacy prices visible in the admin list so drafts can be corrected.
+  prices: z.object({ standard: money, vip: money, couple: money }).partial(),
 });
 export const comboInputSchema = z.strictObject({
   cinemaId: id,
@@ -64,7 +68,7 @@ export const comboInputSchema = z.strictObject({
     .regex(/^[A-Z0-9]+(-[A-Z0-9]+)*$/),
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(500).default(''),
-  priceVnd: money,
+  priceVnd: money.max(MAX_CINEMA_UNIT_PRICE),
   isActive: z.boolean().default(true),
 });
 export const comboPatchSchema = comboInputSchema
@@ -72,7 +76,10 @@ export const comboPatchSchema = comboInputSchema
   .extend({ description: z.string().trim().max(500), isActive: z.boolean() })
   .partial()
   .refine((v) => Object.keys(v).length > 0);
-export const cinemaComboSchema = comboInputSchema.extend({ id });
+export const cinemaComboSchema = comboInputSchema.extend({
+  id,
+  priceVnd: money,
+});
 export const filmOptionSchema = z.object({
   id,
   title: z.string(),

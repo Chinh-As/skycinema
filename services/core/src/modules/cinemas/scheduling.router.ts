@@ -4,6 +4,7 @@ import type { Knex } from 'knex';
 import { ZodError } from 'zod';
 import {
   adminScheduleQuerySchema,
+  MAX_CINEMA_UNIT_PRICE,
   scheduleQuerySchema,
   cinemasListQuerySchema,
   priceSheetSchema,
@@ -128,10 +129,12 @@ export function createSchedulingRouter(db: Knex) {
           .where({ cinema_id: filters.cinemaId })
           .orderBy('code');
         if (publicFeed)
-          q.where({ is_active: true }).whereIn(
-            'cinema_id',
-            db('cinemas').select('id').where({ is_active: true }),
-          );
+          q.where({ is_active: true })
+            .where('price_vnd', '<=', MAX_CINEMA_UNIT_PRICE)
+            .whereIn(
+              'cinema_id',
+              db('cinemas').select('id').where({ is_active: true }),
+            );
         res.json(await paginate(q, filters));
       },
     );

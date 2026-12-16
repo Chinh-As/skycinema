@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { MAX_CINEMA_UNIT_PRICE } from '@skycinema/contracts';
 import type {
   Cinema,
   CinemaRoom,
@@ -265,7 +266,12 @@ export function createCinemasRepository(db: Knex) {
         const seats: CinemaShowtimeLayout['seats'] = [];
         for (const seat of physicalSeats) {
           const priceVnd = priceByType.get(seat.seat_type);
-          if (priceVnd === undefined) return undefined;
+          if (
+            priceVnd === undefined ||
+            priceVnd < 1 ||
+            priceVnd > MAX_CINEMA_UNIT_PRICE
+          )
+            return undefined;
           seats.push({ ...seatDto(seat), priceVnd });
         }
         if (seats.length === 0) return undefined;

@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
 import {
   scheduleItemSchema,
+  MAX_CINEMA_UNIT_PRICE,
   type CinemasListQuery,
   type ScheduleQuery,
   type ScheduleItem,
@@ -51,10 +52,11 @@ function screenings(db: Knex) {
     .join('cinemas as c', 'c.id', 'r.cinema_id')
     .joinRaw(
       `cross join lateral (
-    select min(p.price_vnd) as lowest, bool_and(p.price_vnd is not null) as complete
+    select min(p.price_vnd) as lowest, bool_and(coalesce(p.price_vnd between 1 and ?,false)) as complete
     from (select distinct seat_type from seats where room_id=s.room_id) types
     left join price_rules p on p.showtime_id=s.id and p.seat_type=types.seat_type
  ) ticket`,
+      [MAX_CINEMA_UNIT_PRICE],
     )
     .select({
       id: 's.id',

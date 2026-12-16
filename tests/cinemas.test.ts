@@ -4,6 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   cinemaResponseSchema,
+  MAX_CINEMA_UNIT_PRICE,
   cinemaRoomResponseSchema,
   cinemaRoomSeatsResponseSchema,
   cinemaRoomsListResponseSchema,
@@ -695,6 +696,11 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       await api('put', url + '/prices', adminToken)
         .send({ ...prices, vip: -1 })
         .expect(400);
+      for (const vip of [0, MAX_CINEMA_UNIT_PRICE + 1]) {
+        await api('put', url + '/prices', adminToken)
+          .send({ ...prices, vip })
+          .expect(400);
+      }
       await api('put', url + '/prices', adminToken)
         .send(prices)
         .expect(200);
@@ -770,6 +776,9 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       await api('post', combos, adminToken).send(data).expect(409);
       const url = combos + '/' + result.body.data.id;
       await api('patch', url, adminToken).send({ priceVnd: -1 }).expect(400);
+      await api('patch', url, adminToken)
+        .send({ priceVnd: MAX_CINEMA_UNIT_PRICE + 1 })
+        .expect(400);
       await api('patch', url, adminToken).send({ isActive: false }).expect(200);
       await request(core)
         .get(publicCombos)
