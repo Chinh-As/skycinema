@@ -3,6 +3,7 @@ import { paymentCallbackAckSchema } from './payment';
 
 export * from './auth';
 export * from './cinemas';
+export * from './scheduling';
 export const healthSchema = z.object({
   data: z.object({ service: z.string(), status: z.literal('ok') }),
 });
