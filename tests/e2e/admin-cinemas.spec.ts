@@ -157,6 +157,22 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
   }
+  await page.goto('/showtimes?date=' + day);
+  const link = page
+    .locator('a[href="/showtimes/' + data[0].id + '/seats"]')
+    .first();
+  await expect(link).toContainText('19:30');
+  await link.click();
+  await expect(page.getByText('Đổi suất khác')).toHaveCount(0);
+  await page.getByRole('button', { name: /Ghế A1,/ }).click();
+  await page.getByRole('button', { name: 'Giữ ghế & Tiếp tục' }).click();
+  await page
+    .getByRole('button', { name: 'Tiếp tục Combo & thông tin' })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Tăng số lượng Combo một người' }),
+  ).toBeVisible();
+  await expect(page.getByText('Combo Sky Solo')).toHaveCount(0);
 });
 test('tạo combo và ngừng bán trên màn hình quản trị', async ({ page }) => {
   await login(page, '/admin/combos');
