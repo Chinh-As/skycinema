@@ -128,11 +128,12 @@ export function createCinemasRepository(db: Knex) {
     database<RoomRow>('rooms').where({ cinema_id: cinemaId });
 
   return {
-    listCinemas(query: CinemasListQuery) {
-      return db.transaction(
-        (trx) => listPage(trx<CinemaRow>('cinemas'), query, cinemaDto),
-        readSnapshot,
-      );
+    listCinemas(query: CinemasListQuery, ids?: string[]) {
+      return db.transaction((trx) => {
+        const rows = trx<CinemaRow>('cinemas');
+        if (ids) rows.whereIn('id', ids);
+        return listPage(rows, query, cinemaDto);
+      }, readSnapshot);
     },
     async getCinema(cinemaId: string) {
       const row = await cinema(db, cinemaId).first();

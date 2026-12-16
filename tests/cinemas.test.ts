@@ -12,7 +12,7 @@ import {
   errorSchema,
 } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
-import { createCinemasDevAccess } from '../services/core/src/modules/cinemas/cinemas-access';
+import { signAccessToken } from '../services/core/src/modules/auth';
 
 const root = '/api/v1/cinemas';
 const demoCinemaId = '00000000-0000-4000-8000-000000000401';
@@ -20,33 +20,24 @@ const demoRoomId = '00000000-0000-4000-8000-000000000501';
 const demoRoomPath = `/${demoCinemaId}/rooms/${demoRoomId}`;
 const layoutPath = (showtimeId: string) =>
   `/api/v1/showtimes/${showtimeId}/seat-layout`;
-const testToken = randomUUID();
 
 describe('Cinema administration access and documentation', () => {
-  it('leaves management disabled without an authorizer', async () => {
-    const response = await request(createApp()).get(root).expect(503);
-    expect(errorSchema.parse(response.body).error.code).toBe(
-      'CINEMAS_ACCESS_UNAVAILABLE',
-    );
+  it('requires a JWT for administration', async () => {
+    const response = await request(createApp()).get(root).expect(401);
+    expect(errorSchema.parse(response.body).error.code).toBe('UNAUTHORIZED');
   });
 
   it.each([undefined, randomUUID()])(
     'rejects missing or invalid credentials (%s)',
     async (token) => {
-      const app = createApp({
-        authorizeCinemas: createCinemasDevAccess(testToken),
-      });
+      const app = createApp();
       const call = request(app)
         .post(root)
         .send({ code: 'X', name: 'Rạp X', address: 'Hà Nội' });
       if (token) call.set('Authorization', `Bearer ${token}`);
 
-      const response = await call
-        .expect('WWW-Authenticate', 'Bearer')
-        .expect(401);
-      expect(errorSchema.parse(response.body).error.code).toBe(
-        'UNAUTHENTICATED',
-      );
+      const response = await call.expect(401);
+      expect(errorSchema.parse(response.body).error.code).toBe('UNAUTHORIZED');
     },
   );
 
@@ -75,6 +66,12 @@ describe('Cinema administration access and documentation', () => {
     expect(bookingLayout.security).toBeUndefined();
     expect(bookingLayout.responses['200']).toBeDefined();
     expect(bookingLayout.responses['400']).toBeDefined();
+    const paths = response.body.paths;
+    expect(paths['/api/v1/showtimes'].get.security).toBeUndefined();
+    expect(paths['/api/v1/admin/showtimes/{id}/prices'].put.security).toEqual([
+      { cinemasBearer: [] },
+    ]);
+    expect(paths['/api/v1/admin/combos'].post.responses['201']).toBeDefined();
   });
 
   it.each(['demo-showtime-01', 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA'])(
@@ -97,6 +94,7 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
   let admin: Knex | undefined;
   let database: Knex;
   let app: ReturnType<typeof createApp>;
+  let testToken: string;
 
   beforeAll(async () => {
     if (!databaseUrl)
@@ -124,10 +122,14 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
     await database.seed.run({ specific: '003_movies_demo.cjs' });
     await database.seed.run({ specific: '004_cinemas_demo.cjs' });
     await database.seed.run({ specific: '005_showtimes_reporting_demo.cjs' });
-    app = createApp({
-      database,
-      authorizeCinemas: createCinemasDevAccess(testToken),
-    });
+    app = createApp({ database });
+    testToken = (
+      await signAccessToken({
+        userId: randomUUID(),
+        role: 'admin',
+        cinemaIds: [],
+      })
+    ).accessToken;
   }, 20_000);
 
   afterAll(async () => {
@@ -549,6 +551,194 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       await expect(
         database('showtimes').insert(overlapping).returning('status'),
       ).resolves.toEqual([{ status: 'draft' }]);
+    });
+  });
+
+  describe('Week 2 scheduling with JWT and PostgreSQL', () => {
+    const path = '/api/v1/admin/showtimes';
+    const publicPath = '/api/v1/showtimes';
+    const combos = '/api/v1/admin/combos';
+    const movieId = '00000000-0000-4000-8000-000000000301';
+    const input = {
+      movieId,
+      roomId: demoRoomId,
+      format: '2D',
+      startsAtIso: '2040-01-01T19:30:00+07:00',
+    };
+    const prices = { standard: 75000, vip: 95000, couple: 190000 };
+    let core: ReturnType<typeof createApp>;
+    let manager: string, adminToken: string, other: string;
+    async function token(
+      role: 'admin' | 'manager' | 'customer',
+      cinemaIds: string[] = [],
+    ) {
+      return (
+        'Bearer ' +
+        (await signAccessToken({ userId: randomUUID(), role, cinemaIds }))
+          .accessToken
+      );
+    }
+    beforeAll(async () => {
+      core = createApp({ database });
+      adminToken = await token('admin');
+      manager = await token('manager', [demoCinemaId]);
+      other = await token('manager', [randomUUID()]);
+    });
+    function api(
+      method: 'post' | 'get' | 'patch' | 'put',
+      url: string,
+      auth = manager,
+    ) {
+      return request(core)[method](url).set('Authorization', auth);
+    }
+    it('restricts manager reads to assigned cinemas and reserves edits for admin', async () => {
+      await api('get', root)
+        .expect(200)
+        .expect((r) =>
+          expect(r.body.data.map((c: { id: string }) => c.id)).toEqual([
+            demoCinemaId,
+          ]),
+        );
+      await api('get', root + demoRoomPath, other).expect(404);
+      await api('patch', root + demoRoomPath)
+        .send({ name: 'X' })
+        .expect(403);
+      await api('get', root, await token('customer')).expect(403);
+      await api('get', root, adminToken).expect(200);
+    });
+    it('lists active movie choices with pagination', async () => {
+      await api('get', path + '/films?pageSize=1')
+        .expect(200)
+        .expect((r) => expect(r.body.data).toHaveLength(1));
+      await api('get', path + '/films?pageSize=101').expect(400);
+    });
+    it('refuses unauthorized, invalid, past or out-of-scope screenings', async () => {
+      await request(core).get(path).expect(401);
+      await api('post', path, other).send(input).expect(404);
+      await api('post', path)
+        .send({ ...input, endsAtIso: input.startsAtIso })
+        .expect(400);
+      await api('post', path)
+        .send({ ...input, startsAtIso: '2000-01-01T00:00:00Z' })
+        .expect(400);
+      await api('get', path + '?status=bogus').expect(400);
+    });
+    it('lets just one concurrent request reserve a time slot', async () => {
+      const data = { ...input, startsAtIso: '2040-01-03T12:00:00Z' };
+      const result = await Promise.all(
+        [1, 2].map(() => api('post', path).send(data)),
+      );
+      expect(result.map((r) => r.status).sort()).toEqual([201, 409]);
+    });
+    it('computes duration, rejects overlapping edits and permits cancellation of drafts', async () => {
+      const {
+        body: { data },
+      } = await api('post', path)
+        .send({ ...input, startsAtIso: '2040-01-04T12:00:00Z' })
+        .expect(201);
+      const url = path + '/' + data.id;
+      expect(data.endsAtIso).toBe('2040-01-04T13:38:00.000Z');
+      await api('post', path)
+        .send({ ...input, startsAtIso: '2040-01-04T15:00:00Z' })
+        .expect(201);
+      await api('patch', url)
+        .send({ startsAtIso: '2040-01-04T14:30:00Z' })
+        .expect(409);
+      await api('patch', url).send({ format: 'IMAX' }).expect(200);
+      await api('patch', url).send({ status: 'cancelled' }).expect(200);
+      await api('patch', url).send({ status: 'on_sale' }).expect(409);
+    });
+    it('publishes real UUIDs only after pricing and locks the opened schedule', async () => {
+      const {
+        body: { data },
+      } = await api('post', path).send(input).expect(201);
+      const url = path + '/' + data.id;
+      const sale = { status: 'on_sale' };
+      await api('patch', url, other).send(sale).expect(404);
+      await api('patch', url).send(sale).expect(409);
+      await api('put', url + '/prices')
+        .send(prices)
+        .expect(403);
+      await api('put', url + '/prices', adminToken)
+        .send({ ...prices, vip: -1 })
+        .expect(400);
+      await api('put', url + '/prices', adminToken)
+        .send(prices)
+        .expect(200);
+      await api('patch', url).send(sale).expect(200);
+      await api('patch', url).send({ format: '3D' }).expect(409);
+      await api('put', url + '/prices', adminToken)
+        .send(prices)
+        .expect(409);
+      await api('patch', url).send({ status: 'completed' }).expect(409);
+      const filters = {
+        date: '2040-01-01',
+        format: '2D',
+        movieId,
+        cinemaId: demoCinemaId,
+      };
+      const result = await request(core)
+        .get(publicPath)
+        .query({ ...filters, fromTime: '19:30', toTime: '20:00' })
+        .expect(200);
+      expect(result.body.data).toMatchObject([
+        { id: data.id, minPriceVnd: 75000, capacityAtSale: 10 },
+      ]);
+      await request(core)
+        .get(publicPath)
+        .query({ ...filters, toTime: '19:30' })
+        .expect(200)
+        .expect((r) => expect(r.body.data).toEqual([]));
+      await api('get', path, other)
+        .expect(200)
+        .expect((r) => expect(r.body.data).toEqual([]));
+      const seats = await request(core)
+        .get(publicPath + '/' + data.id + '/seats')
+        .expect(200);
+      expect(seats.body.data.seats).toContainEqual(
+        expect.objectContaining({ priceVnd: 190000, seatCount: 2 }),
+      );
+      const hold = await request(core)
+        .post(publicPath + '/' + data.id + '/holds')
+        .send({ seatIds: ['00000000-0000-4000-8000-000000000607'] })
+        .expect(201);
+      expect(hold.body.data.subtotalVnd).toBe(190000);
+    });
+    it('rejects inverted time windows and invalid days', async () => {
+      await request(core)
+        .get(publicPath + '?fromTime=21:00&toTime=12:00')
+        .expect(400);
+      await request(core)
+        .get(publicPath + '?date=2040-02-31')
+        .expect(400);
+    });
+    it('seeds combos once, prevents duplicates and hides inactive items', async () => {
+      const data = {
+        cinemaId: demoCinemaId,
+        code: 'TEST',
+        name: 'Bắp',
+        priceVnd: 50000,
+      };
+      const publicCombos = '/api/v1/combos?cinemaId=' + demoCinemaId;
+      for (let i = 0; i < 2; i++)
+        await database.seed.run({ specific: '007_combos.cjs' });
+      await request(core).get('/api/v1/combos').expect(400);
+      await api('post', combos).send(data).expect(403);
+      const result = await api('post', combos, adminToken)
+        .send(data)
+        .expect(201);
+      await api('post', combos, adminToken).send(data).expect(409);
+      const url = combos + '/' + result.body.data.id;
+      await api('patch', url, adminToken).send({ priceVnd: -1 }).expect(400);
+      await api('patch', url, adminToken).send({ isActive: false }).expect(200);
+      await request(core)
+        .get(publicCombos)
+        .expect(200)
+        .expect((r) => expect(r.body.data).toHaveLength(2));
+      await api('get', combos + '?cinemaId=' + demoCinemaId, adminToken)
+        .expect(200)
+        .expect((r) => expect(r.body.data).toHaveLength(3));
+      await api('get', combos, adminToken).expect(400);
     });
   });
 
