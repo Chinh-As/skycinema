@@ -94,7 +94,11 @@ export function ScheduleDialog({
         action.item?.id,
       ),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey });
+      await Promise.all([
+        client.invalidateQueries({ queryKey }),
+        client.invalidateQueries({ queryKey: ['showtimes'] }),
+        client.invalidateQueries({ queryKey: ['cinemas'] }),
+      ]);
       toast({ title: 'Đã lưu thay đổi', variant: 'success' });
       close(action.kind === 'showtimes' ? start.slice(0, 10) : undefined);
     },

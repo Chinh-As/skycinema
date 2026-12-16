@@ -21,7 +21,7 @@ export function ShowtimeButton({ showtime }: { showtime: Showtime }) {
     </>
   );
 
-  if (showtime.soldOut) {
+  if (showtime.soldOut || showtime.onlineBookingClosed) {
     return (
       <div
         aria-disabled="true"
@@ -29,7 +29,7 @@ export function ShowtimeButton({ showtime }: { showtime: Showtime }) {
       >
         {details}
         <span className="mt-1 w-fit rounded-md bg-locked px-2 py-0.5 text-xs font-semibold">
-          Hết chỗ
+          {showtime.onlineBookingClosed ? 'Ngừng bán online' : 'Hết chỗ'}
         </span>
       </div>
     );
