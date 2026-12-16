@@ -106,15 +106,28 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await page
     .getByLabel('Cụm rạp')
     .selectOption('00000000-0000-4000-8000-000000000401');
-  let offset = 30;
   let day = '';
-  do {
-    day = new Date(Date.now() + offset++ * 86400000).toISOString().slice(0, 10);
-    const feed = await page.request.get('/api/v1/showtimes?date=' + day);
+  // Public listings omit drafts left by interrupted runs.
+  for (let offset = 30; offset < 60; offset++) {
+    const candidate = new Date(Date.now() + offset * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    const listing = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === '/api/v1/admin/showtimes' &&
+        url.searchParams.get('date') === candidate
+      );
+    });
+    await page.getByLabel('Ngày chiếu').fill(candidate);
+    const feed = await listing;
     expect(feed.ok()).toBe(true);
-    if (!(await feed.json()).data.length) break;
-  } while (offset < 60);
-  await page.getByLabel('Ngày chiếu').fill(day);
+    if (!(await feed.json()).data.length) {
+      day = candidate;
+      break;
+    }
+  }
+  expect(day).not.toBe('');
   await page.getByRole('button', { name: 'Tạo suất chiếu' }).click();
   const dialog = page.getByRole('dialog');
   await dialog
@@ -124,9 +137,18 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
     .getByLabel('Phòng chiếu')
     .selectOption('00000000-0000-4000-8000-000000000501');
   await dialog.getByLabel('Giờ bắt đầu').fill(day + 'T19:30');
+  const created = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith('/api/v1/admin/showtimes'),
+  );
   await dialog.getByRole('button', { name: 'Lưu' }).click();
+  const { data: showtime } = await (await created).json();
   await expect(page.getByRole('button', { name: 'Đặt giá' })).toBeVisible();
   await page.getByRole('link', { name: 'Giá vé', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Giá vé', level: 1 }),
+  ).toBeVisible();
   await page.getByLabel('Ngày chiếu').fill(day);
   await page.getByRole('button', { name: 'Đặt giá' }).click();
   await dialog.getByLabel('Thường').fill('80000');
@@ -135,18 +157,26 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   await expect(dialog).toBeHidden();
   await page.getByRole('link', { name: 'Suất chiếu', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Suất chiếu', level: 1 }),
+  ).toBeVisible();
   await page.getByLabel('Ngày chiếu').fill(day);
   await page.getByRole('button', { name: 'Mở bán', exact: true }).click();
   await dialog.getByRole('button', { name: 'Xác nhận' }).click();
+  await expect(dialog).toBeHidden();
   await expect(
     page
-      .getByText('Đang mở bán', { exact: true })
-      .filter({ visible: true })
-      .first(),
-  ).toBeVisible();
+      .getByRole('article')
+      .filter({
+        has: page.locator('a[href="/showtimes/' + showtime.id + '/seats"]'),
+      }),
+  ).toContainText('Đang mở bán');
   const response = await page.request.get('/api/v1/showtimes?date=' + day);
+  expect(response.ok()).toBe(true);
   const { data } = await response.json();
-  expect(data[0].minPriceVnd).toBe(80000);
+  expect(data).toEqual([
+    expect.objectContaining({ id: showtime.id, minPriceVnd: 80000 }),
+  ]);
   const seats = await page.request.get(
     '/api/v1/showtimes/' + data[0].id + '/seats',
   );
