@@ -1,4 +1,4 @@
-import express, { type RequestHandler } from 'express';
+import express from 'express';
 import type { Knex } from 'knex';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -27,7 +27,9 @@ import {
   createDefaultSeatLayoutProvider,
   type SeatLayoutProvider,
 } from './modules/bookings/seat-layout-provider';
-import { createCinemasDevAccess } from './modules/cinemas/cinemas-access';
+import { createSchedulingRouter } from './modules/cinemas/scheduling.router';
+import { createCinemasRepository } from './modules/cinemas/cinemas.repository';
+import { cinemaShowtimeLayoutParamsSchema } from '@skycinema/contracts';
 import {
   createCinemasRouter,
   createShowtimeLayoutRouter,
@@ -39,7 +41,6 @@ import {
 
 export interface CreateAppOptions {
   database?: Knex;
-  authorizeCinemas?: RequestHandler;
   authRepository?: AuthRepository;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
@@ -47,9 +48,6 @@ export interface CreateAppOptions {
 
 export function createApp({
   database = db,
-  authorizeCinemas = createCinemasDevAccess(
-    env.NODE_ENV === 'development' ? env.CINEMAS_DEV_TOKEN : undefined,
-  ),
   authRepository,
   bookingsRepository,
   seatLayoutProvider,
@@ -120,16 +118,27 @@ export function createApp({
     '/api/v1/auth',
     createAuthRouter(authRepository ?? createKnexAuthRepository(database)),
   );
-  app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
+  app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use('/api/v1', createMoviesRouter(database));
   app.use('/api/v1/admin', createAdminMoviesRouter(database));
 
+  app.use('/api/v1', createSchedulingRouter(database));
   const resolvedBookingsRepository =
     bookingsRepository ?? new PgBookingsRepository(database);
-  const resolvedSeatLayoutProvider =
-    seatLayoutProvider ??
-    createDefaultSeatLayoutProvider(env.CINEMAS_API_BASE_URL);
+  const fallback = createDefaultSeatLayoutProvider(env.CINEMAS_API_BASE_URL);
+  const cinemas = createCinemasRepository(database);
+  const resolvedSeatLayoutProvider: SeatLayoutProvider = seatLayoutProvider ?? {
+    async getShowtimeLayout(showtimeId) {
+      if (
+        env.CINEMAS_API_BASE_URL ||
+        !cinemaShowtimeLayoutParamsSchema.safeParse({ showtimeId }).success
+      )
+        return fallback.getShowtimeLayout(showtimeId);
+      const layout = await cinemas.getShowtimeSeatLayout(showtimeId);
+      return layout ? { layout, source: 'cinemas_api' } : null;
+    },
+  };
   const bookingsService = new BookingsService(
     resolvedBookingsRepository,
     resolvedSeatLayoutProvider,

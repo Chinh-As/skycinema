@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { comboListSchema, cinemaParamsSchema } from '@skycinema/contracts';
+import { apiGet } from '@/lib/api';
+import { allOptions } from '@/features/cinemas/api/scheduling-api';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -211,12 +214,37 @@ export default function CheckoutPage() {
     retry: false,
   });
 
-  const [combos, setCombos] = useState<ComboItem[]>(() =>
+  const realHold =
+    !!liveHoldHandoff &&
+    !liveHoldHandoff.showtimeId.startsWith('demo-showtime-');
+  const cinemaId = liveHoldHandoff?.cinemaId;
+  const catalog = useQuery({
+    queryKey: ['checkout-combos', cinemaId],
+    enabled: realHold,
+    retry: false,
+    queryFn: async () => {
+      const scope = cinemaParamsSchema.parse({ cinemaId });
+      return allOptions(async (page) =>
+        comboListSchema.parse(
+          await apiGet(
+            '/combos?cinemaId=' + scope.cinemaId + '&pageSize=100&page=' + page,
+          ),
+        ),
+      );
+    },
+  });
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [previewCombos, setCombos] = useState<ComboItem[]>(() =>
     DEMO_COMBOS.map((c, index) => ({
       ...c,
       quantity: index === 0 ? 1 : 0,
     })),
   );
+  const combos: ComboItem[] = realHold
+    ? (catalog.data ?? [])
+        .filter((item) => item.cinemaId === cinemaId && item.isActive)
+        .map((item) => ({ ...item, quantity: quantities[item.id] ?? 0 }))
+    : previewCombos;
   const [remainingSeconds, setRemainingSeconds] = useState<number>(225);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -279,6 +307,13 @@ export default function CheckoutPage() {
   }, [bookingQuery.data, liveHoldHandoff]);
 
   const updateComboQuantity = (comboId: string, delta: number) => {
+    if (realHold) {
+      setQuantities((prev) => ({
+        ...prev,
+        [comboId]: Math.min(10, Math.max(0, (prev[comboId] ?? 0) + delta)),
+      }));
+      return;
+    }
     setCombos((prev) =>
       prev.map((item) =>
         item.id === comboId
@@ -309,6 +344,16 @@ export default function CheckoutPage() {
     }
 
     if (isSubmitting) return;
+    if (realHold && (catalog.isPending || catalog.isError)) return;
+    if (
+      realHold &&
+      (selectedCombos.length > 20 || totalVnd < 1 || totalVnd > 2147483647)
+    ) {
+      setSubmitError(
+        'Đơn vượt giới hạn thanh toán. Vui lòng kiểm tra số lượng combo.',
+      );
+      return;
+    }
     setIsSubmitting(true);
     setSubmitError(null);
 
@@ -535,6 +580,24 @@ export default function CheckoutPage() {
                 </span>
               </div>
 
+              {realHold && catalog.isPending && (
+                <p role="status">Đang tải combo của rạp…</p>
+              )}
+              {realHold && catalog.isError && (
+                <div role="alert">
+                  Không tải được combo của rạp.{' '}
+                  <Button
+                    type="button"
+                    variant="link"
+                    onClick={() => void catalog.refetch()}
+                  >
+                    Thử lại
+                  </Button>
+                </div>
+              )}
+              {realHold && catalog.isSuccess && !combos.length && (
+                <p>Rạp chưa có combo đang bán.</p>
+              )}
               <ul className="m-0 list-none divide-y divide-border p-0">
                 {combos.map((combo, index) => (
                   <li
@@ -774,7 +837,11 @@ export default function CheckoutPage() {
                   type="submit"
                   form="checkout-recipient-form"
                   loading={isSubmitting}
-                  disabled={isExpired || isSubmitting}
+                  disabled={
+                    isExpired ||
+                    isSubmitting ||
+                    (realHold && (catalog.isPending || catalog.isError))
+                  }
                   className="w-full"
                 >
                   <span>

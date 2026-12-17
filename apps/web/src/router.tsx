@@ -207,6 +207,33 @@ export const routes: RouteObject[] = [
         }),
         children: [
           {
+            path: 'showtimes',
+            handle: { title: 'Suất chiếu' },
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/scheduling-page')
+              ).default,
+            }),
+          },
+          {
+            path: 'pricing',
+            handle: { title: 'Giá vé' },
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/scheduling-page')
+              ).default,
+            }),
+          },
+          {
+            path: 'combos',
+            handle: { title: 'Combo' },
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/scheduling-page')
+              ).default,
+            }),
+          },
+          {
             path: 'cinemas',
             handle: { title: 'Rạp' } satisfies RouteHandle,
             lazy: async () => ({

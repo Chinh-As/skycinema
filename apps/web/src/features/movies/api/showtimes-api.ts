@@ -1,8 +1,8 @@
-import { mockResponse } from '../../../lib/mock-response';
-import { CINEMAS } from '../../../mocks/cinemas';
-import { DEMO_TODAY, demoDates } from '../../../mocks/demo-clock';
+import { scheduleListSchema, type ScheduleItem } from '@skycinema/contracts';
+import { apiGet } from '@/lib/api';
+import { formatTime, toDateKey } from '@/lib/format';
+import { allOptions } from '../../cinemas/api/scheduling-api';
 import { MOVIES } from '../../../mocks/movies';
-import { SHOWTIMES } from '../../../mocks/showtimes';
 import { timeSlotOfHour, type TimeSlot } from '../movie-filters';
 import type { Cinema, ShowtimeFormat, ShowtimeWithMovie } from '../types';
 
@@ -15,51 +15,81 @@ export type ShowtimeListParams = {
   fromDate?: string;
 };
 
-function listCinemas(): Promise<Cinema[]> {
-  return mockResponse(() => [...CINEMAS]);
+// The existing movie detail routes still use the IDs from the matching 003 seed.
+function detailId(id: string) {
+  const seed = /^00000000-0000-4000-8000-0000000003(\d\d)$/.exec(id);
+  const alias = seed && 'demo-movie-' + seed[1];
+  return MOVIES.find((movie) => movie.id === alias)?.id ?? id;
 }
-
-function listDates(): Promise<string[]> {
-  return mockResponse(() => demoDates(), 0);
+let pending: Promise<ScheduleItem[]> | undefined;
+function load() {
+  pending ??= allOptions(async (page) =>
+    scheduleListSchema.parse(
+      await apiGet('/showtimes?pageSize=100&page=' + page),
+    ),
+  ).finally(() => {
+    pending = undefined;
+  });
+  return pending;
 }
-
-function list({
+async function listCinemas(): Promise<Cinema[]> {
+  const rows = await load();
+  return [
+    ...new Map(
+      rows.map((row) => [
+        row.cinemaId,
+        { id: row.cinemaId, name: row.cinemaName },
+      ]),
+    ).values(),
+  ];
+}
+async function listDates(): Promise<string[]> {
+  return [...new Set((await load()).map((row) => toDateKey(row.startsAtIso)))];
+}
+async function list({
   cinemaId,
   movieId,
   date,
   format,
   timeSlot,
-  fromDate = DEMO_TODAY,
+  fromDate,
 }: ShowtimeListParams): Promise<ShowtimeWithMovie[]> {
-  return mockResponse(() => {
-    const movies = new Map(MOVIES.map((movie) => [movie.id, movie]));
-    return SHOWTIMES.filter(
-      (showtime) =>
-        (!cinemaId || showtime.cinemaId === cinemaId) &&
-        (!movieId || showtime.movieId === movieId) &&
-        (!date || showtime.startsAt.slice(0, 10) === date) &&
-        (!format || showtime.format === format) &&
-        (!timeSlot ||
-          timeSlotOfHour(Number(showtime.startsAt.slice(11, 13))) ===
-            timeSlot) &&
-        showtime.startsAt.slice(0, 10) >= fromDate,
-    ).flatMap((showtime) => {
-      const movie = movies.get(showtime.movieId);
-      if (!movie || movie.status !== 'active') return [];
-      return [
-        {
-          ...showtime,
-          movie: {
-            id: movie.id,
-            title: movie.title,
-            ageRating: movie.ageRating,
-            durationMinutes: movie.durationMinutes,
-            posterUrl: movie.posterUrl,
-          },
-        },
-      ];
+  const result: ShowtimeWithMovie[] = [];
+  for (const row of await load()) {
+    const day = toDateKey(row.startsAtIso);
+    const id = detailId(row.movieId);
+    if (
+      row.minPriceVnd === null ||
+      (movieId && movieId !== id && movieId !== row.movieId) ||
+      (cinemaId && cinemaId !== row.cinemaId) ||
+      (date && date !== day) ||
+      (fromDate && day < fromDate) ||
+      (format && format !== row.format) ||
+      (timeSlot &&
+        timeSlotOfHour(Number(formatTime(row.startsAtIso).slice(0, 2))) !==
+          timeSlot)
+    )
+      continue;
+    result.push({
+      id: row.id,
+      cinemaId: row.cinemaId,
+      movieId: id,
+      roomName: row.roomName,
+      format: row.format,
+      startsAt: row.startsAtIso,
+      priceFrom: row.minPriceVnd,
+      soldOut: false,
+      onlineBookingClosed: row.onlineBookingClosed,
+      movie: {
+        id,
+        title: row.movieTitle,
+        ageRating: row.ageRating,
+        durationMinutes: row.durationMinutes,
+        posterUrl:
+          row.posterUrl ?? MOVIES.find((m) => m.id === id)?.posterUrl ?? null,
+      },
     });
-  });
+  }
+  return result;
 }
-
 export const showtimesApi = { list, listCinemas, listDates };

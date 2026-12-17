@@ -1,114 +1,42 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { Outlet, useNavigate, useOutletContext } from 'react-router-dom';
-import { Button } from '../../../components/ui/button';
-import { Field } from '../../../components/ui/field';
-import { Input } from '../../../components/ui/input';
+import {
+  Navigate,
+  Outlet,
+  useLocation,
+  useOutletContext,
+} from 'react-router-dom';
+import { useAuth } from '../../auth/auth-context';
+import { EmptyState } from '../../../components/ui/empty-state';
 import { createCoreCinemaApi, type CinemaAdminApi } from '../api/cinemas-api';
-import { previewCinemaApi } from '../api/cinemas-preview';
+import { createSchedulingApi } from '../api/scheduling-api';
 
 type CinemaAdminContext = {
   api: CinemaAdminApi;
-  sampleData: boolean;
-  queryKey: readonly ['admin', 'cinemas', number];
+  schedule: ReturnType<typeof createSchedulingApi>;
+  isAdmin: boolean;
+  queryKey: readonly string[];
 };
-
-type CoreSession = { api: CinemaAdminApi; id: number };
-let currentCoreSession: CoreSession | null = null;
-let nextSessionId = 1;
-
 export function useCinemaAdmin() {
   return useOutletContext<CinemaAdminContext>();
 }
 
 export default function CinemaAdminLayout() {
-  const [session, setSession] = useState(currentCoreSession);
-  const [connecting, setConnecting] = useState(false);
-  const [error, setError] = useState<string>();
-  const tokenInput = useRef<HTMLInputElement>(null);
-  const navigate = useNavigate();
-
-  function changeSession(value: CoreSession | null) {
-    currentCoreSession = value;
-    setSession(value);
-    setError(undefined);
-    void navigate('/admin/cinemas');
-  }
-
-  async function connect(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const token = tokenInput.current?.value.trim() ?? '';
-    if (!token) {
-      setError('Nhập token quản trị Core.');
-      return;
-    }
-    setError(undefined);
-    setConnecting(true);
-    const api = createCoreCinemaApi(token);
-    try {
-      await api.listCinemas(1);
-      if (!tokenInput.current) return;
-      tokenInput.current.value = '';
-      changeSession({ api, id: nextSessionId++ });
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Không thể kết nối Core.',
-      );
-    } finally {
-      setConnecting(false);
-    }
-  }
-
+  const { user, accessToken } = useAuth();
+  const { pathname, search } = useLocation();
+  if (!accessToken || !user)
+    return (
+      <Navigate
+        replace
+        to={'/login?returnTo=' + encodeURIComponent(pathname + search)}
+      />
+    );
+  const isAdmin = user.role === 'admin';
+  if (!isAdmin && (user.role !== 'manager' || /\/combos\/?$/.test(pathname)))
+    return <EmptyState title="Bạn không có quyền truy cập trang này" />;
   const context: CinemaAdminContext = {
-    api: session?.api ?? previewCinemaApi,
-    sampleData: session === null,
-    queryKey: ['admin', 'cinemas', session?.id ?? 0],
+    api: createCoreCinemaApi(accessToken),
+    schedule: createSchedulingApi(accessToken),
+    isAdmin,
+    queryKey: ['admin', 'cinemas', user.id, user.role, ...user.cinemaIds],
   };
-
-  return (
-    <div className="grid min-w-0 gap-6">
-      <Outlet context={context} />
-      {import.meta.env.DEV && (
-        <details className="rounded-panel border border-border bg-card p-4 shadow-panel">
-          <summary className="cursor-pointer font-semibold">
-            Nguồn dữ liệu · {session ? 'Core' : 'Xem trước'}
-          </summary>
-          {session ? (
-            <Button
-              type="button"
-              variant="secondary"
-              className="mt-3"
-              onClick={() => changeSession(null)}
-            >
-              Chuyển sang dữ liệu mẫu
-            </Button>
-          ) : (
-            <form
-              className="mt-3 grid max-w-sm gap-3"
-              onSubmit={connect}
-              noValidate
-            >
-              <Field label="Token quản trị Core" error={error} required>
-                {(control) => (
-                  <Input
-                    {...control}
-                    ref={tokenInput}
-                    type="password"
-                    autoComplete="off"
-                    required
-                  />
-                )}
-              </Field>
-              <Button
-                type="submit"
-                className="justify-self-start"
-                loading={connecting}
-              >
-                Kết nối Core
-              </Button>
-            </form>
-          )}
-        </details>
-      )}
-    </div>
-  );
+  return <Outlet context={context} />;
 }
