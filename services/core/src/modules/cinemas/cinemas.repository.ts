@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { MAX_CINEMA_UNIT_PRICE } from '@skycinema/contracts';
 import type {
   Cinema,
   CinemaRoom,
@@ -121,6 +122,23 @@ const readSnapshot = {
   readOnly: true,
 } as const;
 
+export class CinemaInUse extends Error {}
+
+// Opening sales locks the same room and cinema FOR SHARE. Check after acquiring
+// the exclusive lock so concurrent opening and deactivation cannot both commit.
+async function checkDeactivation(trx: Knex, cinemaId: string, roomId?: string) {
+  const target = roomId
+    ? trx('rooms').where({ id: roomId, cinema_id: cinemaId })
+    : trx('cinemas').where({ id: cinemaId });
+  if (!(await target.forUpdate().first('id'))) return;
+  const active = trx('showtimes as s')
+    .join('rooms as r', 's.room_id', 'r.id')
+    .where('r.cinema_id', cinemaId)
+    .whereIn('s.status', ['on_sale', 'started']);
+  if (roomId) active.where('s.room_id', roomId);
+  if (await active.first('s.id')) throw new CinemaInUse();
+}
+
 export function createCinemasRepository(db: Knex) {
   const cinema = (database: Knex, cinemaId: string) =>
     database<CinemaRow>('cinemas').where({ id: cinemaId });
@@ -128,11 +146,12 @@ export function createCinemasRepository(db: Knex) {
     database<RoomRow>('rooms').where({ cinema_id: cinemaId });
 
   return {
-    listCinemas(query: CinemasListQuery) {
-      return db.transaction(
-        (trx) => listPage(trx<CinemaRow>('cinemas'), query, cinemaDto),
-        readSnapshot,
-      );
+    listCinemas(query: CinemasListQuery, ids?: string[]) {
+      return db.transaction((trx) => {
+        const rows = trx<CinemaRow>('cinemas');
+        if (ids) rows.whereIn('id', ids);
+        return listPage(rows, query, cinemaDto);
+      }, readSnapshot);
     },
     async getCinema(cinemaId: string) {
       const row = await cinema(db, cinemaId).first();
@@ -145,10 +164,13 @@ export function createCinemasRepository(db: Knex) {
       return cinemaDto(row);
     },
     async updateCinema(cinemaId: string, input: UpdateCinema) {
-      const [row] = await cinema(db, cinemaId)
-        .update({ ...databaseFields(input), updated_at: db.fn.now() })
-        .returning('*');
-      return row && cinemaDto(row);
+      return db.transaction(async (trx) => {
+        if (input.isActive === false) await checkDeactivation(trx, cinemaId);
+        const [row] = await cinema(trx, cinemaId)
+          .update({ ...databaseFields(input), updated_at: db.fn.now() })
+          .returning('*');
+        return row && cinemaDto(row);
+      });
     },
     listRooms(cinemaId: string, query: CinemasListQuery) {
       return db.transaction(async (trx) => {
@@ -175,11 +197,15 @@ export function createCinemasRepository(db: Knex) {
       roomId: string,
       input: UpdateCinemaRoom,
     ) {
-      const [row] = await rooms(db, cinemaId)
-        .where({ id: roomId })
-        .update({ ...databaseFields(input), updated_at: db.fn.now() })
-        .returning('*');
-      return row && roomDto(row);
+      return db.transaction(async (trx) => {
+        if (input.isActive === false)
+          await checkDeactivation(trx, cinemaId, roomId);
+        const [row] = await rooms(trx, cinemaId)
+          .where({ id: roomId })
+          .update({ ...databaseFields(input), updated_at: db.fn.now() })
+          .returning('*');
+        return row && roomDto(row);
+      });
     },
     getRoomSeats(
       cinemaId: string,
@@ -240,7 +266,12 @@ export function createCinemasRepository(db: Knex) {
         const seats: CinemaShowtimeLayout['seats'] = [];
         for (const seat of physicalSeats) {
           const priceVnd = priceByType.get(seat.seat_type);
-          if (priceVnd === undefined) return undefined;
+          if (
+            priceVnd === undefined ||
+            priceVnd < 1 ||
+            priceVnd > MAX_CINEMA_UNIT_PRICE
+          )
+            return undefined;
           seats.push({ ...seatDto(seat), priceVnd });
         }
         if (seats.length === 0) return undefined;

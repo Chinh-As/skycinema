@@ -235,6 +235,8 @@ export default function ShowtimesPage() {
       );
     }
 
+    if (dates.data?.length === 0)
+      return <EmptyState title="Chưa có suất chiếu mở bán" />;
     if (!showtimes.data || !cinemas.data) return <ListSkeleton />;
 
     if (showtimes.data.length === 0) {

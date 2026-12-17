@@ -1,0 +1,408 @@
+import type { Knex } from 'knex';
+import {
+  MOVIE_SUGGESTION_LIMIT,
+  TIME_SLOT_HOURS,
+  type AdminGenreDto,
+  type AdminMovieDto,
+  type AdminMovieListQuery,
+  type GenreDto,
+  type MovieDto,
+  type MovieInput,
+  type MovieListQuery,
+  type MovieUpdate,
+} from '@skycinema/contracts';
+import {
+  escapeLike,
+  MovieError,
+  ORDER_BY,
+  resolveSort,
+  slugify,
+  TODAY_VN,
+  VN_TIME_ZONE,
+} from './movies.helpers';
+
+interface MovieRow {
+  id: string;
+  title: string;
+  original_title: string | null;
+  description: string;
+  duration_minutes: number;
+  release_date: string;
+  age_rating: MovieDto['ageRating'];
+  status: MovieDto['status'];
+  release_state: MovieDto['releaseState'];
+  poster_url: string | null;
+  backdrop_url: string | null;
+  trailer_url: string | null;
+  director: string | null;
+  cast_members: string | null;
+  featured_rank: number | null;
+  created_at: Date;
+  updated_at: Date;
+  showtime_count?: string | number;
+}
+
+const MOVIE_COLUMNS: Record<keyof MovieInput, string> = {
+  title: 'title',
+  originalTitle: 'original_title',
+  description: 'description',
+  durationMinutes: 'duration_minutes',
+  releaseDate: 'release_date',
+  ageRating: 'age_rating',
+  status: 'status',
+  genreIds: '',
+  director: 'director',
+  cast: 'cast_members',
+  posterUrl: 'poster_url',
+  backdropUrl: 'backdrop_url',
+  trailerUrl: 'trailer_url',
+  featuredRank: 'featured_rank',
+};
+
+function selectMovies(db: Knex) {
+  return db('movies as m').select(
+    'm.*',
+    db.raw(`to_char(m.release_date, 'YYYY-MM-DD') as release_date`),
+    db.raw(
+      `CASE WHEN m.release_date <= ${TODAY_VN} THEN 'now-showing' ELSE 'coming-soon' END as release_state`,
+    ),
+  );
+}
+
+function whereSearch(query: Knex.QueryBuilder, q: string | undefined) {
+  if (!q) return;
+  query.whereRaw(
+    `m.search_text LIKE '%' || lower(immutable_unaccent(?)) || '%'`,
+    [escapeLike(q)],
+  );
+}
+
+function whereGenre(db: Knex, query: Knex.QueryBuilder, genreId?: string) {
+  if (!genreId) return;
+  query.whereExists(
+    db('movie_genres as mg')
+      .select(db.raw('1'))
+      .whereRaw('mg.movie_id = m.id')
+      .andWhere('mg.genre_id', genreId),
+  );
+}
+
+function whereShowing(
+  db: Knex,
+  query: Knex.QueryBuilder,
+  filters: MovieListQuery,
+) {
+  const { cinemaId, date, format, timeSlot } = filters;
+  if (!cinemaId && !date && !format && !timeSlot) return;
+  const local = `(s.starts_at AT TIME ZONE '${VN_TIME_ZONE}')`;
+  const showtimes = db('showtimes as s')
+    .join('rooms as r', 'r.id', 's.room_id')
+    .select(db.raw('1'))
+    .whereRaw('s.movie_id = m.id')
+    .andWhere('s.status', 'on_sale')
+    .andWhere('s.starts_at', '>', db.fn.now());
+  if (cinemaId) showtimes.andWhere('r.cinema_id', cinemaId);
+  if (date) showtimes.andWhereRaw(`${local}::date = ?::date`, [date]);
+  if (format) showtimes.andWhere('s.format', format);
+  if (timeSlot) {
+    const [from, to] = TIME_SLOT_HOURS[timeSlot];
+    showtimes.andWhereRaw(`extract(hour from ${local}) >= ?`, [from]);
+    showtimes.andWhereRaw(`extract(hour from ${local}) < ?`, [to]);
+  }
+  query.whereExists(showtimes);
+}
+
+async function loadGenres(db: Knex, movieIds: string[]) {
+  const byMovie = new Map<string, GenreDto[]>();
+  if (movieIds.length === 0) return byMovie;
+  const rows = await db('movie_genres as mg')
+    .join('genres as g', 'g.id', 'mg.genre_id')
+    .whereIn('mg.movie_id', movieIds)
+    .orderBy('g.name')
+    .select<{ movie_id: string; id: string; name: string; slug: string }[]>(
+      'mg.movie_id',
+      'g.id',
+      'g.name',
+      'g.slug',
+    );
+  for (const { movie_id, ...genre } of rows) {
+    byMovie.set(movie_id, [...(byMovie.get(movie_id) ?? []), genre]);
+  }
+  return byMovie;
+}
+
+function toMovie(row: MovieRow, genres: GenreDto[]): MovieDto {
+  return {
+    id: row.id,
+    title: row.title,
+    originalTitle: row.original_title,
+    description: row.description,
+    durationMinutes: row.duration_minutes,
+    releaseDate: row.release_date,
+    ageRating: row.age_rating,
+    status: row.status,
+    releaseState: row.release_state,
+    posterUrl: row.poster_url,
+    backdropUrl: row.backdrop_url,
+    trailerUrl: row.trailer_url,
+    director: row.director,
+    cast: row.cast_members,
+    featuredRank: row.featured_rank,
+    genres,
+  };
+}
+
+function toAdminMovie(row: MovieRow, genres: GenreDto[]): AdminMovieDto {
+  return {
+    ...toMovie(row, genres),
+    showtimeCount: Number(row.showtime_count ?? 0),
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  };
+}
+
+async function withGenres<T>(
+  db: Knex,
+  rows: MovieRow[],
+  toDto: (row: MovieRow, genres: GenreDto[]) => T,
+) {
+  const genres = await loadGenres(
+    db,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => toDto(row, genres.get(row.id) ?? []));
+}
+
+async function paginate(
+  query: Knex.QueryBuilder,
+  page: number,
+  pageSize: number,
+) {
+  const count = await query
+    .clone()
+    .clearSelect()
+    .clearOrder()
+    .count<{ total: string }[]>({ total: '*' });
+  const rows: MovieRow[] = await query
+    .offset((page - 1) * pageSize)
+    .limit(pageSize);
+  return {
+    rows,
+    pagination: { page, pageSize, total: Number(count[0].total) },
+  };
+}
+
+function toColumns(input: MovieUpdate) {
+  const row: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input)) {
+    const column = MOVIE_COLUMNS[key as keyof MovieInput];
+    if (column) row[column] = value;
+  }
+  return row;
+}
+
+async function assertGenresExist(trx: Knex, genreIds: string[]) {
+  const [{ total }] = await trx('genres')
+    .whereIn('id', genreIds)
+    .count<{ total: string }[]>({ total: '*' });
+  if (Number(total) !== genreIds.length) {
+    throw new MovieError(400, 'GENRE_NOT_FOUND', 'Có thể loại không tồn tại');
+  }
+}
+
+async function replaceGenres(trx: Knex, movieId: string, genreIds: string[]) {
+  await assertGenresExist(trx, genreIds);
+  await trx('movie_genres').where({ movie_id: movieId }).delete();
+  await trx('movie_genres').insert(
+    genreIds.map((genreId) => ({ movie_id: movieId, genre_id: genreId })),
+  );
+}
+
+function showtimeCount(db: Knex) {
+  return db('showtimes as s')
+    .count('*')
+    .whereRaw('s.movie_id = m.id')
+    .as('showtime_count');
+}
+
+export function createMoviesRepository(db: Knex) {
+  async function getAdminMovie(movieId: string, database: Knex = db) {
+    const row: MovieRow | undefined = await selectMovies(database)
+      .select(showtimeCount(database))
+      .where('m.id', movieId)
+      .first();
+    if (!row)
+      throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
+    const [movie] = await withGenres(database, [row], toAdminMovie);
+    return movie;
+  }
+
+  return {
+    async listPublic(query: MovieListQuery) {
+      const base = selectMovies(db).where('m.status', 'active');
+      base.whereRaw(
+        query.releaseState === 'now-showing'
+          ? `m.release_date <= ${TODAY_VN}`
+          : `m.release_date > ${TODAY_VN}`,
+      );
+      whereSearch(base, query.q);
+      whereGenre(db, base, query.genreId);
+      whereShowing(db, base, query);
+      base.orderByRaw(`${ORDER_BY[resolveSort(query)]}, m.id ASC`);
+      const { rows, pagination } = await paginate(
+        base,
+        query.page,
+        query.pageSize,
+      );
+      return { data: await withGenres(db, rows, toMovie), pagination };
+    },
+
+    async listFeatured() {
+      const rows: MovieRow[] = await selectMovies(db)
+        .where('m.status', 'active')
+        .whereNotNull('m.featured_rank')
+        .orderByRaw(`${ORDER_BY.featured}, m.id ASC`);
+      return { data: await withGenres(db, rows, toMovie) };
+    },
+
+    async suggest(q: string) {
+      const rows: MovieRow[] = await selectMovies(db)
+        .where('m.status', 'active')
+        .modify((query) => whereSearch(query, q))
+        .orderByRaw(
+          `m.search_text LIKE lower(immutable_unaccent(?)) || '%' DESC, m.title ASC`,
+          [escapeLike(q)],
+        )
+        .limit(MOVIE_SUGGESTION_LIMIT);
+      return { data: await withGenres(db, rows, toMovie) };
+    },
+
+    async getPublic(movieId: string) {
+      const row: MovieRow | undefined = await selectMovies(db)
+        .where({ 'm.id': movieId, 'm.status': 'active' })
+        .first();
+      if (!row)
+        throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
+      const [movie] = await withGenres(db, [row], toMovie);
+      return movie;
+    },
+
+    async listGenres() {
+      const data: GenreDto[] = await db('genres')
+        .select('id', 'name', 'slug')
+        .orderBy('name');
+      return { data };
+    },
+
+    async listAdmin(query: AdminMovieListQuery) {
+      const base = selectMovies(db).select(showtimeCount(db));
+      whereSearch(base, query.q);
+      whereGenre(db, base, query.genreId);
+      if (query.status) base.where('m.status', query.status);
+      base.orderBy([
+        { column: 'm.created_at', order: 'desc' },
+        { column: 'm.id', order: 'asc' },
+      ]);
+      const { rows, pagination } = await paginate(
+        base,
+        query.page,
+        query.pageSize,
+      );
+      return { data: await withGenres(db, rows, toAdminMovie), pagination };
+    },
+
+    getAdmin: (movieId: string) => getAdminMovie(movieId),
+
+    create(input: MovieInput) {
+      return db.transaction(async (trx) => {
+        const [{ id }] = await trx('movies')
+          .insert(toColumns(input))
+          .returning('id');
+        await replaceGenres(trx, id, input.genreIds);
+        return getAdminMovie(id, trx);
+      });
+    },
+
+    update(movieId: string, input: MovieUpdate) {
+      return db.transaction(async (trx) => {
+        const updated = await trx('movies')
+          .where({ id: movieId })
+          .update({ ...toColumns(input), updated_at: trx.fn.now() });
+        if (updated === 0) {
+          throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
+        }
+        if (input.genreIds) await replaceGenres(trx, movieId, input.genreIds);
+        return getAdminMovie(movieId, trx);
+      });
+    },
+
+    async remove(movieId: string) {
+      const movie = await getAdminMovie(movieId);
+      if (movie.showtimeCount > 0) {
+        throw new MovieError(
+          409,
+          'MOVIE_HAS_SHOWTIMES',
+          'Phim đã có suất chiếu nên không xóa được. Hãy chuyển sang "Ngừng hoạt động".',
+          { showtimeCount: movie.showtimeCount },
+        );
+      }
+      await db('movies').where({ id: movieId }).delete();
+    },
+
+    async listAdminGenres() {
+      const data: AdminGenreDto[] = (
+        await db('genres as g')
+          .leftJoin('movie_genres as mg', 'mg.genre_id', 'g.id')
+          .groupBy('g.id')
+          .orderBy('g.name')
+          .select(
+            'g.id',
+            'g.name',
+            'g.slug',
+            db.raw('count(mg.movie_id) as "movieCount"'),
+          )
+      ).map((row) => ({ ...row, movieCount: Number(row.movieCount) }));
+      return { data };
+    },
+
+    async createGenre(name: string) {
+      const [genre] = await db('genres')
+        .insert({ name, slug: slugify(name) })
+        .returning(['id', 'name', 'slug']);
+      return { ...genre, movieCount: 0 } as AdminGenreDto;
+    },
+
+    async renameGenre(genreId: string, name: string) {
+      const [genre] = await db('genres')
+        .where({ id: genreId })
+        .update({ name, slug: slugify(name), updated_at: db.fn.now() })
+        .returning(['id', 'name', 'slug']);
+      if (!genre)
+        throw new MovieError(404, 'GENRE_NOT_FOUND', 'Không tìm thấy thể loại');
+      const [{ total }] = await db('movie_genres')
+        .where({ genre_id: genreId })
+        .count<{ total: string }[]>({ total: '*' });
+      return { ...genre, movieCount: Number(total) } as AdminGenreDto;
+    },
+
+    async removeGenre(genreId: string) {
+      const genre = await db('genres').where({ id: genreId }).first('id');
+      if (!genre)
+        throw new MovieError(404, 'GENRE_NOT_FOUND', 'Không tìm thấy thể loại');
+      const [{ total }] = await db('movie_genres')
+        .where({ genre_id: genreId })
+        .count<{ total: string }[]>({ total: '*' });
+      if (Number(total) > 0) {
+        throw new MovieError(
+          409,
+          'GENRE_IN_USE',
+          `Thể loại đang có ${total} phim nên không xóa được`,
+          { movieCount: Number(total) },
+        );
+      }
+      await db('genres').where({ id: genreId }).delete();
+    },
+  };
+}
+
+export type MoviesRepository = ReturnType<typeof createMoviesRepository>;

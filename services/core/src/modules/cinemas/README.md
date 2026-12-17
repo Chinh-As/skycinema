@@ -5,13 +5,10 @@ Backend cho cụm rạp, phòng chiếu, sơ đồ ghế vật lý và dữ li�
 ## Chạy local
 
 1. Khởi động PostgreSQL Core, ví dụ `docker compose up -d core-db`.
-2. Tạo `services/core/.env` từ mẫu nếu chưa có. Để thử API qua Swagger hoặc HTTP, đặt `NODE_ENV=development` và tạo giá trị riêng cho `CINEMAS_DEV_TOKEN` bằng `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
-3. Từ thư mục gốc chạy `npm run db:migrate -w @skycinema/core`, `npm run db:seed -w @skycinema/core`, rồi `npm run dev -w @skycinema/core`.
-4. Mở Swagger tại `http://localhost:3001/docs`. Chọn **Authorize** rồi nhập token local, hoặc gửi header `Authorization: Bearer <token local>`.
+2. Tạo `services/core/.env` từ mẫu nếu chưa có. Tại gốc repo chạy `npm run db:migrate -w @skycinema/core`, `npm run db:seed -w @skycinema/core`, rồi `npm run dev -w @skycinema/core`.
+3. Tại http://localhost:3001/docs gọi `POST /api/v1/auth/login` bằng [tài khoản demo](../auth/README.md). Dán `data.accessToken` vào **Authorize → cinemasBearer**. Admin có quyền ghi toàn bộ. Manager chỉ đọc rạp, phòng, giá và quản lý suất tại các rạp thuộc `cinemaIds`. Chỉ admin sửa bảng giá và quản lý combo. Truy cập sai vai trò trả 403, tài nguyên ngoài phạm vi trả 404.
 
-Token này chỉ dùng để thử quản trị khi Core chạy chế độ development. Core mặc định trả 503 cho nhóm route này ở production. Khi ghép mô-đun tài khoản, hãy truyền middleware phân quyền quản trị vào `createApp({ authorizeCinemas })` và kiểm tra phạm vi rạp cho các thao tác được giao cho manager trước khi mở endpoint.
-
-## API tuần 1
+## Rạp và phòng
 
 Các đường dẫn tương đối với `/api/v1/cinemas`.
 
@@ -34,15 +31,52 @@ API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, t�
 http://localhost:3001/api/v1/showtimes/00000000-0000-4000-8000-000000000704/seat-layout
 ```
 
-Đặt `CINEMAS_API_BASE_URL=http://localhost:3001` ở tiến trình đặt chỗ và dùng nguyên UUID tìm được trong phản hồi khi gọi API giữ ghế. Ghế đôi có một UUID, `seatCount: 2` và giá cho cả cặp. Seed `006` cấp ngày tương lai trong lần tạo suất mẫu đầu tiên và giữ nguyên dữ liệu khi chạy lại.
+Core lấy sơ đồ trực tiếp qua repository khi nhận UUID. Nếu cấu hình `CINEMAS_API_BASE_URL`, Core gọi API theo URL đó. Dùng nguyên UUID tìm được trong phản hồi khi gọi API giữ ghế. Ghế đôi có một UUID, `seatCount: 2` và giá cho cả cặp. Seed `006` cấp ngày tương lai trong lần tạo suất mẫu đầu tiên và giữ nguyên dữ liệu khi chạy lại.
+
+## Suất chiếu, bảng giá và combo
+
+Các đường dẫn sau dùng tiền tố `/api/v1`. Danh sách có `page`, `pageSize` (tối đa 100), trả `data` và `pagination`. Xem [schema chung](../../../../../packages/contracts/src/scheduling.ts) và [hướng dẫn giao diện](../../../../../apps/web/src/features/cinemas/README.md).
+
+| Phương thức | Đường dẫn                    | Hành động                                                       |
+| ----------- | ---------------------------- | --------------------------------------------------------------- |
+| GET         | /admin/showtimes/films       | Phim hoạt động kèm thời lượng để chọn khi xếp lịch              |
+| GET         | /admin/showtimes             | Lọc như lịch công khai, thêm status, gồm cả bản nháp và suất cũ |
+| POST        | /admin/showtimes             | Tạo bản nháp từ movieId, roomId, format và startsAtIso          |
+| PATCH       | /admin/showtimes/{id}        | Sửa một hoặc nhiều trường của bản nháp, hoặc chỉ gửi status     |
+| PUT         | /admin/showtimes/{id}/prices | Admin đặt đủ ba giá VND cho bản nháp                            |
+| GET         | /showtimes                   | Lịch công khai cho An                                           |
+| GET         | /combos?cinemaId=UUID        | Combo đang bán của rạp hoạt động cho Thái                       |
+| GET, POST   | /admin/combos                | Liệt kê theo cinemaId hoặc tạo combo                            |
+| PATCH       | /admin/combos/{id}           | Sửa code, name, description, priceVnd hoặc isActive             |
+
+### Dùng thử trên Swagger
+
+Tạo suất với thời gian còn trống. Ví dụ sau dùng phim và phòng trong seed. Thay ngày nếu đã qua hạn.
+
+```json
+{
+  "movieId": "00000000-0000-4000-8000-000000000301",
+  "roomId": "00000000-0000-4000-8000-000000000501",
+  "format": "2D",
+  "startsAtIso": "2030-03-15T19:30:00+07:00"
+}
+```
+
+1. Dùng `data.id` cho PUT giá với `{"standard":75000,"vip":95000,"couple":190000}`, sau đó PATCH với `{"status":"on_sale"}`.
+2. GET `/api/v1/showtimes?date=2030-03-15&format=2D&fromTime=19:00&toTime=21:00`. Có thể thêm movieId và cinemaId. Lọc theo giờ Việt Nam, gồm mốc đầu và loại mốc cuối. Dùng id của suất để chuyển sang `/showtimes/{id}/seats`. Tắt nút đặt nếu onlineBookingClosed bằng true.
+3. GET `/api/v1/combos?cinemaId=00000000-0000-4000-8000-000000000401`. Ví dụ tạo combo bằng POST quản trị với `{"cinemaId":"00000000-0000-4000-8000-000000000401","code":"FAMILY","name":"Combo gia đình","priceVnd":150000}`. Để ngừng bán, PATCH `{"isActive":false}`. Khi tạo đơn, phía đặt chỗ cần kiểm tra lại combo còn bán đúng rạp và chụp giá từ server.
+
+Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ bản nháp được phép hủy. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá. Từ giờ chiếu có thể chuyển `on_sale → started → completed`.
 
 ## Dữ liệu và kiểm thử
+
+- Migration `202612160001_cinema_combos.cjs` tạo bảng combos. Seed `007_combos.cjs` cung cấp SOLO và DUO của rạp mẫu, giữ nguyên chỉnh sửa khi chạy lại.
 
 - Migration `202612070002_cinemas_rooms_seats.cjs` tạo các bảng `cinemas`, `rooms` và `seats`.
 - Seed `004_cinemas_demo.cjs` tạo rạp `DEMO-CINEMA` (`00000000-0000-4000-8000-000000000401`) và phòng `ROOM-01` (`00000000-0000-4000-8000-000000000501`). Phòng có 8 mục ghế gồm 3 thường, 3 VIP và 2 ghế đôi, tổng sức chứa 10. Chạy lại seed giữ nguyên ID và các chỉnh sửa đã lưu.
 - Migration `202612070003_showtime_reporting.cjs` tạo bảng `showtimes` và view `cinema_report_showtimes`. Khóa ngoại dùng bảng `movies` từ migration của An.
 - Seed `005_showtimes_reporting_demo.cjs` chạy sau seed phim và phòng để tạo ba suất đã hoàn tất. Chạy lại seed giữ nguyên các suất đã tạo.
-- Chạy `npm test -- tests/cinemas.test.ts`. Đặt `CINEMAS_TEST_DATABASE_URL` trỏ đến PostgreSQL 17 dành cho kiểm thử để chạy ca tích hợp. Bộ test tạo rồi dọn một schema riêng. CI cấp sẵn database kiểm thử. Nếu biến chưa được đặt, lệnh chỉ chạy ca kiểm tra quyền truy cập và OpenAPI.
+- Chạy `npm test -- tests/cinemas.test.ts`. Đặt `CINEMAS_TEST_DATABASE_URL` trỏ đến PostgreSQL 17 dành cho kiểm thử để chạy ca tích hợp. Bộ test tạo rồi dọn một schema riêng. CI cấp sẵn database kiểm thử. Nếu biến chưa được đặt, lệnh chỉ chạy các ca không cần PostgreSQL.
 
 | UUID suất                              | Phim         | Giờ Việt Nam     | Sức chứa khi mở bán |
 | -------------------------------------- | ------------ | ---------------- | ------------------- |
