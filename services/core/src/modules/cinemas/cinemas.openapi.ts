@@ -1,3 +1,19 @@
+import {
+  adminScheduleQuerySchema,
+  scheduleQuerySchema,
+  priceSheetSchema,
+  scheduleIdSchema,
+  showtimeInputSchema,
+  showtimePatchSchema,
+  comboInputSchema,
+  comboPatchSchema,
+  cinemaFilterSchema,
+  comboResponseSchema,
+  comboListSchema,
+  scheduleResponseSchema,
+  scheduleListSchema,
+  filmOptionsSchema,
+} from '@skycinema/contracts';
 import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import type { z } from 'zod';
 import {
@@ -31,9 +47,113 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
     {
       type: 'http',
       scheme: 'bearer',
-      description: 'Token phát triển của Core cho quản trị rạp',
+      description: 'JWT của quản trị viên hoặc quản lý rạp',
     },
   );
+  const listings = [
+    [
+      '/showtimes',
+      'Lịch chiếu công khai theo giờ Việt Nam',
+      scheduleQuerySchema,
+      scheduleListSchema,
+    ],
+    [
+      '/admin/showtimes',
+      'Lịch chiếu trong phạm vi quản lý',
+      adminScheduleQuerySchema,
+      scheduleListSchema,
+    ],
+    [
+      '/admin/showtimes/films',
+      'Phim đang hoạt động để xếp lịch',
+      cinemasListQuerySchema,
+      filmOptionsSchema,
+    ],
+    ['/combos', 'Combo đang bán của rạp', cinemaFilterSchema, comboListSchema],
+    [
+      '/admin/combos',
+      'Tất cả combo của rạp (admin)',
+      cinemaFilterSchema,
+      comboListSchema,
+    ],
+  ] as const;
+  const protectedResponses = {
+    401: json('Cần đăng nhập', errorSchema),
+    403: json('Không đủ quyền', errorSchema),
+  };
+  for (const [path, summary, query, response] of listings) {
+    const managed = path.startsWith('/admin');
+    registry.registerPath({
+      method: 'get',
+      path: '/api/v1' + path,
+      tags: ['Cinemas'],
+      summary,
+      request: { query },
+      ...(managed ? { security: [{ cinemasBearer: [] }] } : {}),
+      responses: {
+        200: json(summary, response),
+        400: json('Bộ lọc không hợp lệ', errorSchema),
+        ...(managed ? protectedResponses : {}),
+      },
+    });
+  }
+  const changes = [
+    [
+      'post',
+      '/showtimes',
+      'Tạo suất nháp',
+      showtimeInputSchema,
+      scheduleResponseSchema,
+    ],
+    [
+      'patch',
+      '/showtimes/{id}',
+      'Sửa suất nháp hoặc chuyển trạng thái',
+      showtimePatchSchema,
+      scheduleResponseSchema,
+    ],
+    [
+      'put',
+      '/showtimes/{id}/prices',
+      'Đặt giá cho suất nháp (admin)',
+      priceSheetSchema,
+      scheduleResponseSchema,
+    ],
+    [
+      'post',
+      '/combos',
+      'Thêm combo (admin)',
+      comboInputSchema,
+      comboResponseSchema,
+    ],
+    [
+      'patch',
+      '/combos/{id}',
+      'Sửa hoặc ngừng bán combo (admin)',
+      comboPatchSchema,
+      comboResponseSchema,
+    ],
+  ] as const;
+  for (const [method, path, summary, input, response] of changes) {
+    registry.registerPath({
+      method,
+      path: '/api/v1/admin' + path,
+      tags: ['Cinemas'],
+      summary,
+      security: [{ cinemasBearer: [] }],
+      request: {
+        ...(method === 'post' ? {} : { params: scheduleIdSchema }),
+        body: { required: true, ...json(summary, input) },
+      },
+      responses: {
+        [method === 'post' ? 201 : 200]: json(summary, response),
+        ...protectedResponses,
+        400: json('Dữ liệu sai', errorSchema),
+        404: json('Không tìm thấy', errorSchema),
+        409: json('Trùng lịch, mã hoặc trạng thái không hợp lệ', errorSchema),
+      },
+    });
+  }
   const root = '/api/v1/cinemas';
   const cinema = `${root}/{cinemaId}`;
   const rooms = `${cinema}/rooms`;
@@ -161,7 +281,7 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       responses: {
         400: json('Dữ liệu không hợp lệ', errorSchema),
         401: json('Cần xác thực', errorSchema),
-        503: json('Quản trị rạp chưa được bật', errorSchema),
+        403: json('Không đủ quyền', errorSchema),
         ...path.responses,
       },
     });

@@ -3,15 +3,14 @@ import { normalizeSearchText } from '../../../lib/text';
 import { DEMO_TODAY } from '../../../mocks/demo-clock';
 import { GENRES } from '../../../mocks/genres';
 import { MOVIES } from '../../../mocks/movies';
-import { SHOWTIMES } from '../../../mocks/showtimes';
-import { timeSlotOfHour, type TimeSlot } from '../movie-filters';
+import { showtimesApi } from './showtimes-api';
+import type { TimeSlot } from '../movie-filters';
 import type {
   Movie,
   MovieDetail,
   MovieListItem,
   Paginated,
   ReleaseState,
-  Showtime,
   ShowtimeFormat,
 } from '../types';
 
@@ -47,33 +46,16 @@ function matchesText(movie: Movie, term: string) {
   );
 }
 
-function matchesShowtime(showtime: Showtime, params: MovieListParams) {
-  return (
-    (!params.cinemaId || showtime.cinemaId === params.cinemaId) &&
-    (!params.date || showtime.startsAt.slice(0, 10) === params.date) &&
-    (!params.format || showtime.format === params.format) &&
-    (!params.timeSlot ||
-      timeSlotOfHour(Number(showtime.startsAt.slice(11, 13))) ===
-        params.timeSlot) &&
-    showtime.startsAt.slice(0, 10) >= DEMO_TODAY
-  );
-}
-
-function list(params: MovieListParams): Promise<Paginated<MovieListItem>> {
+async function list(
+  params: MovieListParams,
+): Promise<Paginated<MovieListItem>> {
+  const showingIds =
+    params.cinemaId || params.date || params.format || params.timeSlot
+      ? new Set((await showtimesApi.list(params)).map((s) => s.movieId))
+      : null;
   return mockResponse(() => {
     const size = Math.min(Math.max(params.pageSize ?? 8, 1), MAX_PAGE_SIZE);
     const term = normalizeSearchText(params.q ?? '');
-    const needsShowtime = Boolean(
-      params.cinemaId || params.date || params.format || params.timeSlot,
-    );
-    const showingIds = needsShowtime
-      ? new Set(
-          SHOWTIMES.filter((showtime) => matchesShowtime(showtime, params)).map(
-            (showtime) => showtime.movieId,
-          ),
-        )
-      : null;
-
     const matches = publicMovies().filter(
       (movie) =>
         movie.releaseState === params.releaseState &&

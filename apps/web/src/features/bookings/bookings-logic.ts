@@ -248,6 +248,7 @@ export interface LiveHoldSeatItem {
 export interface LiveHoldCheckoutHandoff {
   holdId: string;
   showtimeId: string;
+  cinemaId?: string;
   movieTitle: string;
   ageRating: 'P' | 'K' | 'T13' | 'T16' | 'T18';
   format: string;

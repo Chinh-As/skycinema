@@ -53,17 +53,20 @@ function RecordActions({
   record: CinemaRecord;
   onEdit: () => void;
 }) {
+  const { isAdmin } = useCinemaAdmin();
   const destination = managementLink(record);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Button
-        type="button"
-        variant="link"
-        className="min-h-11"
-        onClick={onEdit}
-      >
-        Sửa<span className="sr-only"> {record.name}</span>
-      </Button>
+      {isAdmin && (
+        <Button
+          type="button"
+          variant="link"
+          className="min-h-11"
+          onClick={onEdit}
+        >
+          Sửa<span className="sr-only"> {record.name}</span>
+        </Button>
+      )}
       <Button asChild variant="link" className="min-h-11">
         <Link to={destination.href}>
           {destination.label}
@@ -158,7 +161,7 @@ export default function AdminCinemasPage() {
   const roomMode = cinemaId !== undefined;
   const validCinema =
     !roomMode || cinemaParamsSchema.safeParse({ cinemaId }).success;
-  const { api, sampleData, queryKey } = useCinemaAdmin();
+  const { api, isAdmin, queryKey } = useCinemaAdmin();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const entity = roomMode ? 'phòng' : 'rạp';
@@ -216,7 +219,6 @@ export default function AdminCinemasPage() {
     toast({
       variant: 'success',
       title: drawer.record ? `Đã cập nhật ${entity}` : `Đã thêm ${entity}`,
-      description: sampleData ? 'Dữ liệu mẫu trong phiên xem trước' : undefined,
     });
   }
 
@@ -286,16 +288,18 @@ export default function AdminCinemasPage() {
       {roomMode && <div>{roomsBack}</div>}
       <AdminPageHeader
         title={heading}
-        sampleData={sampleData}
+        sampleData={false}
         actions={
-          <Button
-            type="button"
-            onClick={() => showDrawer(null)}
-            disabled={roomMode && !cinema.data}
-          >
-            <Plus aria-hidden="true" />
-            Thêm {entity}
-          </Button>
+          isAdmin && (
+            <Button
+              type="button"
+              onClick={() => showDrawer(null)}
+              disabled={roomMode && !cinema.data}
+            >
+              <Plus aria-hidden="true" />
+              Thêm {entity}
+            </Button>
+          )
         }
       />
       <div className="min-w-0 overflow-hidden rounded-panel border border-border bg-card shadow-panel">
