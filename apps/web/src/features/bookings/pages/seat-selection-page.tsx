@@ -275,6 +275,7 @@ export default function SeatSelectionPage() {
   };
 
   const handleToggleSeat = (seatId: string) => {
+    if (seatMapQuery.isError) return;
     setSelectionError(null);
     setHoldSuccessMessage(null);
     const result = toggleSeatSelection(activeSeats, selectedIds, seatId);
@@ -294,7 +295,8 @@ export default function SeatSelectionPage() {
   };
 
   const handleHoldAndContinue = async () => {
-    if (selectedIds.length === 0 || isSubmitting) return;
+    if (selectedIds.length === 0 || isSubmitting || seatMapQuery.isError)
+      return;
 
     const currentData = seatMapQuery.data;
     if (
@@ -435,8 +437,9 @@ export default function SeatSelectionPage() {
     );
   }
 
-  if (seatMapQuery.isError) {
-    const isNotFound = seatMapQuery.error instanceof ShowtimeNotFoundError;
+  const isNotFoundError = seatMapQuery.error instanceof ShowtimeNotFoundError;
+  if (seatMapQuery.isError && (!seatMapQuery.data || isNotFoundError)) {
+    const isNotFound = isNotFoundError;
     return (
       <>
         <title>Chọn ghế · SkyCinema</title>
@@ -515,6 +518,7 @@ export default function SeatSelectionPage() {
   const salesClosed =
     data.onlineBookingClosed ||
     isOnlineBookingClosed(data.startsAtIso, getServerNowMs());
+  const availabilityStale = seatMapQuery.isError;
   const normalizedAgeRating = normalizeAgeRating(data.ageRating);
 
   return (
@@ -546,6 +550,28 @@ export default function SeatSelectionPage() {
         </div>
 
         <BookingStepper activeStep={1} />
+
+        {availabilityStale && (
+          <div
+            role="status"
+            className="flex flex-col justify-between gap-3 rounded-panel border border-status-draft/35 bg-status-draft-soft px-4 py-3 text-sm text-status-draft sm:flex-row sm:items-center"
+          >
+            <p className="font-semibold">
+              Không thể cập nhật sơ đồ ghế. Dữ liệu đang hiển thị có thể đã cũ;
+              bạn chưa thể chọn hoặc giữ ghế.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={seatMapQuery.isFetching}
+              onClick={() => void seatMapQuery.refetch()}
+              className="min-h-11 shrink-0 sm:min-h-9"
+            >
+              Thử tải lại
+            </Button>
+          </div>
+        )}
 
         <section
           aria-label="Thông tin suất chiếu"
@@ -675,6 +701,7 @@ export default function SeatSelectionPage() {
             <Button
               type="button"
               size="sm"
+              disabled={availabilityStale}
               onClick={() => proceedToCheckout(data, holdSession)}
               className="min-h-11 shrink-0 sm:min-h-9"
             >
@@ -691,7 +718,7 @@ export default function SeatSelectionPage() {
               seats={activeSeats}
               selectedIds={selectedIds}
               heldIds={holdSession?.seatIds ?? []}
-              disabled={salesClosed}
+              disabled={salesClosed || availabilityStale}
               conflictMessage={conflictMessage}
               onToggleSeat={handleToggleSeat}
               onRefreshMap={() => void handleRefreshMap()}
@@ -705,6 +732,7 @@ export default function SeatSelectionPage() {
             remainingSeconds={remainingSeconds}
             isSubmitting={isSubmitting}
             isSalesClosed={salesClosed}
+            availabilityStale={availabilityStale}
             selectionError={selectionError}
             onRemoveSeat={handleToggleSeat}
             onHoldAndContinue={() => void handleHoldAndContinue()}
