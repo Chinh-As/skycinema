@@ -6,9 +6,9 @@ import {
   registerFormSchema,
   type RegisterFormValues,
 } from '@skycinema/contracts';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ApiError } from '@/lib/api';
+import { Button } from '../../../components/ui/button';
+import { Input } from '../../../components/ui/input';
+import { ApiError } from '../../../lib/api';
 import { registerAccount } from '../api';
 import { AuthCard } from '../components/auth-card';
 import { PasswordField } from '../components/password-field';

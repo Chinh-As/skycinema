@@ -16,9 +16,6 @@ export type PlaceholderRoute = {
 };
 
 export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
-  { path: 'forgot-password', title: 'Quên mật khẩu', owner: 'nhat' },
-  { path: 'reset-password', title: 'Đặt lại mật khẩu', owner: 'nhat' },
-  { path: 'profile', title: 'Hồ sơ', owner: 'nhat' },
   { path: 'showtimes/:showtimeId/seats', title: 'Chọn ghế', owner: 'thai' },
   { path: 'checkout/:bookingId', title: 'Combo và thông tin', owner: 'thai' },
   { path: 'lookup', title: 'Tra cứu vé', owner: 'thai' },
@@ -28,7 +25,6 @@ export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
 
 export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [
   { path: '', title: 'Tổng quan quản trị', owner: 'chinh' },
-  { path: 'users', title: 'Người dùng', owner: 'nhat' },
   { path: 'showtimes', title: 'Suất chiếu', owner: 'viet' },
   { path: 'pricing', title: 'Giá vé', owner: 'viet' },
   { path: 'combos', title: 'Combo', owner: 'viet' },

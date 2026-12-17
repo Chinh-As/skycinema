@@ -12,9 +12,9 @@ import {
   sanitizeReturnTo,
   type LoginRequest,
 } from '@skycinema/contracts';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ApiError } from '@/lib/api';
+import { Button } from '../../../components/ui/button';
+import { Input } from '../../../components/ui/input';
+import { ApiError } from '../../../lib/api';
 import { loginAccount } from '../api';
 import { useAuth } from '../auth-context';
 import { AuthCard } from '../components/auth-card';

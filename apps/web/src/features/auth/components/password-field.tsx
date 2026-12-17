@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type ChangeEventHandler } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import type { UseFormRegisterReturn } from 'react-hook-form';
-import { Input } from '@/components/ui/input';
+import { Input } from '../../../components/ui/input';
 
 type PasswordFieldProps = {
   id: string;
@@ -10,7 +10,9 @@ type PasswordFieldProps = {
   placeholder?: string;
   hint?: string;
   error?: string;
-  registration: UseFormRegisterReturn;
+  registration?: UseFormRegisterReturn;
+  value?: string;
+  onChange?: ChangeEventHandler<HTMLInputElement>;
 };
 
 export function PasswordField({
@@ -21,6 +23,8 @@ export function PasswordField({
   hint,
   error,
   registration,
+  value,
+  onChange,
 }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
   const errorId = `${id}-error`;
@@ -46,7 +50,7 @@ export function PasswordField({
           aria-invalid={Boolean(error)}
           aria-describedby={describedBy}
           className="pr-12"
-          {...registration}
+          {...(registration ?? { value, onChange })}
         />
         <button
           type="button"

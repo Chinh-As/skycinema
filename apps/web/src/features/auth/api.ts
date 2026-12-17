@@ -1,8 +1,17 @@
+import { z } from 'zod';
 import {
+  adminUserResponseSchema,
+  adminUsersListResponseSchema,
   authMeResponseSchema,
   authSessionResponseSchema,
   messageResponseSchema,
   registerResponseSchema,
+  type AdminCreateUserRequest,
+  type AdminUpdateUserRequest,
+  type AdminUpdateUserStatusRequest,
+  type AdminUserResponse,
+  type AdminUsersListResponse,
+  type AdminUsersQuery,
   type AuthMeResponse,
   type AuthSessionResponse,
   type ChangePasswordRequest,
@@ -16,7 +25,12 @@ import {
   type UpdateProfileRequest,
   type VerifyEmailRequest,
 } from '@skycinema/contracts';
-import { apiRequest } from '@/lib/api';
+import { apiRequest } from '../../lib/api';
+
+export type AuthenticatedRequestFn = (
+  path: string,
+  options?: RequestInit,
+) => Promise<unknown>;
 
 export async function registerAccount(
   payload: RegisterRequest,
@@ -124,4 +138,80 @@ export async function changePassword(
     body: JSON.stringify(payload),
   });
   return messageResponseSchema.parse(data);
+}
+
+export async function listAdminUsers(
+  authenticatedRequest: AuthenticatedRequestFn,
+  query: Partial<AdminUsersQuery>,
+): Promise<AdminUsersListResponse> {
+  const params = new URLSearchParams();
+  if (query.search) params.set('search', query.search);
+  if (query.role) params.set('role', query.role);
+  if (query.status) params.set('status', query.status);
+  if (query.cinemaId) params.set('cinemaId', query.cinemaId);
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+
+  const qs = params.toString();
+  const data = await authenticatedRequest(`/admin/users${qs ? `?${qs}` : ''}`, {
+    method: 'GET',
+  });
+  return adminUsersListResponseSchema.parse(data);
+}
+
+export async function createAdminUser(
+  authenticatedRequest: AuthenticatedRequestFn,
+  payload: AdminCreateUserRequest,
+): Promise<AdminUserResponse> {
+  const data = await authenticatedRequest('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return adminUserResponseSchema.parse(data);
+}
+
+export async function updateAdminUser(
+  authenticatedRequest: AuthenticatedRequestFn,
+  userId: string,
+  payload: AdminUpdateUserRequest,
+): Promise<AdminUserResponse> {
+  const data = await authenticatedRequest(`/admin/users/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return adminUserResponseSchema.parse(data);
+}
+
+export async function updateAdminUserStatus(
+  authenticatedRequest: AuthenticatedRequestFn,
+  userId: string,
+  payload: AdminUpdateUserStatusRequest,
+): Promise<AdminUserResponse> {
+  const data = await authenticatedRequest(`/admin/users/${userId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return adminUserResponseSchema.parse(data);
+}
+
+const cinemaSummaryListSchema = z.object({
+  data: z.array(
+    z.object({
+      id: z.string().uuid(),
+      name: z.string(),
+    }),
+  ),
+});
+
+export async function listCinemasForAssignment(
+  authenticatedRequest: AuthenticatedRequestFn,
+): Promise<Array<{ id: string; name: string }>> {
+  try {
+    const data = await authenticatedRequest('/cinemas?limit=100', {
+      method: 'GET',
+    });
+    return cinemaSummaryListSchema.parse(data).data;
+  } catch {
+    return [];
+  }
 }
