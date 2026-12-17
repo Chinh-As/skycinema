@@ -5,6 +5,9 @@ import {
   type MovieFormValues,
 } from '../../apps/web/src/features/movies/admin/movie-schema';
 
+const genreId = (n: number) =>
+  `00000000-0000-4000-8000-0000000002${String(n).padStart(2, '0')}`;
+
 const validForm: MovieFormValues = {
   title: '  Qua Tầng Mây ',
   originalTitle: '',
@@ -13,7 +16,7 @@ const validForm: MovieFormValues = {
   releaseDate: '2026-12-20',
   ageRating: 'T13',
   status: 'draft',
-  genreIds: ['demo-genre-01'],
+  genreIds: [genreId(1)],
   director: ' ',
   cast: '',
   posterUrl: '/images/posters/qua-tang-may.webp',
@@ -85,7 +88,7 @@ describe('movie form schema', () => {
       errorsOf({
         ...validForm,
         durationMinutes: '601',
-        genreIds: ['a', 'b', 'c', 'd', 'e', 'f'],
+        genreIds: [1, 2, 3, 4, 5, 6].map(genreId),
       }),
     ).toEqual({
       durationMinutes: 'Thời lượng từ 1 đến 600 phút',
