@@ -1,0 +1,295 @@
+import type { Knex } from 'knex';
+import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
+import {
+  scheduleItemSchema,
+  MAX_CINEMA_UNIT_PRICE,
+  type CinemasListQuery,
+  type ScheduleQuery,
+  type ScheduleItem,
+  type ShowtimeInput,
+  type ShowtimePatch,
+  type PriceSheet,
+} from '@skycinema/contracts';
+
+export class ScheduleError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status = 409,
+  ) {
+    super(message);
+  }
+}
+export function found<T>(value: T | undefined): NonNullable<T> {
+  if (!value)
+    throw new ScheduleError(
+      'NOT_FOUND',
+      'Không tìm thấy dữ liệu trong phạm vi được phép',
+      404,
+    );
+  return value;
+}
+
+export async function paginate(
+  query: Knex.QueryBuilder,
+  { page, pageSize }: CinemasListQuery,
+) {
+  const count = await query
+    .clone()
+    .clearSelect()
+    .clearOrder()
+    .count({ total: '*' })
+    .first();
+  const data = await query.offset((page - 1) * pageSize).limit(pageSize);
+  return { data, pagination: { page, pageSize, total: Number(count.total) } };
+}
+
+// One row per screening. Only seat types present in the auditorium contribute to the minimum.
+function screenings(db: Knex) {
+  return db('showtimes as s')
+    .join('movies as m', 'm.id', 's.movie_id')
+    .join('rooms as r', 'r.id', 's.room_id')
+    .join('cinemas as c', 'c.id', 'r.cinema_id')
+    .joinRaw(
+      `cross join lateral (
+    select min(p.price_vnd) as lowest, bool_and(coalesce(p.price_vnd between 1 and ?,false)) as complete
+    from (select distinct seat_type from seats where room_id=s.room_id) types
+    left join price_rules p on p.showtime_id=s.id and p.seat_type=types.seat_type
+ ) ticket`,
+      [MAX_CINEMA_UNIT_PRICE],
+    )
+    .select({
+      id: 's.id',
+      movieId: 'm.id',
+      movieTitle: 'm.title',
+      ageRating: 'm.age_rating',
+      durationMinutes: 'm.duration_minutes',
+      posterUrl: 'm.poster_url',
+      roomId: 'r.id',
+      roomName: 'r.name',
+      cinemaId: 'c.id',
+      cinemaName: 'c.name',
+      format: 's.format',
+      status: 's.status',
+      capacityAtSale: 's.capacity_at_sale',
+      startsAtIso: 's.starts_at',
+      endsAtIso: 's.ends_at',
+      minPriceVnd: 'ticket.lowest',
+    })
+    .select(
+      db.raw(
+        `(s.status <> 'on_sale' or s.starts_at <= now() + ? * interval '1 millisecond') as "onlineBookingClosed",
+ coalesce((select jsonb_object_agg(p.seat_type,p.price_vnd) from price_rules p where p.showtime_id=s.id),'{}') as prices`,
+        [ONLINE_SALES_CUTOFF_MS],
+      ),
+    );
+}
+function dto(
+  row: Record<string, unknown> & { startsAtIso: Date; endsAtIso: Date },
+) {
+  return scheduleItemSchema.parse({
+    ...row,
+    startsAtIso: row.startsAtIso.toISOString(),
+    endsAtIso: row.endsAtIso.toISOString(),
+  });
+}
+export async function listScreenings(
+  db: Knex,
+  filters: ScheduleQuery,
+  scope?: string[] | 'public',
+) {
+  const q = screenings(db);
+  if (scope === 'public')
+    q.where({
+      's.status': 'on_sale',
+      'c.is_active': true,
+      'r.is_active': true,
+      'm.status': 'active',
+      'ticket.complete': true,
+    }).where('s.starts_at', '>', db.fn.now());
+  else if (scope) q.whereIn('c.id', scope);
+  const { date, format, cinemaId, movieId, status, fromTime, toTime } = filters;
+  if (cinemaId) q.where('c.id', cinemaId);
+  if (movieId) q.where('m.id', movieId);
+  if (format) q.where('s.format', format);
+  if (status) q.where('s.status', status);
+  if (date) {
+    const start = new Date(date + 'T00:00:00+07:00');
+    q.where('s.starts_at', '>=', start).where(
+      's.starts_at',
+      '<',
+      new Date(start.getTime() + 86400000),
+    );
+  }
+  if (fromTime && toTime && fromTime >= toTime)
+    throw new ScheduleError(
+      'INVALID_RANGE',
+      'Giờ kết thúc phải sau giờ bắt đầu',
+      400,
+    );
+  if (fromTime)
+    q.whereRaw(
+      "(s.starts_at at time zone 'Asia/Ho_Chi_Minh')::time >= ?::time",
+      [fromTime],
+    );
+  if (toTime)
+    q.whereRaw(
+      "(s.starts_at at time zone 'Asia/Ho_Chi_Minh')::time < ?::time",
+      [toTime],
+    );
+  const page = await paginate(q.orderBy(['s.starts_at', 's.id']), filters);
+  return { ...page, data: page.data.map(dto) };
+}
+async function read(db: Knex, id: string) {
+  return dto(found(await screenings(db).where('s.id', id).first()));
+}
+async function lockScreening(db: Knex, id: string, scope?: string[]) {
+  const q = db('showtimes as s')
+    .join('rooms as r', 'r.id', 's.room_id')
+    .where('s.id', id);
+  if (scope) q.whereIn('r.cinema_id', scope);
+  const row = await q.forUpdate('s').first<{
+    status: ScheduleItem['status'];
+    movie_id: string;
+    room_id: string;
+    starts_at: Date;
+    format: ScheduleItem['format'];
+  }>('s.*');
+  return found(row);
+}
+async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
+  const rooms = db('rooms as r')
+    .join('cinemas as c', 'c.id', 'r.cinema_id')
+    .where({ 'r.id': input.roomId, 'r.is_active': true, 'c.is_active': true });
+  if (scope) rooms.whereIn('c.id', scope);
+  found(await rooms.first('r.id').forShare());
+  const movie = found(
+    await db('movies')
+      .where({ id: input.movieId, status: 'active' })
+      .first('duration_minutes')
+      .forShare(),
+  );
+  const start = new Date(input.startsAtIso);
+  if (start.getTime() <= Date.now())
+    throw new ScheduleError(
+      'PAST_SHOWTIME',
+      'Hãy chọn giờ chiếu trong tương lai',
+      400,
+    );
+  return {
+    movie_id: input.movieId,
+    room_id: input.roomId,
+    starts_at: start,
+    ends_at: new Date(start.getTime() + movie.duration_minutes * 60000),
+    format: input.format,
+  };
+}
+export function createScreening(
+  db: Knex,
+  input: ShowtimeInput,
+  scope?: string[],
+) {
+  return db.transaction(async (trx) => {
+    const [row] = await trx('showtimes')
+      .insert(await fields(trx, input, scope))
+      .returning('id');
+    return read(trx, row.id);
+  });
+}
+const transitions: Record<ScheduleItem['status'], ScheduleItem['status'][]> = {
+  draft: ['on_sale', 'cancelled'],
+  on_sale: ['started'],
+  started: ['completed'],
+  completed: [],
+  cancelled: [],
+};
+export function editScreening(
+  db: Knex,
+  id: string,
+  input: ShowtimePatch,
+  scope?: string[],
+) {
+  return db.transaction(async (trx) => {
+    const old = await lockScreening(trx, id, scope);
+    const current: ScheduleItem['status'] = old.status;
+    const changes: Record<string, unknown> = { updated_at: trx.fn.now() };
+    if ('status' in input) {
+      if (!transitions[current].includes(input.status))
+        throw new ScheduleError(
+          'INVALID_TRANSITION',
+          'Không thể chuyển sang trạng thái này',
+        );
+      if (input.status === 'on_sale') {
+        const valid = await screenings(trx)
+          .where({ 's.id': id, 'ticket.complete': true })
+          .first();
+        if (!valid)
+          throw new ScheduleError(
+            'MISSING_PRICES',
+            'Phòng cần có ghế và đủ giá vé trước khi mở bán',
+          );
+        if (old.starts_at.getTime() <= Date.now() + ONLINE_SALES_CUTOFF_MS)
+          throw new ScheduleError(
+            'SALES_CLOSED',
+            'Đã qua hạn mở bán trực tuyến',
+          );
+      }
+      if (input.status === 'started' && Date.now() < old.starts_at.getTime())
+        throw new ScheduleError('TOO_EARLY', 'Chưa đến giờ chiếu');
+      changes.status = input.status;
+    } else if (current !== 'draft')
+      throw new ScheduleError(
+        'FROZEN',
+        'Chỉ được sửa lịch khi còn là bản nháp',
+      );
+    if (
+      current === 'draft' &&
+      !('status' in input && input.status === 'cancelled')
+    ) {
+      Object.assign(
+        changes,
+        await fields(
+          trx,
+          {
+            movieId: old.movie_id,
+            roomId: old.room_id,
+            startsAtIso: old.starts_at.toISOString(),
+            format: old.format,
+            ...input,
+          },
+          scope,
+        ),
+      );
+    }
+    await trx('showtimes').where({ id }).update(changes);
+    return read(trx, id);
+  });
+}
+export function savePrices(db: Knex, id: string, prices: PriceSheet) {
+  return db.transaction(async (trx) => {
+    const row = await lockScreening(trx, id);
+    if (row.status !== 'draft')
+      throw new ScheduleError('FROZEN', 'Chỉ được sửa giá trước khi mở bán');
+    await trx('price_rules')
+      .insert(
+        Object.entries(prices).map(([seat_type, price_vnd]) => ({
+          showtime_id: id,
+          seat_type,
+          price_vnd,
+          updated_at: trx.fn.now(),
+        })),
+      )
+      .onConflict(['showtime_id', 'seat_type'])
+      .merge(['price_vnd', 'updated_at']);
+    return read(trx, id);
+  });
+}
+export const comboColumns = {
+  id: 'id',
+  cinemaId: 'cinema_id',
+  code: 'code',
+  name: 'name',
+  description: 'description',
+  priceVnd: 'price_vnd',
+  isActive: 'is_active',
+};

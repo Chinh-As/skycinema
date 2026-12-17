@@ -25,8 +25,5 @@ export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
 export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [
   { path: '', title: 'Tổng quan quản trị', owner: 'chinh' },
   { path: 'users', title: 'Người dùng', owner: 'nhat' },
-  { path: 'showtimes', title: 'Suất chiếu', owner: 'viet' },
-  { path: 'pricing', title: 'Giá vé', owner: 'viet' },
-  { path: 'combos', title: 'Combo', owner: 'viet' },
   { path: 'reports', title: 'Báo cáo', owner: 'chinh' },
 ];

@@ -249,6 +249,7 @@ export default function SeatSelectionPage() {
     const handoff: LiveHoldCheckoutHandoff = {
       holdId: session.holdId,
       showtimeId: data.showtimeId,
+      cinemaId: data.cinemaId,
       movieTitle: data.movieTitle,
       ageRating: normalizeAgeRating(data.ageRating),
       format: data.formatLabel,
@@ -589,54 +590,58 @@ export default function SeatSelectionPage() {
               </div>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setPendingSwitchShowtimeId(null);
-                setIsSwitchShowtimeOpen(true);
-              }}
-              className="shrink-0 self-start md:self-center"
-            >
-              <ArrowLeftRight className="size-4" aria-hidden="true" />
-              <span>Đổi suất khác</span>
-            </Button>
+            {data.layoutSource === 'seeded_fallback' && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setPendingSwitchShowtimeId(null);
+                  setIsSwitchShowtimeOpen(true);
+                }}
+                className="shrink-0 self-start md:self-center"
+              >
+                <ArrowLeftRight className="size-4" aria-hidden="true" />
+                <span>Đổi suất khác</span>
+              </Button>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-            <span className="text-sm font-semibold text-muted-foreground">
-              Chuyển nhanh suất chiếu:
-            </span>
-            {SHOWTIME_SWITCH_OPTIONS.map((option) => {
-              const isCurrent = option.showtimeId === showtimeId;
-              return (
-                <button
-                  key={option.showtimeId}
-                  type="button"
-                  aria-current={isCurrent ? 'page' : undefined}
-                  onClick={() => requestSwitchShowtime(option.showtimeId)}
-                  className={cn(
-                    'inline-flex min-h-11 items-center gap-2 rounded-control border px-3 text-sm font-semibold tabular-nums motion-safe:transition-colors duration-150',
-                    isCurrent
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
-                  )}
-                >
-                  <span>{option.timeLabel}</span>
-                  <span
+          {data.layoutSource === 'seeded_fallback' && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+              <span className="text-sm font-semibold text-muted-foreground">
+                Chuyển nhanh suất chiếu:
+              </span>
+              {SHOWTIME_SWITCH_OPTIONS.map((option) => {
+                const isCurrent = option.showtimeId === showtimeId;
+                return (
+                  <button
+                    key={option.showtimeId}
+                    type="button"
+                    aria-current={isCurrent ? 'page' : undefined}
+                    onClick={() => requestSwitchShowtime(option.showtimeId)}
                     className={cn(
-                      'text-xs',
+                      'inline-flex min-h-11 items-center gap-2 rounded-control border px-3 text-sm font-semibold tabular-nums motion-safe:transition-colors duration-150',
                       isCurrent
-                        ? 'text-primary-foreground/85'
-                        : 'text-muted-foreground',
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
                     )}
                   >
-                    {option.roomName}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span>{option.timeLabel}</span>
+                    <span
+                      className={cn(
+                        'text-xs',
+                        isCurrent
+                          ? 'text-primary-foreground/85'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {option.roomName}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {salesClosed && (

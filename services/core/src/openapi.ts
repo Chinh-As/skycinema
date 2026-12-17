@@ -24,6 +24,7 @@ import {
 } from '@skycinema/contracts';
 import { registerAuthOpenApi } from './modules/auth/openapi';
 import { registerCinemasOpenApi } from './modules/cinemas/cinemas.openapi';
+import { registerMoviesOpenApi } from './modules/movies/movies.openapi';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
 
@@ -107,6 +108,7 @@ registry.registerPath({
 });
 registerAuthOpenApi(registry);
 registerCinemasOpenApi(registry);
+registerMoviesOpenApi(registry);
 
 registry.registerPath({
   method: 'get',
