@@ -13,7 +13,10 @@ import { openapi } from './openapi';
 import { createDemoEmailRouter } from './modules/demo-email/routes';
 import { createDemoEmailService } from './modules/demo-email/service';
 import { createDemoMailer } from './modules/demo-email/mailer';
-export function createApp() {
+import { createAuthEmailRouter } from './modules/auth-email/routes';
+import { createAuthEmailService } from './modules/auth-email/service';
+import { createAuthEmailMailer } from './modules/auth-email/mailer';
+export function createApp(options?: { authEmailRouter?: express.Router }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -25,6 +28,7 @@ export function createApp() {
         'req.headers.authorization',
         'req.headers.cookie',
         'req.headers["x-api-key"]',
+        'req.headers["x-service-token"]',
         'res.headers["set-cookie"]',
       ],
     }),
@@ -94,7 +98,28 @@ export function createApp() {
         }),
       }),
     );
-  // Business mail templates and service-to-service auth remain pending team agreement.
+  const authEncryptionKey =
+    env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY;
+  const authEmailRouter =
+    options?.authEmailRouter ??
+    createAuthEmailRouter({
+      serviceToken: env.NOTIFICATION_SERVICE_TOKEN,
+      service:
+        env.NOTIFICATION_SERVICE_TOKEN &&
+        /^[a-f0-9]{64}$/i.test(authEncryptionKey)
+          ? createAuthEmailService({
+              database: db,
+              encryptionKey: authEncryptionKey,
+              sendMail: createAuthEmailMailer({
+                host: env.SMTP_HOST,
+                port: env.SMTP_PORT,
+                from: env.SMTP_FROM,
+              }),
+            })
+          : null,
+    });
+  app.use('/api/v1/internal/auth-emails', authEmailRouter);
+  // Booking ticket/cancellation mail templates remain pending team agreement.
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },

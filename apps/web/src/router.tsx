@@ -94,6 +94,14 @@ export const routes: RouteObject[] = [
         }),
       },
       {
+        path: 'verify-email',
+        handle: { title: 'Xác thực email' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/verify-email-page'))
+            .default,
+        }),
+      },
+      {
         path: 'payments',
         handle: { title: 'Thanh toán' } satisfies RouteHandle,
         lazy: async () => ({

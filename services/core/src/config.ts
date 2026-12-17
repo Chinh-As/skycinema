@@ -22,6 +22,20 @@ const rawEnv = z
       .default('info'),
     JWT_ACCESS_SECRET: z.string().min(32).optional(),
     JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+    REFRESH_TOKEN_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(604800),
+    EMAIL_VERIFY_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
+    PASSWORD_RESET_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(1800),
+    APP_BASE_URL: z.string().url().default('http://localhost:5173'),
+    NOTIFICATION_API_URL: z.string().url().optional(),
+    NOTIFICATION_SERVICE_TOKEN: z.string().min(16).optional(),
   })
   .superRefine((val, ctx) => {
     if (val.NODE_ENV === 'production' && !val.JWT_ACCESS_SECRET) {

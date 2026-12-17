@@ -16,7 +16,6 @@ export type PlaceholderRoute = {
 };
 
 export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
-  { path: 'verify-email', title: 'Xác minh email', owner: 'nhat' },
   { path: 'forgot-password', title: 'Quên mật khẩu', owner: 'nhat' },
   { path: 'reset-password', title: 'Đặt lại mật khẩu', owner: 'nhat' },
   { path: 'profile', title: 'Hồ sơ', owner: 'nhat' },

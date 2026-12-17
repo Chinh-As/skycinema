@@ -12,8 +12,12 @@ import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
 import {
+  createAdminUsersRouter,
+  createAuthEmailDispatcher,
   createAuthRouter,
   createKnexAuthRepository,
+  createUsersRouter,
+  type AuthEmailDispatcher,
   type AuthRepository,
 } from './modules/auth';
 import { createCinemasDevAccess } from './modules/cinemas/cinemas-access';
@@ -26,6 +30,7 @@ export type CreateAppOptions = {
   database?: Knex;
   authorizeCinemas?: RequestHandler;
   authRepository?: AuthRepository;
+  authEmailDispatcher?: AuthEmailDispatcher;
 };
 
 export function createApp({
@@ -34,6 +39,7 @@ export function createApp({
     env.NODE_ENV === 'development' ? env.CINEMAS_DEV_TOKEN : undefined,
   ),
   authRepository,
+  authEmailDispatcher,
 }: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -97,10 +103,18 @@ export function createApp({
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
+  const resolvedEmailDispatcher =
+    authEmailDispatcher ?? createAuthEmailDispatcher();
   app.use(
     '/api/v1/auth',
-    createAuthRouter(authRepository ?? createKnexAuthRepository(database)),
+    createAuthRouter(resolvedAuthRepo, resolvedEmailDispatcher),
   );
+  app.use(
+    '/api/v1/users',
+    createUsersRouter(resolvedAuthRepo, resolvedEmailDispatcher),
+  );
+  app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
   app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use((req, res) => {
