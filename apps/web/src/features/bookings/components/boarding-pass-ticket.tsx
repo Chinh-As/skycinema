@@ -45,7 +45,9 @@ export interface BoardingPassTicketProps {
   maskedCustomer: {
     fullName: string;
     email: string;
+    phone?: string;
   };
+  visibility?: 'full' | 'masked';
   qrPayload: string | null;
 }
 
@@ -127,6 +129,7 @@ export function BoardingPassTicket({
   combos,
   priceSnapshot,
   maskedCustomer,
+  visibility = 'masked',
   qrPayload,
 }: BoardingPassTicketProps) {
   const isConfirmed =
@@ -199,9 +202,12 @@ export function BoardingPassTicket({
 
           <div className="space-y-2 border-t border-border pt-4 text-sm">
             <div className="flex flex-wrap justify-between gap-2 text-muted-foreground">
-              <span>Hành khách (đã che):</span>
+              <span>
+                {visibility === 'full' ? 'Hành khách:' : 'Hành khách (đã che):'}
+              </span>
               <span className="font-semibold text-foreground">
                 {maskedCustomer.fullName} · {maskedCustomer.email}
+                {maskedCustomer.phone ? ` · ${maskedCustomer.phone}` : ''}
               </span>
             </div>
             <div className="flex flex-wrap justify-between gap-2 text-muted-foreground">

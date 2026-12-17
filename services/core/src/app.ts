@@ -27,6 +27,14 @@ import {
   createDefaultSeatLayoutProvider,
   type SeatLayoutProvider,
 } from './modules/bookings/seat-layout-provider';
+import {
+  createDefaultComboCatalogProvider,
+  type ComboCatalogProvider,
+} from './modules/bookings/combo-catalog-provider';
+import {
+  HttpPaymentServiceClient,
+  type PaymentServiceClient,
+} from './modules/bookings/payment-client';
 import { createSchedulingRouter } from './modules/cinemas/scheduling.router';
 import { createCinemasRepository } from './modules/cinemas/cinemas.repository';
 import { cinemaShowtimeLayoutParamsSchema } from '@skycinema/contracts';
@@ -44,6 +52,10 @@ export interface CreateAppOptions {
   authRepository?: AuthRepository;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
+  comboCatalogProvider?: ComboCatalogProvider;
+  paymentServiceClient?: PaymentServiceClient;
+  paymentCallbackSecret?: string;
+  lookupRateLimitMax?: number;
 }
 
 export function createApp({
@@ -51,6 +63,10 @@ export function createApp({
   authRepository,
   bookingsRepository,
   seatLayoutProvider,
+  comboCatalogProvider,
+  paymentServiceClient,
+  paymentCallbackSecret,
+  lookupRateLimitMax,
 }: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -79,7 +95,15 @@ export function createApp({
     }),
   );
   app.use(compression());
-  app.use(express.json({ limit: '100kb' }));
+  app.use(
+    express.json({
+      limit: '100kb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody =
+          buf.toString('utf8');
+      },
+    }),
+  );
   app.use(cookieParser());
   app.use(
     '/api',
@@ -139,11 +163,29 @@ export function createApp({
       return layout ? { layout, source: 'cinemas_api' } : null;
     },
   };
+  const resolvedComboCatalogProvider =
+    comboCatalogProvider ??
+    createDefaultComboCatalogProvider(env.CINEMAS_API_BASE_URL);
+  const resolvedPaymentServiceClient =
+    paymentServiceClient ??
+    new HttpPaymentServiceClient({
+      baseUrl: env.PAYMENT_API_BASE_URL,
+      secret: env.PAYMENT_SERVICE_SECRET,
+      timeoutMs: env.PAYMENT_REQUEST_TIMEOUT_MS,
+    });
   const bookingsService = new BookingsService(
     resolvedBookingsRepository,
     resolvedSeatLayoutProvider,
+    resolvedComboCatalogProvider,
+    resolvedPaymentServiceClient,
+    paymentCallbackSecret ?? env.PAYMENT_CALLBACK_SECRET,
   );
-  app.use('/api/v1', createBookingsRouter(bookingsService));
+  app.use(
+    '/api/v1',
+    createBookingsRouter(bookingsService, {
+      lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
+    }),
+  );
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },

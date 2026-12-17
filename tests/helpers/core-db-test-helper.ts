@@ -1,20 +1,31 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import knexFactory from 'knex';
-import type { SeatHoldSummary } from '@skycinema/contracts';
+import type {
+  PaymentCallbackAck,
+  PaymentCallbackPayload,
+  SeatHoldSummary,
+} from '@skycinema/contracts';
 import { BookingsError } from '../../services/core/src/modules/bookings/bookings.errors';
 import {
   HOLD_DURATION_MS,
   ONLINE_SALES_CUTOFF_MS,
+  generateBookingCode,
+  generateTicketCode,
+  type BookingDetailRecord,
+  type BookingShowtimeSnapshot,
   type BookingsRepository,
+  type CreateBookingFromHoldInput,
   type CreateHoldInput,
   type CreateHoldResult,
+  type HoldDetailRecord,
   type ReleaseHoldResult,
   type ShowtimeOccupancySnapshot,
 } from '../../services/core/src/modules/bookings/bookings.repository';
 import {
   isSameActor,
   type BookingActor,
+  type BookingRequestContext,
 } from '../../services/core/src/modules/bookings/guest-session';
 
 interface InMemoryHoldRecord {
@@ -29,6 +40,8 @@ interface InMemoryHoldRecord {
   items: Array<{
     seatId: string;
     seatCode: string;
+    seatType: 'standard' | 'vip' | 'couple';
+    seatCount: 1 | 2;
     unitPriceVnd: number;
     isActive: boolean;
   }>;
@@ -45,6 +58,21 @@ interface InMemoryBookedSeat {
 
 export class InMemoryBookingsRepository implements BookingsRepository {
   private readonly holds = new Map<string, InMemoryHoldRecord>();
+  private readonly bookings = new Map<string, BookingDetailRecord>();
+  private readonly historicalShowtimes = new Map<
+    string,
+    BookingShowtimeSnapshot
+  >();
+  private readonly bookingTxIds = new Map<string, Set<string>>();
+  private readonly paymentEvents = new Map<
+    string,
+    {
+      bookingId: string | null;
+      bookingCode: string;
+      callbackStatus: 'succeeded' | 'failed';
+      outcome: PaymentCallbackAck['data']['outcome'];
+    }
+  >();
   private readonly bookedSeats: InMemoryBookedSeat[] = [];
   private mutexTail: Promise<void> = Promise.resolve();
   private readonly nowProvider: () => Date;
@@ -115,6 +143,66 @@ export class InMemoryBookingsRepository implements BookingsRepository {
     for (const item of hold.items) {
       item.isActive = false;
     }
+  }
+
+  expireBookingForTest(bookingId: string): void {
+    const booking = this.bookings.get(bookingId);
+    if (!booking) throw new Error(`Booking ${bookingId} not found`);
+    const now = this.nowProvider();
+    booking.status = 'expired';
+    booking.expiredAt = now;
+    booking.holdExpiresAt = new Date(now.getTime() - 1000);
+    for (const bs of this.bookedSeats) {
+      if (
+        bs.showtimeId === booking.showtimeId &&
+        booking.seats.some((s) => s.seatId === bs.seatId)
+      ) {
+        bs.isActive = false;
+      }
+    }
+  }
+
+  backdateBookingHoldExpiryForTest(bookingId: string): void {
+    const booking = this.bookings.get(bookingId);
+    if (!booking) throw new Error(`Booking ${bookingId} not found`);
+    booking.holdExpiresAt = new Date(this.nowProvider().getTime() - 1000);
+  }
+
+  cancelBookingForTest(bookingId: string): void {
+    const booking = this.bookings.get(bookingId);
+    if (!booking) throw new Error(`Booking ${bookingId} not found`);
+    const now = this.nowProvider();
+    booking.status = 'cancelled';
+    booking.cancelledAt = now;
+    for (const bs of this.bookedSeats) {
+      if (
+        bs.showtimeId === booking.showtimeId &&
+        booking.seats.some((s) => s.seatId === bs.seatId)
+      ) {
+        bs.isActive = false;
+      }
+    }
+  }
+
+  clearBookingShowtimeSnapshotForTest(
+    bookingId: string,
+    historicalFallback?: BookingShowtimeSnapshot,
+  ): void {
+    const booking = this.bookings.get(bookingId);
+    if (!booking) throw new Error(`Booking ${bookingId} not found`);
+    if (historicalFallback) {
+      this.historicalShowtimes.set(booking.showtimeId, {
+        ...historicalFallback,
+      });
+    }
+    booking.showtimeSnapshot = null;
+  }
+
+  async findHistoricalShowtimeSnapshot(
+    showtimeId: string,
+  ): Promise<BookingShowtimeSnapshot | null> {
+    const found = this.historicalShowtimes.get(showtimeId);
+    return found ? { ...found } : null;
   }
 
   countActiveItems(showtimeId: string, seatId: string): number {
@@ -289,6 +377,8 @@ export class InMemoryBookingsRepository implements BookingsRepository {
         items: sortedSeats.map((s) => ({
           seatId: s.id,
           seatCode: s.code,
+          seatType: s.type,
+          seatCount: s.seatCount,
           unitPriceVnd: s.priceVnd,
           isActive: true,
         })),
@@ -360,6 +450,590 @@ export class InMemoryBookingsRepository implements BookingsRepository {
       }
 
       return { released: true, holdId, status: nextStatus };
+    });
+  }
+
+  async getHoldById(
+    holdId: string,
+    context: BookingRequestContext,
+  ): Promise<HoldDetailRecord> {
+    return this.runSerialized(async () => {
+      const serverNow = this.nowProvider();
+      const hold = this.holds.get(holdId);
+      if (!hold) {
+        throw new BookingsError(
+          404,
+          'HOLD_NOT_FOUND',
+          'Không tìm thấy phiên giữ ghế.',
+        );
+      }
+
+      const matchesUser =
+        context.auth !== null &&
+        hold.holderType === 'user' &&
+        hold.userId === context.auth.userId;
+      const matchesGuest =
+        context.guestSessionHash !== null &&
+        hold.holderType === 'guest' &&
+        hold.guestSessionHash === context.guestSessionHash;
+
+      if (!matchesUser && !matchesGuest) {
+        throw new BookingsError(
+          403,
+          'HOLD_FORBIDDEN',
+          'Bạn không có quyền truy cập phiên giữ ghế này.',
+        );
+      }
+
+      if (hold.status === 'converted') {
+        throw new BookingsError(
+          409,
+          'HOLD_ALREADY_CONVERTED',
+          'Phiên giữ ghế đã được chuyển thành đơn đặt chỗ.',
+        );
+      }
+
+      if (hold.status === 'released') {
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã được giải phóng. Vui lòng chọn lại ghế.',
+        );
+      }
+
+      if (
+        hold.status === 'expired' ||
+        hold.expiresAt.getTime() <= serverNow.getTime()
+      ) {
+        if (hold.status === 'active') {
+          hold.status = 'expired';
+          for (const item of hold.items) {
+            item.isActive = false;
+          }
+        }
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+        );
+      }
+
+      const seats = hold.items
+        .filter((i) => i.isActive)
+        .sort((a, b) => a.seatCode.localeCompare(b.seatCode))
+        .map((i) => ({
+          seatId: i.seatId,
+          seatCode: i.seatCode,
+          seatType: i.seatType,
+          seatCount: i.seatCount,
+          unitPriceVnd: i.unitPriceVnd,
+        }));
+
+      return {
+        holdId: hold.id,
+        showtimeId: hold.showtimeId,
+        seats,
+        seatsSubtotalVnd: seats.reduce((s, item) => s + item.unitPriceVnd, 0),
+        expiresAt: hold.expiresAt,
+        serverNow,
+      };
+    });
+  }
+
+  async createBookingFromHold(
+    input: CreateBookingFromHoldInput,
+  ): Promise<BookingDetailRecord> {
+    return this.runSerialized(async () => {
+      const serverNow = this.nowProvider();
+      const hold = this.holds.get(input.holdId);
+      if (!hold) {
+        throw new BookingsError(
+          404,
+          'HOLD_NOT_FOUND',
+          'Không tìm thấy phiên giữ ghế.',
+        );
+      }
+
+      const matchesUser =
+        input.context.auth !== null &&
+        hold.holderType === 'user' &&
+        hold.userId === input.context.auth.userId;
+      const matchesGuest =
+        input.context.guestSessionHash !== null &&
+        hold.holderType === 'guest' &&
+        hold.guestSessionHash === input.context.guestSessionHash;
+
+      if (!matchesUser && !matchesGuest) {
+        throw new BookingsError(
+          403,
+          'HOLD_FORBIDDEN',
+          'Bạn không có quyền tạo đặt chỗ từ phiên giữ ghế này.',
+        );
+      }
+
+      if (hold.status === 'converted') {
+        throw new BookingsError(
+          409,
+          'HOLD_ALREADY_CONVERTED',
+          'Phiên giữ ghế đã được chuyển thành đơn đặt chỗ.',
+        );
+      }
+
+      if (hold.status === 'released') {
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã được giải phóng. Vui lòng chọn lại ghế.',
+        );
+      }
+
+      if (
+        hold.status === 'expired' ||
+        hold.expiresAt.getTime() <= serverNow.getTime()
+      ) {
+        if (hold.status === 'active') {
+          hold.status = 'expired';
+          for (const item of hold.items) {
+            item.isActive = false;
+          }
+        }
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+        );
+      }
+
+      if (
+        input.startsAt.getTime() - ONLINE_SALES_CUTOFF_MS <=
+        serverNow.getTime()
+      ) {
+        throw new BookingsError(
+          409,
+          'ONLINE_SALES_CLOSED',
+          'Suất chiếu đã ngừng bán vé trực tuyến (trong vòng 15 phút trước giờ chiếu).',
+        );
+      }
+
+      const activeItems = hold.items
+        .filter((i) => i.isActive)
+        .sort((a, b) => a.seatCode.localeCompare(b.seatCode));
+
+      if (activeItems.length === 0) {
+        throw new BookingsError(
+          409,
+          'HOLD_EXPIRED',
+          'Không còn ghế hiệu lực trong phiên giữ ghế này.',
+        );
+      }
+
+      const seats = activeItems.map((i) => ({
+        seatId: i.seatId,
+        seatCode: i.seatCode,
+        seatType: i.seatType,
+        seatCount: i.seatCount,
+        unitPriceVnd: i.unitPriceVnd,
+      }));
+      const seatsSubtotalVnd = seats.reduce(
+        (sum, s) => sum + s.unitPriceVnd,
+        0,
+      );
+      const combos = input.combos.map((c) => ({
+        comboId: c.comboId,
+        comboName: c.comboName,
+        quantity: c.quantity,
+        unitPriceVnd: c.unitPriceVnd,
+        lineTotalVnd: c.quantity * c.unitPriceVnd,
+      }));
+      const combosSubtotalVnd = combos.reduce(
+        (sum, c) => sum + c.lineTotalVnd,
+        0,
+      );
+      const totalVnd = seatsSubtotalVnd + combosSubtotalVnd;
+
+      const finalUserId = input.context.auth?.userId ?? hold.userId;
+      const finalGuestSessionHash =
+        input.context.guestSessionHash ?? hold.guestSessionHash;
+
+      hold.status = 'converted';
+      for (const item of hold.items) {
+        item.isActive = false;
+      }
+
+      const bookingId = randomUUID();
+      const bookingCode = generateBookingCode(serverNow);
+      const actorType = finalUserId ? 'user' : 'guest';
+      const reason = 'Khởi tạo đơn đặt chỗ từ phiên giữ ghế';
+
+      for (const seat of seats) {
+        this.bookedSeats.push({
+          showtimeId: hold.showtimeId,
+          seatId: seat.seatId,
+          seatCode: seat.seatCode,
+          bookingStatus: 'pending_payment',
+          holdExpiresAt: hold.expiresAt,
+          isActive: true,
+        });
+      }
+
+      const record: BookingDetailRecord = {
+        id: bookingId,
+        bookingCode,
+        showtimeId: hold.showtimeId,
+        showtimeSnapshot: { ...input.showtimeSnapshot },
+        userId: finalUserId,
+        guestSessionHash: finalGuestSessionHash,
+        customerName: input.customerName,
+        customerEmail: input.customerEmail,
+        customerPhone: input.customerPhone,
+        seatsSubtotalVnd,
+        combosSubtotalVnd,
+        totalVnd,
+        status: 'pending_payment',
+        holdExpiresAt: hold.expiresAt,
+        confirmedAt: null,
+        cancelledAt: null,
+        expiredAt: null,
+        createdAt: serverNow,
+        serverNow,
+        paymentTransactionRef: null,
+        seats,
+        combos,
+        ticket: null,
+        statusHistory: [
+          {
+            fromStatus: null,
+            toStatus: 'pending_payment',
+            reason,
+            actorType,
+            createdAtIso: serverNow.toISOString(),
+          },
+        ],
+      };
+
+      this.bookings.set(bookingId, record);
+      return {
+        ...record,
+        seats: record.seats.map((s) => ({ ...s })),
+        combos: record.combos.map((c) => ({ ...c })),
+        statusHistory: record.statusHistory.map((h) => ({ ...h })),
+      };
+    });
+  }
+
+  private cloneDetail(
+    record: BookingDetailRecord,
+    serverNow: Date,
+  ): BookingDetailRecord {
+    return {
+      ...record,
+      showtimeSnapshot: record.showtimeSnapshot
+        ? { ...record.showtimeSnapshot }
+        : null,
+      serverNow,
+      seats: record.seats.map((s) => ({ ...s })),
+      combos: record.combos.map((c) => ({ ...c })),
+      ticket: record.ticket ? { ...record.ticket } : null,
+      statusHistory: record.statusHistory.map((h) => ({ ...h })),
+    };
+  }
+
+  async findBookingByIdOrCode(
+    idOrCode: string,
+  ): Promise<BookingDetailRecord | null> {
+    return this.runSerialized(async () => {
+      const serverNow = this.nowProvider();
+      const normalized = idOrCode.trim();
+      let found: BookingDetailRecord | undefined =
+        this.bookings.get(normalized);
+      if (!found) {
+        const upper = normalized.toUpperCase();
+        for (const candidate of this.bookings.values()) {
+          if (candidate.bookingCode.toUpperCase() === upper) {
+            found = candidate;
+            break;
+          }
+        }
+      }
+      if (!found) return null;
+
+      if (
+        found.status === 'pending_payment' &&
+        found.holdExpiresAt.getTime() <= serverNow.getTime()
+      ) {
+        found.status = 'expired';
+        found.expiredAt = serverNow;
+        found.statusHistory.push({
+          fromStatus: 'pending_payment',
+          toStatus: 'expired',
+          reason: 'Hết hạn giữ ghế trước khi thanh toán hoàn tất',
+          actorType: 'system',
+          createdAtIso: serverNow.toISOString(),
+        });
+        for (const bs of this.bookedSeats) {
+          if (
+            bs.showtimeId === found.showtimeId &&
+            found.seats.some((s) => s.seatId === bs.seatId)
+          ) {
+            bs.isActive = false;
+          }
+        }
+      }
+
+      return this.cloneDetail(found, serverNow);
+    });
+  }
+
+  async lookupBookingByCodeAndEmail(
+    bookingCode: string,
+    email: string,
+  ): Promise<BookingDetailRecord | null> {
+    return this.runSerialized(async () => {
+      const serverNow = this.nowProvider();
+      const targetCode = bookingCode.trim().toUpperCase();
+      const targetEmail = email.trim().toLowerCase();
+      for (const candidate of this.bookings.values()) {
+        if (
+          candidate.bookingCode.toUpperCase() === targetCode &&
+          candidate.customerEmail.trim().toLowerCase() === targetEmail
+        ) {
+          if (
+            candidate.status === 'pending_payment' &&
+            candidate.holdExpiresAt.getTime() <= serverNow.getTime()
+          ) {
+            candidate.status = 'expired';
+            candidate.expiredAt = serverNow;
+            candidate.statusHistory.push({
+              fromStatus: 'pending_payment',
+              toStatus: 'expired',
+              reason: 'Hết hạn giữ ghế trước khi thanh toán hoàn tất',
+              actorType: 'system',
+              createdAtIso: serverNow.toISOString(),
+            });
+            for (const bs of this.bookedSeats) {
+              if (
+                bs.showtimeId === candidate.showtimeId &&
+                candidate.seats.some((s) => s.seatId === bs.seatId)
+              ) {
+                bs.isActive = false;
+              }
+            }
+          }
+          return this.cloneDetail(candidate, serverNow);
+        }
+      }
+      return null;
+    });
+  }
+
+  async setPaymentTransactionRef(
+    bookingId: string,
+    txId: string,
+  ): Promise<void> {
+    return this.runSerialized(async () => {
+      const booking = this.bookings.get(bookingId);
+      if (booking) {
+        booking.paymentTransactionRef = txId;
+      }
+      const set = this.bookingTxIds.get(bookingId) ?? new Set<string>();
+      set.add(txId);
+      this.bookingTxIds.set(bookingId, set);
+    });
+  }
+
+  async countFailedPaymentEvents(bookingId: string): Promise<number> {
+    let count = 0;
+    for (const evt of this.paymentEvents.values()) {
+      if (evt.bookingId === bookingId && evt.callbackStatus === 'failed') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async hasPaymentTransactionForBooking(
+    bookingId: string,
+    txId: string,
+  ): Promise<boolean> {
+    const booking = this.bookings.get(bookingId);
+    if (booking?.paymentTransactionRef === txId) return true;
+    return this.bookingTxIds.get(bookingId)?.has(txId) ?? false;
+  }
+
+  async handlePaymentCallbackAtomic(
+    payload: PaymentCallbackPayload,
+  ): Promise<PaymentCallbackAck['data']> {
+    return this.runSerialized(async () => {
+      const serverNow = this.nowProvider();
+      const existing = this.paymentEvents.get(payload.paymentEventId);
+      if (existing) {
+        const current = existing.bookingId
+          ? this.bookings.get(existing.bookingId)
+          : undefined;
+        return {
+          accepted: true,
+          alreadyProcessed: true,
+          bookingRef: existing.bookingCode,
+          bookingStatus: current?.status ?? 'unknown',
+          outcome: existing.outcome,
+          refundRequired:
+            existing.outcome === 'late_payment_refund_required' ||
+            existing.outcome === 'amount_mismatch',
+        };
+      }
+
+      let booking: BookingDetailRecord | undefined;
+      const upperRef = payload.bookingRef.toUpperCase();
+      for (const candidate of this.bookings.values()) {
+        if (candidate.bookingCode.toUpperCase() === upperRef) {
+          booking = candidate;
+          break;
+        }
+      }
+
+      if (!booking) {
+        this.paymentEvents.set(payload.paymentEventId, {
+          bookingId: null,
+          bookingCode: payload.bookingRef,
+          callbackStatus: payload.status,
+          outcome: 'booking_not_found',
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: payload.bookingRef,
+          bookingStatus: 'unknown',
+          outcome: 'booking_not_found',
+          refundRequired: false,
+        };
+      }
+
+      const txSet = this.bookingTxIds.get(booking.id) ?? new Set<string>();
+      txSet.add(payload.paymentTransactionId);
+      this.bookingTxIds.set(booking.id, txSet);
+
+      if (
+        booking.status === 'pending_payment' &&
+        booking.holdExpiresAt.getTime() <= serverNow.getTime()
+      ) {
+        booking.status = 'expired';
+        booking.expiredAt = serverNow;
+        booking.statusHistory.push({
+          fromStatus: 'pending_payment',
+          toStatus: 'expired',
+          reason: 'Hết hạn giữ ghế trước khi nhận callback thanh toán',
+          actorType: 'system',
+          createdAtIso: serverNow.toISOString(),
+        });
+        for (const bs of this.bookedSeats) {
+          if (
+            bs.showtimeId === booking.showtimeId &&
+            booking.seats.some((s) => s.seatId === bs.seatId)
+          ) {
+            bs.isActive = false;
+          }
+        }
+      }
+
+      if (payload.status === 'failed') {
+        this.paymentEvents.set(payload.paymentEventId, {
+          bookingId: booking.id,
+          bookingCode: booking.bookingCode,
+          callbackStatus: 'failed',
+          outcome: 'failed_expired_or_cancelled',
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: booking.bookingCode,
+          bookingStatus: booking.status,
+          outcome: 'failed_expired_or_cancelled',
+          refundRequired: false,
+        };
+      }
+
+      if (booking.status !== 'pending_payment') {
+        this.paymentEvents.set(payload.paymentEventId, {
+          bookingId: booking.id,
+          bookingCode: booking.bookingCode,
+          callbackStatus: 'succeeded',
+          outcome: 'late_payment_refund_required',
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: booking.bookingCode,
+          bookingStatus: booking.status,
+          outcome: 'late_payment_refund_required',
+          refundRequired: true,
+        };
+      }
+
+      if (payload.amountVnd !== booking.totalVnd) {
+        this.paymentEvents.set(payload.paymentEventId, {
+          bookingId: booking.id,
+          bookingCode: booking.bookingCode,
+          callbackStatus: 'succeeded',
+          outcome: 'amount_mismatch',
+        });
+        return {
+          accepted: true,
+          alreadyProcessed: false,
+          bookingRef: booking.bookingCode,
+          bookingStatus: booking.status,
+          outcome: 'amount_mismatch',
+          refundRequired: true,
+        };
+      }
+
+      booking.status = 'confirmed';
+      booking.confirmedAt = serverNow;
+      booking.paymentTransactionRef = payload.paymentTransactionId;
+      if (!booking.ticket) {
+        const ticketCode = generateTicketCode();
+        booking.ticket = {
+          ticketCode,
+          qrPayload: JSON.stringify({
+            v: 1,
+            ticketCode,
+            bookingCode: booking.bookingCode,
+          }),
+          status: 'valid',
+          issuedAtIso: serverNow.toISOString(),
+        };
+      }
+      for (const bs of this.bookedSeats) {
+        if (
+          bs.showtimeId === booking.showtimeId &&
+          booking.seats.some((s) => s.seatId === bs.seatId)
+        ) {
+          bs.bookingStatus = 'confirmed';
+          bs.isActive = true;
+        }
+      }
+      booking.statusHistory.push({
+        fromStatus: 'pending_payment',
+        toStatus: 'confirmed',
+        reason: 'Thanh toán thành công qua callback HMAC',
+        actorType: 'payment_callback',
+        createdAtIso: serverNow.toISOString(),
+      });
+
+      this.paymentEvents.set(payload.paymentEventId, {
+        bookingId: booking.id,
+        bookingCode: booking.bookingCode,
+        callbackStatus: 'succeeded',
+        outcome: 'confirmed',
+      });
+
+      return {
+        accepted: true,
+        alreadyProcessed: false,
+        bookingRef: booking.bookingCode,
+        bookingStatus: 'confirmed',
+        outcome: 'confirmed',
+        refundRequired: false,
+      };
     });
   }
 }

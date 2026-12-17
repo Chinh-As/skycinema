@@ -14,10 +14,12 @@ import {
   createSeatHoldResponseSchema,
   errorSchema,
   releaseSeatHoldResponseSchema,
+  seatHoldDetailResponseSchema,
   showtimeSeatsResponseSchema,
   type ShowtimeLayout,
 } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
+import { signAccessToken } from '../services/core/src/modules/auth/jwt';
 import { PgBookingsRepository } from '../services/core/src/modules/bookings/bookings.repository';
 import {
   CinemasApiSeatLayoutProvider,
@@ -428,6 +430,61 @@ describe('Bookings Seat Hold API & Concurrency/Expiration (In-Memory Repository)
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.headers['x-request-id']).toBeTruthy();
     expect(res.headers['x-powered-by']).toBeUndefined();
+  });
+
+  it('US1: supports authenticated customer hold, GET /api/v1/holds/:holdId, ownership check, and release', async () => {
+    const { accessToken: customerToken } = await signAccessToken({
+      userId: randomUUID(),
+      role: 'customer',
+      cinemaIds: [],
+    });
+    const { accessToken: otherToken } = await signAccessToken({
+      userId: randomUUID(),
+      role: 'customer',
+      cinemaIds: [],
+    });
+
+    const holdRes = await request(app)
+      .post('/api/v1/showtimes/demo-showtime-01/holds')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ seatIds: ['seat-A1', 'seat-A2'] });
+    expect(holdRes.status).toBe(201);
+    const holdId = createSeatHoldResponseSchema.parse(holdRes.body).data.holdId;
+
+    const mapAsOwner = await request(app)
+      .get('/api/v1/showtimes/demo-showtime-01/seats')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(mapAsOwner.status).toBe(200);
+    const parsedMap = showtimeSeatsResponseSchema.parse(mapAsOwner.body);
+    expect(parsedMap.data.activeHold?.holdId).toBe(holdId);
+    expect(parsedMap.data.seats.find((s) => s.id === 'seat-A1')?.status).toBe(
+      'held_by_me',
+    );
+
+    const holdDetail = await request(app)
+      .get(`/api/v1/holds/${holdId}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(holdDetail.status).toBe(200);
+    const parsedDetail = seatHoldDetailResponseSchema.parse(holdDetail.body);
+    expect(parsedDetail.data.seatsSubtotalVnd).toBe(150_000);
+
+    const forbiddenDetail = await request(app)
+      .get(`/api/v1/holds/${holdId}`)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(forbiddenDetail.status).toBe(403);
+
+    const releaseRes = await request(app)
+      .delete(`/api/v1/holds/${holdId}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(releaseRes.status).toBe(200);
+
+    const afterRelease = await request(app)
+      .get(`/api/v1/holds/${holdId}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(afterRelease.status).toBe(409);
+    expect(errorSchema.parse(afterRelease.body).error.code).toBe(
+      'HOLD_EXPIRED',
+    );
   });
 });
 

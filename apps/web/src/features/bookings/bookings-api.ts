@@ -1,8 +1,20 @@
+import {
+  bookingCombosResponseSchema,
+  bookingDetailResponseSchema,
+  errorSchema,
+  lookupBookingResponseSchema,
+  paymentTransactionResponseSchema,
+  type BookingDetailData,
+  type CreateBookingRequest,
+  type LookupBookingSummary,
+  type PaymentTransactionResponse,
+} from '@skycinema/contracts';
 import { createInitialDemoBookings } from '../../mocks/bookings';
 import {
   calculateCheckoutTotalVnd,
   calculateCombosSubtotalVnd,
   canCancelBooking,
+  mapBookingDetailToRecord,
   maskEmail,
   maskFullName,
   validateTicketForCheckIn,
@@ -11,6 +23,153 @@ import {
   type ComboItem,
   type TicketValidationResult,
 } from './bookings-logic';
+
+const API_BASE = (import.meta.env.VITE_API_URL || '/api/v1').replace(
+  /\/+$/,
+  '',
+);
+
+function buildHeaders(
+  accessToken?: string | null,
+  extra?: Record<string, string>,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...extra,
+  };
+  if (accessToken && accessToken.trim().length > 0) {
+    headers.Authorization = `Bearer ${accessToken.trim()}`;
+  }
+  return headers;
+}
+
+export class BookingsHttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'BookingsHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function parseBookingsHttpError(response: Response): Promise<Error> {
+  let raw: unknown = null;
+  try {
+    raw = await response.json();
+  } catch {
+    return new BookingsHttpError(
+      response.status,
+      'API_ERROR',
+      `Không thể kết nối dịch vụ đặt chỗ (${response.status}). Vui lòng thử lại.`,
+    );
+  }
+  const parsed = errorSchema.safeParse(raw);
+  if (!parsed.success) {
+    return new BookingsHttpError(
+      response.status,
+      'API_ERROR',
+      `Dịch vụ đặt chỗ trả về lỗi (${response.status}). Vui lòng thử lại.`,
+    );
+  }
+  const { code, message } = parsed.data.error;
+  if (code === 'BOOKING_NOT_FOUND') {
+    return new BookingNotFoundError(message);
+  }
+  return new BookingsHttpError(response.status, code, message);
+}
+
+export async function fetchBookingCombos(options?: {
+  signal?: AbortSignal;
+}): Promise<ComboItem[]> {
+  const response = await fetch(`${API_BASE}/bookings/combos`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: buildHeaders(),
+    signal: options?.signal,
+  });
+
+  if (!response.ok) {
+    throw await parseBookingsHttpError(response);
+  }
+
+  const json: unknown = await response.json();
+  const parsed = bookingCombosResponseSchema.parse(json);
+  return parsed.data.combos.map((c) => ({
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    priceVnd: c.priceVnd,
+    quantity: 0,
+  }));
+}
+
+export async function createBooking(
+  input: CreateBookingRequest,
+  options?: { accessToken?: string | null },
+): Promise<BookingDetailData> {
+  const response = await fetch(`${API_BASE}/bookings`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildHeaders(options?.accessToken, {
+      'Content-Type': 'application/json',
+    }),
+    body: JSON.stringify(input),
+  });
+
+  if (!response.ok) {
+    throw await parseBookingsHttpError(response);
+  }
+
+  const json: unknown = await response.json();
+  return bookingDetailResponseSchema.parse(json).data;
+}
+
+export async function createBookingPayment(
+  bookingId: string,
+  options?: { accessToken?: string | null },
+): Promise<PaymentTransactionResponse['data']> {
+  const response = await fetch(
+    `${API_BASE}/bookings/${encodeURIComponent(bookingId)}/payments`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildHeaders(options?.accessToken),
+    },
+  );
+
+  if (!response.ok) {
+    throw await parseBookingsHttpError(response);
+  }
+
+  const json: unknown = await response.json();
+  return paymentTransactionResponseSchema.parse(json).data;
+}
+
+export async function fetchBookingPaymentStatus(
+  bookingId: string,
+  paymentTransactionId: string,
+  options?: { accessToken?: string | null; signal?: AbortSignal },
+): Promise<PaymentTransactionResponse['data']> {
+  const response = await fetch(
+    `${API_BASE}/bookings/${encodeURIComponent(bookingId)}/payments/${encodeURIComponent(paymentTransactionId)}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers: buildHeaders(options?.accessToken),
+      signal: options?.signal,
+    },
+  );
+
+  if (!response.ok) {
+    throw await parseBookingsHttpError(response);
+  }
+
+  const json: unknown = await response.json();
+  return paymentTransactionResponseSchema.parse(json).data;
+}
 
 export class BookingNotFoundError extends Error {
   readonly code = 'BOOKING_NOT_FOUND';
@@ -88,34 +247,47 @@ export async function fetchBookingsList(filter?: {
 
 export async function fetchBookingById(
   bookingId: string,
+  options?: { accessToken?: string | null; signal?: AbortSignal },
 ): Promise<BookingRecord> {
-  const idx = findIndexByIdOrCode(bookingId);
-  if (idx === -1) {
-    throw new BookingNotFoundError(bookingId);
+  const response = await fetch(
+    `${API_BASE}/bookings/${encodeURIComponent(bookingId)}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers: buildHeaders(options?.accessToken),
+      signal: options?.signal,
+    },
+  );
+
+  if (!response.ok) {
+    throw await parseBookingsHttpError(response);
   }
-  return cloneBooking(previewStore[idx]);
+
+  const json: unknown = await response.json();
+  const detail = bookingDetailResponseSchema.parse(json).data;
+  return mapBookingDetailToRecord(detail);
 }
 
 export async function lookupGuestBooking(
   bookingCode: string,
   email: string,
-): Promise<BookingRecord> {
-  const normalizedCode = bookingCode.trim().toUpperCase();
-  const normalizedEmail = email.trim().toLowerCase();
+): Promise<LookupBookingSummary> {
+  const response = await fetch(`${API_BASE}/bookings/lookup`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildHeaders(null, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      bookingCode: bookingCode.trim(),
+      email: email.trim(),
+    }),
+  });
 
-  const match = previewStore.find(
-    (item) =>
-      item.bookingCode.toUpperCase() === normalizedCode &&
-      item.customerEmailNormalized.toLowerCase() === normalizedEmail,
-  );
-
-  if (!match) {
-    throw new Error(
-      'Không tìm thấy đặt chỗ khớp mã và email đã nhập. Vui lòng kiểm tra lại.',
-    );
+  if (!response.ok) {
+    throw await parseBookingsHttpError(response);
   }
 
-  return cloneBooking(match);
+  const json: unknown = await response.json();
+  return lookupBookingResponseSchema.parse(json).data;
 }
 
 export async function submitCheckoutPreview(

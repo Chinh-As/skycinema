@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { SkyBand } from '@/components/sky/sky-band';
+import { useAuth } from '@/features/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -12,6 +13,7 @@ import { formatDate, formatPrice, formatTime } from '@/lib/format';
 import {
   BookingNotFoundError,
   cancelBookingPreview,
+  createBookingPayment,
   fetchBookingById,
 } from '../bookings-api';
 import { canCancelBooking } from '../bookings-logic';
@@ -21,8 +23,11 @@ export default function BookingDetailPage() {
   const { bookingId, id } = useParams();
   const resolvedId = bookingId ?? id ?? 'demo-booking-01';
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { accessToken } = useAuth();
+  const [isPaying, setIsPaying] = useState(false);
 
   const fromLookup =
     typeof location.state === 'object' &&
@@ -38,8 +43,9 @@ export default function BookingDetailPage() {
   >(null);
 
   const bookingQuery = useQuery({
-    queryKey: ['booking-detail', resolvedId],
-    queryFn: () => fetchBookingById(resolvedId),
+    queryKey: ['booking-detail', resolvedId, Boolean(accessToken)],
+    queryFn: ({ signal }) =>
+      fetchBookingById(resolvedId, { accessToken, signal }),
     retry: false,
   });
 
@@ -109,6 +115,18 @@ export default function BookingDetailPage() {
 
   const booking = bookingQuery.data;
   const cancelCheck = canCancelBooking(booking, Date.now());
+  const referenceNowMs = booking.serverNowIso
+    ? Date.parse(booking.serverNowIso)
+    : Date.now();
+  const holdExpiresMs = booking.holdExpiresAtIso
+    ? Date.parse(booking.holdExpiresAtIso)
+    : Number.NaN;
+  const canRetryPayment =
+    booking.status === 'pending_payment' &&
+    booking.visibility === 'full' &&
+    !Number.isNaN(holdExpiresMs) &&
+    holdExpiresMs >
+      (Number.isNaN(referenceNowMs) ? Date.now() : referenceNowMs);
 
   const handleConfirmCancel = async () => {
     if (isCancelling) return;
@@ -199,11 +217,13 @@ export default function BookingDetailPage() {
             comboSubtotalVnd: booking.combosSubtotalVnd,
             totalVnd: booking.totalVnd,
           }}
+          visibility={booking.visibility ?? 'masked'}
           maskedCustomer={{
             fullName: booking.customerNameMasked,
             email: booking.customerEmailMasked,
+            phone: booking.customerPhoneDisplay,
           }}
-          qrPayload={booking.ticketCode}
+          qrPayload={booking.qrPayload ?? booking.ticketCode}
         />
 
         <section
@@ -227,7 +247,47 @@ export default function BookingDetailPage() {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-3">
-            {cancelCheck.allowed && (
+            {canRetryPayment && (
+              <Button
+                type="button"
+                loading={isPaying}
+                disabled={isPaying}
+                onClick={() => {
+                  if (isPaying) return;
+                  setIsPaying(true);
+                  void createBookingPayment(booking.bookingId, { accessToken })
+                    .then((payment) => {
+                      let targetPath = `/payments?bookingRef=${encodeURIComponent(booking.bookingCode)}`;
+                      try {
+                        const parsedUrl = new URL(
+                          payment.checkoutUrl,
+                          window.location.origin,
+                        );
+                        if (parsedUrl.pathname.startsWith('/')) {
+                          targetPath = `${parsedUrl.pathname}${parsedUrl.search}`;
+                        }
+                      } catch {
+                        // Keep safe fallback path
+                      }
+                      navigate(targetPath);
+                    })
+                    .catch((err) => {
+                      toast({
+                        title: 'Không thể khởi tạo thanh toán',
+                        description:
+                          err instanceof Error
+                            ? err.message
+                            : 'Vui lòng thử lại.',
+                        variant: 'error',
+                      });
+                    })
+                    .finally(() => setIsPaying(false));
+                }}
+              >
+                Tiếp tục thanh toán
+              </Button>
+            )}
+            {booking.demoMode && cancelCheck.allowed && (
               <Button
                 type="button"
                 variant="danger"

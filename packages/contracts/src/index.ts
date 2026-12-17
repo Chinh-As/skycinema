@@ -133,3 +133,5 @@ export type PaymentCallbackHandlingOutcome = z.infer<
 export * from './demo-email';
 
 export * from './payment';
+
+export * from './bookings';

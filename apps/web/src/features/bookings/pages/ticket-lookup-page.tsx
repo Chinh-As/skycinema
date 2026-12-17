@@ -3,14 +3,13 @@ import { ArrowRight, Search, ShieldCheck } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { z } from 'zod';
+import type { LookupBookingSummary } from '@skycinema/contracts';
 import { SkyBand } from '@/components/sky/sky-band';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
 import { lookupGuestBooking } from '../bookings-api';
-import type { BookingRecord } from '../bookings-logic';
 import { BookingStatusBadge } from '../components/booking-status-badge';
 
 const lookupSchema = z.object({
@@ -24,14 +23,13 @@ const lookupSchema = z.object({
 type LookupFormValues = z.infer<typeof lookupSchema>;
 
 export default function TicketLookupPage() {
-  const [result, setResult] = useState<BookingRecord | null>(null);
+  const [result, setResult] = useState<LookupBookingSummary | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
 
   const {
     register,
     handleSubmit,
-    setValue,
     setError,
     setFocus,
     reset,
@@ -78,12 +76,6 @@ export default function TicketLookupPage() {
     }
   };
 
-  const handleFillDemo = () => {
-    setValue('bookingCode', 'SKC-20261220-8F2K');
-    setValue('email', 'khachhang@skycinema.vn');
-    setLookupError(null);
-  };
-
   const handleResetLookup = () => {
     reset({ bookingCode: '', email: '' });
     setResult(null);
@@ -102,7 +94,6 @@ export default function TicketLookupPage() {
               Nhập mã đặt chỗ và email đã dùng khi đặt vé. Khách vãng lai không
               cần đăng nhập tài khoản.
             </p>
-            <Badge tone="highlight">Dữ liệu mẫu</Badge>
           </div>
 
           <section
@@ -161,9 +152,6 @@ export default function TicketLookupPage() {
                   )}
                   <span>{isSearching ? 'Đang tra cứu…' : 'Tra cứu vé'}</span>
                 </Button>
-                <Button type="button" variant="ghost" onClick={handleFillDemo}>
-                  Điền dữ liệu mẫu
-                </Button>
               </div>
             </form>
 
@@ -215,11 +203,9 @@ export default function TicketLookupPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-muted-foreground">
-                    Phim &amp; định dạng
-                  </dt>
+                  <dt className="text-muted-foreground">Phim</dt>
                   <dd className="m-0 mt-0.5 font-semibold text-foreground">
-                    {result.movieTitle} ({result.formatLabel})
+                    {result.movieTitle}
                   </dd>
                 </div>
                 <div>
@@ -233,7 +219,7 @@ export default function TicketLookupPage() {
                 <div>
                   <dt className="text-muted-foreground">Ghế đã chọn</dt>
                   <dd className="m-0 mt-0.5 font-semibold text-foreground">
-                    {result.seats.map((s) => s.code).join(', ')}
+                    {result.seatCodes.join(', ')}
                   </dd>
                 </div>
                 <div>
@@ -247,7 +233,7 @@ export default function TicketLookupPage() {
               <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
                 <Button asChild>
                   <Link
-                    to={`/bookings/${result.bookingId}`}
+                    to={`/bookings/${result.id}`}
                     state={{ fromLookup: true }}
                   >
                     <span>Xem chi tiết vé &amp; mã QR</span>

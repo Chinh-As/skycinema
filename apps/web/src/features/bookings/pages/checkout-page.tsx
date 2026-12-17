@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import type { BookingDetailData } from '@skycinema/contracts';
 import { SkyBand } from '@/components/sky/sky-band';
+import { useAuth } from '@/features/auth/auth-context';
 import {
   AGE_RATINGS,
   AgeRatingBadge,
@@ -31,12 +33,16 @@ import { cn } from '@/lib/utils';
 import { DEMO_COMBOS } from '@/mocks/bookings';
 import {
   BookingNotFoundError,
+  createBooking,
+  createBookingPayment,
   fetchBookingById,
+  fetchBookingCombos,
   submitCheckoutPreview,
 } from '../bookings-api';
 import {
   calculateCheckoutTotalVnd,
   calculateCombosSubtotalVnd,
+  clearLiveHoldHandoff,
   isLiveHoldExpired,
   readLiveHoldHandoff,
   recipientSchema,
@@ -45,11 +51,16 @@ import {
   type RecipientFormValues,
 } from '../bookings-logic';
 import { BookingStepper } from '../components/booking-stepper';
+import { fetchSeatHoldById } from '../seat-map-api';
 import {
   URGENT_HOLD_THRESHOLD_SECONDS,
   computeRemainingHoldSeconds,
+  computeServerClockOffsetMs,
   formatCountdown,
 } from '../seat-map-logic';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function normalizeAgeRating(rating: string): AgeRating {
   return (AGE_RATINGS as readonly string[]).includes(rating)
@@ -188,6 +199,8 @@ export default function CheckoutPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const { user, accessToken } = useAuth();
+  const isHoldUuid = UUID_REGEX.test(bookingId);
 
   const liveHoldHandoff = useMemo<LiveHoldCheckoutHandoff | null>(() => {
     const state = location.state as {
@@ -207,16 +220,18 @@ export default function CheckoutPage() {
     return null;
   }, [bookingId, location.state]);
 
-  const bookingQuery = useQuery({
-    queryKey: ['booking-checkout', bookingId],
-    queryFn: () => fetchBookingById(bookingId),
-    enabled: liveHoldHandoff === null,
+  const holdQuery = useQuery({
+    queryKey: ['seat-hold-detail', bookingId, Boolean(accessToken)],
+    queryFn: ({ signal }) =>
+      fetchSeatHoldById(bookingId, { signal, accessToken }),
+    enabled: isHoldUuid,
     retry: false,
   });
 
   const realHold =
     !!liveHoldHandoff &&
-    !liveHoldHandoff.showtimeId.startsWith('demo-showtime-');
+    !liveHoldHandoff.showtimeId.startsWith('demo-showtime-') &&
+    Boolean(liveHoldHandoff.cinemaId);
   const cinemaId = liveHoldHandoff?.cinemaId;
   const catalog = useQuery({
     queryKey: ['checkout-combos', cinemaId],
@@ -233,43 +248,128 @@ export default function CheckoutPage() {
       );
     },
   });
+
+  const combosQuery = useQuery({
+    queryKey: ['booking-combos'],
+    queryFn: ({ signal }) => fetchBookingCombos({ signal }),
+    enabled: (isHoldUuid || liveHoldHandoff !== null) && !realHold,
+    retry: false,
+  });
+
+  const bookingQuery = useQuery({
+    queryKey: ['booking-checkout', bookingId],
+    queryFn: () => fetchBookingById(bookingId),
+    enabled: !isHoldUuid && liveHoldHandoff === null,
+    retry: false,
+  });
+
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [previewCombos, setCombos] = useState<ComboItem[]>(() =>
-    DEMO_COMBOS.map((c, index) => ({
-      ...c,
-      quantity: index === 0 ? 1 : 0,
-    })),
+    isHoldUuid || liveHoldHandoff !== null
+      ? []
+      : DEMO_COMBOS.map((c, index) => ({
+          ...c,
+          quantity: index === 0 ? 1 : 0,
+        })),
   );
   const combos: ComboItem[] = realHold
     ? (catalog.data ?? [])
         .filter((item) => item.cinemaId === cinemaId && item.isActive)
-        .map((item) => ({ ...item, quantity: quantities[item.id] ?? 0 }))
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          description: item.description ?? '',
+          priceVnd: item.priceVnd,
+          quantity: quantities[item.id] ?? 0,
+        }))
     : previewCombos;
   const [remainingSeconds, setRemainingSeconds] = useState<number>(225);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [createdBooking, setCreatedBooking] =
+    useState<BookingDetailData | null>(null);
 
   const {
     register,
     handleSubmit,
     setError,
     setFocus,
+    setValue,
+    getValues,
     formState: { errors },
   } = useForm<RecipientFormValues>({
     defaultValues: {
-      fullName: 'Nguyễn Anh Thái',
-      email: 'khachhang@skycinema.vn',
-      phone: '0901234567',
+      fullName: user?.fullName ?? '',
+      email: user?.email ?? '',
+      phone: '',
     },
   });
 
   useEffect(() => {
-    if (liveHoldHandoff) {
+    if (!user) return;
+    if (!getValues('fullName') && user.fullName) {
+      setValue('fullName', user.fullName);
+    }
+    if (!getValues('email') && user.email) {
+      setValue('email', user.email);
+    }
+  }, [user, getValues, setValue]);
+
+  useEffect(() => {
+    if (!combosQuery.data) return;
+    setCombos((prev) => {
+      const qtyMap = new Map(prev.map((c) => [c.id, c.quantity]));
+      return combosQuery.data.map((c) => ({
+        ...c,
+        quantity: qtyMap.get(c.id) ?? 0,
+      }));
+    });
+  }, [combosQuery.data]);
+
+  const effectiveHold = useMemo<LiveHoldCheckoutHandoff | null>(() => {
+    if (holdQuery.data) {
+      return {
+        source: 'live-hold',
+        holdId: holdQuery.data.holdId,
+        showtimeId: holdQuery.data.showtimeId,
+        movieTitle: holdQuery.data.movieTitle,
+        ageRating: (['P', 'K', 'T13', 'T16', 'T18'].includes(
+          holdQuery.data.ageRating,
+        )
+          ? holdQuery.data.ageRating
+          : 'P') as LiveHoldCheckoutHandoff['ageRating'],
+        format: holdQuery.data.formatLabel,
+        cinemaName: holdQuery.data.cinemaName,
+        roomName: holdQuery.data.roomName,
+        startsAtIso: holdQuery.data.startsAtIso,
+        seats: holdQuery.data.seats.map((s) => ({
+          id: s.id,
+          code: s.code,
+          seatType: (s.type === 'vip'
+            ? 'VIP'
+            : s.type === 'couple'
+              ? 'COUPLE'
+              : 'STANDARD') as 'STANDARD' | 'VIP' | 'COUPLE',
+          priceVnd: s.unitPriceVnd,
+        })),
+        ticketSubtotalVnd: holdQuery.data.seatsSubtotalVnd,
+        expiresAtIso: holdQuery.data.expiresAtIso,
+        serverTimeOffsetMs: computeServerClockOffsetMs(
+          holdQuery.data.serverNowIso,
+          Date.now(),
+        ),
+      };
+    }
+    return liveHoldHandoff;
+  }, [holdQuery.data, liveHoldHandoff]);
+
+  useEffect(() => {
+    if (effectiveHold) {
       const tick = () => {
         setRemainingSeconds(
           computeRemainingHoldSeconds(
-            liveHoldHandoff.expiresAtIso,
-            Date.now() + liveHoldHandoff.serverTimeOffsetMs,
+            effectiveHold.expiresAtIso,
+            Date.now() + effectiveHold.serverTimeOffsetMs,
           ),
         );
       };
@@ -304,7 +404,7 @@ export default function CheckoutPage() {
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [bookingQuery.data, liveHoldHandoff]);
+  }, [bookingQuery.data, effectiveHold]);
 
   const updateComboQuantity = (comboId: string, delta: number) => {
     if (realHold) {
@@ -344,37 +444,56 @@ export default function CheckoutPage() {
     }
 
     if (isSubmitting) return;
-    if (realHold && (catalog.isPending || catalog.isError)) return;
-    if (
-      realHold &&
-      (selectedCombos.length > 20 || totalVnd < 1 || totalVnd > 2147483647)
-    ) {
-      setSubmitError(
-        'Đơn vượt giới hạn thanh toán. Vui lòng kiểm tra số lượng combo.',
-      );
-      return;
-    }
     setIsSubmitting(true);
     setSubmitError(null);
 
     try {
-      if (liveHoldHandoff) {
-        if (isLiveHoldExpired(liveHoldHandoff, Date.now())) {
-          setRemainingSeconds(0);
-          setSubmitError(
-            'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+      if (effectiveHold) {
+        let bookingRecord = createdBooking;
+        if (!bookingRecord) {
+          if (isLiveHoldExpired(effectiveHold, Date.now())) {
+            setRemainingSeconds(0);
+            setSubmitError(
+              'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+            );
+            return;
+          }
+          bookingRecord = await createBooking(
+            {
+              holdId: effectiveHold.holdId,
+              customerName: parsed.data.fullName,
+              customerEmail: parsed.data.email,
+              customerPhone: parsed.data.phone,
+              combos: combos
+                .filter((c) => c.quantity > 0)
+                .map((c) => ({ comboId: c.id, quantity: c.quantity })),
+            },
+            { accessToken },
           );
-          return;
+          setCreatedBooking(bookingRecord);
+          clearLiveHoldHandoff(effectiveHold.holdId);
+        }
+        const payment = await createBookingPayment(bookingRecord.id, {
+          accessToken,
+        });
+        let targetPath = `/payments?bookingRef=${encodeURIComponent(bookingRecord.bookingCode)}`;
+        try {
+          const parsedUrl = new URL(
+            payment.checkoutUrl,
+            window.location.origin,
+          );
+          if (parsedUrl.pathname.startsWith('/')) {
+            targetPath = `${parsedUrl.pathname}${parsedUrl.search}`;
+          }
+        } catch {
+          // Keep safe internal fallback path
         }
         toast({
-          title: 'Đã ghi nhận thông tin nhận vé',
-          description:
-            'Chuyển sang bước thanh toán của phân hệ Thanh toán (đang chờ tích hợp cổng thanh toán).',
-          variant: 'info',
+          title: `Đã tạo đặt chỗ ${bookingRecord.bookingCode}`,
+          description: 'Đang chuyển sang bước thanh toán.',
+          variant: 'success',
         });
-        navigate(
-          `/payments?bookingId=${encodeURIComponent(liveHoldHandoff.holdId)}`,
-        );
+        navigate(targetPath);
         return;
       }
 
@@ -399,7 +518,11 @@ export default function CheckoutPage() {
     }
   };
 
-  if (liveHoldHandoff === null && bookingQuery.isPending) {
+  const isPendingLive =
+    (isHoldUuid && effectiveHold === null && holdQuery.isPending) ||
+    (!isHoldUuid && effectiveHold === null && bookingQuery.isPending);
+
+  if (isPendingLive) {
     return (
       <>
         <title>Combo và thông tin · SkyCinema</title>
@@ -420,8 +543,14 @@ export default function CheckoutPage() {
     );
   }
 
-  if (liveHoldHandoff === null && bookingQuery.isError) {
-    const isNotFound = bookingQuery.error instanceof BookingNotFoundError;
+  const liveError =
+    (isHoldUuid && holdQuery.isError ? holdQuery.error : null) ??
+    (!isHoldUuid && effectiveHold === null && bookingQuery.isError
+      ? bookingQuery.error
+      : null);
+
+  if (liveError !== null) {
+    const isNotFound = liveError instanceof BookingNotFoundError;
     return (
       <>
         <title>Combo và thông tin · SkyCinema</title>
@@ -437,13 +566,13 @@ export default function CheckoutPage() {
                   : 'Không thể tải trang xác nhận thông tin'
               }
               description={
-                bookingQuery.error instanceof Error
-                  ? bookingQuery.error.message
+                liveError instanceof Error
+                  ? liveError.message
                   : 'Đã xảy ra lỗi khi tải thông tin đơn.'
               }
               action={
                 <>
-                  {isNotFound ? (
+                  {isNotFound || isHoldUuid ? (
                     <Button asChild>
                       <Link to="/showtimes/demo-showtime-01/seats">
                         Chọn lại ghế
@@ -470,25 +599,24 @@ export default function CheckoutPage() {
   }
 
   const booking = bookingQuery.data;
-  const activeShowtimeId = liveHoldHandoff?.showtimeId ?? booking!.showtimeId;
-  const activeMovieTitle = liveHoldHandoff?.movieTitle ?? booking!.movieTitle;
+  const activeShowtimeId = effectiveHold?.showtimeId ?? booking!.showtimeId;
+  const activeMovieTitle = effectiveHold?.movieTitle ?? booking!.movieTitle;
   const activeAgeRating = normalizeAgeRating(
-    liveHoldHandoff?.ageRating ?? booking!.ageRating,
+    effectiveHold?.ageRating ?? booking!.ageRating,
   );
-  const activeFormat = liveHoldHandoff?.format ?? booking!.formatLabel;
-  const activeCinemaName = liveHoldHandoff?.cinemaName ?? booking!.cinemaName;
-  const activeRoomName = liveHoldHandoff?.roomName ?? booking!.roomName;
-  const activeStartsAtIso =
-    liveHoldHandoff?.startsAtIso ?? booking!.startsAtIso;
-  const activeSeatCodes = liveHoldHandoff
-    ? liveHoldHandoff.seats.map((s) => s.code)
+  const activeFormat = effectiveHold?.format ?? booking!.formatLabel;
+  const activeCinemaName = effectiveHold?.cinemaName ?? booking!.cinemaName;
+  const activeRoomName = effectiveHold?.roomName ?? booking!.roomName;
+  const activeStartsAtIso = effectiveHold?.startsAtIso ?? booking!.startsAtIso;
+  const activeSeatCodes = effectiveHold
+    ? effectiveHold.seats.map((s) => s.code)
     : booking!.seats.map((s) => s.code);
   const activeSeatsSubtotalVnd =
-    liveHoldHandoff?.ticketSubtotalVnd ?? booking!.seatsSubtotalVnd;
-  const activeCodeLabel = liveHoldHandoff
-    ? liveHoldHandoff.holdId
+    effectiveHold?.ticketSubtotalVnd ?? booking!.seatsSubtotalVnd;
+  const activeCodeLabel = effectiveHold
+    ? effectiveHold.holdId
     : booking!.bookingCode;
-  const isLiveHold = liveHoldHandoff !== null;
+  const isLiveHold = effectiveHold !== null;
 
   const hasHoldTimer = isLiveHold || booking?.holdExpiresAtIso !== null;
   const isExpired =
@@ -580,78 +708,100 @@ export default function CheckoutPage() {
                 </span>
               </div>
 
-              {realHold && catalog.isPending && (
-                <p role="status">Đang tải combo của rạp…</p>
-              )}
-              {realHold && catalog.isError && (
-                <div role="alert">
-                  Không tải được combo của rạp.{' '}
+              {(realHold ? catalog.isPending : isLiveHold && combosQuery.isPending) ? (
+                <SkeletonGroup
+                  label="Đang tải danh mục combo"
+                  className="grid gap-3"
+                >
+                  <Skeleton className="h-20 w-full rounded-control" />
+                  <Skeleton className="h-20 w-full rounded-control" />
+                  <Skeleton className="h-20 w-full rounded-control" />
+                </SkeletonGroup>
+              ) : (realHold ? catalog.isError : isLiveHold && combosQuery.isError) ? (
+                <div
+                  role="alert"
+                  className="flex flex-col justify-between gap-3 rounded-control border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive sm:flex-row sm:items-center"
+                >
+                  <p className="font-semibold">
+                    {realHold
+                      ? 'Không tải được combo của rạp.'
+                      : combosQuery.error instanceof Error
+                        ? combosQuery.error.message
+                        : 'Không thể tải danh mục combo từ máy chủ.'}
+                  </p>
                   <Button
                     type="button"
-                    variant="link"
-                    onClick={() => void catalog.refetch()}
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void (realHold ? catalog.refetch() : combosQuery.refetch())
+                    }
+                    className="shrink-0"
                   >
                     Thử lại
                   </Button>
                 </div>
-              )}
-              {realHold && catalog.isSuccess && !combos.length && (
-                <p>Rạp chưa có combo đang bán.</p>
-              )}
-              <ul className="m-0 list-none divide-y divide-border p-0">
-                {combos.map((combo, index) => (
-                  <li
-                    key={combo.id}
-                    className="flex flex-col justify-between gap-4 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center"
-                  >
-                    <div className="flex min-w-0 items-start gap-3.5">
-                      <ComboIllustration index={index} />
-                      <div className="min-w-0 space-y-0.5">
-                        <p className="text-base font-semibold text-foreground">
-                          {combo.name}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {combo.description}
-                        </p>
-                        <p className="whitespace-nowrap pt-0.5 text-sm font-semibold text-highlight tabular-nums">
-                          {formatPrice(combo.priceVnd)}
-                        </p>
+              ) : combos.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Hiện chưa có combo bắp nước mở bán. Bạn vẫn có thể tiếp tục
+                  đặt vé.
+                </p>
+              ) : (
+                <ul className="m-0 list-none divide-y divide-border p-0">
+                  {combos.map((combo, index) => (
+                    <li
+                      key={combo.id}
+                      className="flex flex-col justify-between gap-4 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-center"
+                    >
+                      <div className="flex min-w-0 items-start gap-3.5">
+                        <ComboIllustration index={index} />
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-base font-semibold text-foreground">
+                            {combo.name}
+                          </p>
+                          <p className="text-sm text-muted-foreground">
+                            {combo.description}
+                          </p>
+                          <p className="whitespace-nowrap pt-0.5 text-sm font-semibold text-highlight tabular-nums">
+                            {formatPrice(combo.priceVnd)}
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="inline-flex shrink-0 items-center self-start overflow-hidden rounded-control border border-field bg-card sm:self-center">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Giảm số lượng ${combo.name}`}
-                        disabled={isExpired || combo.quantity === 0}
-                        onClick={() => updateComboQuantity(combo.id, -1)}
-                        className="rounded-none border-r border-border"
-                      >
-                        <Minus className="size-4" aria-hidden="true" />
-                      </Button>
-                      <span
-                        aria-live="polite"
-                        className="inline-flex min-w-11 items-center justify-center px-2 text-base font-semibold text-foreground tabular-nums"
-                      >
-                        {combo.quantity}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Tăng số lượng ${combo.name}`}
-                        disabled={isExpired || combo.quantity >= 10}
-                        onClick={() => updateComboQuantity(combo.id, 1)}
-                        className="rounded-none border-l border-border"
-                      >
-                        <Plus className="size-4" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                      <div className="inline-flex shrink-0 items-center self-start overflow-hidden rounded-control border border-field bg-card sm:self-center">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Giảm số lượng ${combo.name}`}
+                          disabled={isExpired || combo.quantity === 0}
+                          onClick={() => updateComboQuantity(combo.id, -1)}
+                          className="rounded-none border-r border-border"
+                        >
+                          <Minus className="size-4" aria-hidden="true" />
+                        </Button>
+                        <span
+                          aria-live="polite"
+                          className="inline-flex min-w-11 items-center justify-center px-2 text-base font-semibold text-foreground tabular-nums"
+                        >
+                          {combo.quantity}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Tăng số lượng ${combo.name}`}
+                          disabled={isExpired || combo.quantity >= 10}
+                          onClick={() => updateComboQuantity(combo.id, 1)}
+                          className="rounded-none border-l border-border"
+                        >
+                          <Plus className="size-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
 
             <section
@@ -728,12 +878,25 @@ export default function CheckoutPage() {
                 </Field>
 
                 {submitError && (
-                  <p
+                  <div
                     role="alert"
-                    className="rounded-control bg-destructive-soft px-3.5 py-2.5 text-sm font-semibold text-destructive"
+                    className="space-y-1.5 rounded-control bg-destructive-soft px-3.5 py-2.5 text-sm font-semibold text-destructive"
                   >
-                    {submitError}
-                  </p>
+                    <p>{submitError}</p>
+                    {createdBooking && (
+                      <p className="font-normal">
+                        Đơn đặt chỗ đã được tạo. Bạn có thể bấm lại thanh toán
+                        hoặc{' '}
+                        <Link
+                          to={`/bookings/${createdBooking.id}`}
+                          className="underline"
+                        >
+                          Xem đơn {createdBooking.bookingCode}
+                        </Link>
+                        .
+                      </p>
+                    )}
+                  </div>
                 )}
               </form>
             </section>

@@ -22,6 +22,9 @@ services:
       TRUST_PROXY_HOPS: 1
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local_core_jwt_access_secret_change_in_prod}
       JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      PAYMENT_API_BASE_URL: ${PAYMENT_API_BASE_URL:-http://payment:3002}
+      PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET:-}
+      PAYMENT_CALLBACK_SECRET: ${PAYMENT_CALLBACK_SECRET:-local-payment-callback-secret-change-me}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
     ports: ['127.0.0.1:3001:3001']
