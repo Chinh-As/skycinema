@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { AuthSessionResponse, AuthUser } from '@skycinema/contracts';
-import { ApiError, apiRequest } from '@/lib/api';
+import { ApiError, apiRequest } from '../../lib/api';
 import { logoutSession, refreshSession } from './api';
 
 type AuthSession = {
@@ -23,6 +23,7 @@ type AuthContextValue = {
   isAuthenticated: boolean;
   isBootstrapping: boolean;
   setSession: (session: AuthSessionResponse['data']) => void;
+  updateUser: (user: AuthUser) => void;
   refreshAccessToken: () => Promise<string | null>;
   authenticatedRequest: (
     path: string,
@@ -73,6 +74,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const next = { user: data.user, accessToken: data.accessToken };
     sessionRef.current = next;
     setSessionState(next);
+  }, []);
+
+  const updateUser = useCallback((user: AuthUser) => {
+    setSessionState((current) => {
+      if (!current) {
+        return current;
+      }
+      const next = { ...current, user };
+      sessionRef.current = next;
+      return next;
+    });
   }, []);
 
   const refreshAccessToken = useCallback(async (): Promise<string | null> => {
@@ -156,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(session),
       isBootstrapping,
       setSession,
+      updateUser,
       refreshAccessToken,
       authenticatedRequest,
       logout,
@@ -164,6 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session,
       isBootstrapping,
       setSession,
+      updateUser,
       refreshAccessToken,
       authenticatedRequest,
       logout,
