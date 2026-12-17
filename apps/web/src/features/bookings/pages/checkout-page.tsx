@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { comboListSchema, cinemaParamsSchema } from '@skycinema/contracts';
+import { apiGet } from '@/lib/api';
+import { allOptions } from '@/features/cinemas/api/scheduling-api';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -225,10 +228,31 @@ export default function CheckoutPage() {
     retry: false,
   });
 
+  const realHold =
+    !!liveHoldHandoff &&
+    !liveHoldHandoff.showtimeId.startsWith('demo-showtime-') &&
+    Boolean(liveHoldHandoff.cinemaId);
+  const cinemaId = liveHoldHandoff?.cinemaId;
+  const catalog = useQuery({
+    queryKey: ['checkout-combos', cinemaId],
+    enabled: realHold,
+    retry: false,
+    queryFn: async () => {
+      const scope = cinemaParamsSchema.parse({ cinemaId });
+      return allOptions(async (page) =>
+        comboListSchema.parse(
+          await apiGet(
+            '/combos?cinemaId=' + scope.cinemaId + '&pageSize=100&page=' + page,
+          ),
+        ),
+      );
+    },
+  });
+
   const combosQuery = useQuery({
     queryKey: ['booking-combos'],
     queryFn: ({ signal }) => fetchBookingCombos({ signal }),
-    enabled: isHoldUuid || liveHoldHandoff !== null,
+    enabled: (isHoldUuid || liveHoldHandoff !== null) && !realHold,
     retry: false,
   });
 
@@ -239,7 +263,8 @@ export default function CheckoutPage() {
     retry: false,
   });
 
-  const [combos, setCombos] = useState<ComboItem[]>(() =>
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [previewCombos, setCombos] = useState<ComboItem[]>(() =>
     isHoldUuid || liveHoldHandoff !== null
       ? []
       : DEMO_COMBOS.map((c, index) => ({
@@ -247,6 +272,17 @@ export default function CheckoutPage() {
           quantity: index === 0 ? 1 : 0,
         })),
   );
+  const combos: ComboItem[] = realHold
+    ? (catalog.data ?? [])
+        .filter((item) => item.cinemaId === cinemaId && item.isActive)
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          description: item.description ?? '',
+          priceVnd: item.priceVnd,
+          quantity: quantities[item.id] ?? 0,
+        }))
+    : previewCombos;
   const [remainingSeconds, setRemainingSeconds] = useState<number>(225);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -371,6 +407,13 @@ export default function CheckoutPage() {
   }, [bookingQuery.data, effectiveHold]);
 
   const updateComboQuantity = (comboId: string, delta: number) => {
+    if (realHold) {
+      setQuantities((prev) => ({
+        ...prev,
+        [comboId]: Math.min(10, Math.max(0, (prev[comboId] ?? 0) + delta)),
+      }));
+      return;
+    }
     setCombos((prev) =>
       prev.map((item) =>
         item.id === comboId
@@ -665,7 +708,7 @@ export default function CheckoutPage() {
                 </span>
               </div>
 
-              {isLiveHold && combosQuery.isPending ? (
+              {(realHold ? catalog.isPending : isLiveHold && combosQuery.isPending) ? (
                 <SkeletonGroup
                   label="Đang tải danh mục combo"
                   className="grid gap-3"
@@ -674,21 +717,25 @@ export default function CheckoutPage() {
                   <Skeleton className="h-20 w-full rounded-control" />
                   <Skeleton className="h-20 w-full rounded-control" />
                 </SkeletonGroup>
-              ) : isLiveHold && combosQuery.isError ? (
+              ) : (realHold ? catalog.isError : isLiveHold && combosQuery.isError) ? (
                 <div
                   role="alert"
                   className="flex flex-col justify-between gap-3 rounded-control border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive sm:flex-row sm:items-center"
                 >
                   <p className="font-semibold">
-                    {combosQuery.error instanceof Error
-                      ? combosQuery.error.message
-                      : 'Không thể tải danh mục combo từ máy chủ.'}
+                    {realHold
+                      ? 'Không tải được combo của rạp.'
+                      : combosQuery.error instanceof Error
+                        ? combosQuery.error.message
+                        : 'Không thể tải danh mục combo từ máy chủ.'}
                   </p>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => void combosQuery.refetch()}
+                    onClick={() =>
+                      void (realHold ? catalog.refetch() : combosQuery.refetch())
+                    }
                     className="shrink-0"
                   >
                     Thử lại
@@ -953,7 +1000,11 @@ export default function CheckoutPage() {
                   type="submit"
                   form="checkout-recipient-form"
                   loading={isSubmitting}
-                  disabled={isExpired || isSubmitting}
+                  disabled={
+                    isExpired ||
+                    isSubmitting ||
+                    (realHold && (catalog.isPending || catalog.isError))
+                  }
                   className="w-full"
                 >
                   <span>
