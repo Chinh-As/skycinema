@@ -1,14 +1,13 @@
-import { mockResponse } from '../../../lib/mock-response';
-import { normalizeSearchText } from '../../../lib/text';
-import { GENRES } from '../../../mocks/genres';
-import { MOVIES } from '../../../mocks/movies';
-import { SHOWTIMES } from '../../../mocks/showtimes';
-import type { Genre, Movie, MovieStatus, Paginated } from '../types';
 import {
-  genreNameSchema,
-  movieInputSchema,
+  adminGenreListResponseSchema,
+  adminGenreResponseSchema,
+  adminMovieListResponseSchema,
+  adminMovieResponseSchema,
+  type AdminMovieDto,
   type MovieInput,
-} from './movie-schema';
+} from '@skycinema/contracts';
+import { ApiError, apiRequest } from '../../../lib/api';
+import type { Genre, Movie, MovieStatus, Paginated } from '../types';
 
 export type AdminMovie = Movie & { genres: Genre[]; showtimeCount: number };
 
@@ -27,7 +26,10 @@ export type AdminErrorCode =
   | 'VALIDATION_ERROR'
   | 'MOVIE_HAS_SHOWTIMES'
   | 'GENRE_EXISTS'
-  | 'GENRE_IN_USE';
+  | 'GENRE_IN_USE'
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'UNKNOWN';
 
 export class AdminApiError extends Error {
   constructor(
@@ -40,202 +42,124 @@ export class AdminApiError extends Error {
   }
 }
 
-const MAX_PAGE_SIZE = 100;
-
-function showtimeCount(movieId: string) {
-  return SHOWTIMES.filter((showtime) => showtime.movieId === movieId).length;
-}
-
-function toAdminMovie(movie: Movie): AdminMovie {
-  return {
-    ...movie,
-    genres: GENRES.filter((genre) => movie.genreIds.includes(genre.id)),
-    showtimeCount: showtimeCount(movie.id),
-  };
-}
-
-function findMovieIndex(movieId: string) {
-  const index = MOVIES.findIndex((movie) => movie.id === movieId);
-  if (index === -1) {
-    throw new AdminApiError('NOT_FOUND', 'Không tìm thấy phim');
-  }
-  return index;
-}
-
-function validateMovie(input: unknown): MovieInput {
-  const parsed = movieInputSchema.safeParse(input);
-  if (!parsed.success) {
-    throw new AdminApiError('VALIDATION_ERROR', 'Dữ liệu phim không hợp lệ');
-  }
-  const unknownGenre = parsed.data.genreIds.find(
-    (genreId) => !GENRES.some((genre) => genre.id === genreId),
-  );
-  if (unknownGenre) {
-    throw new AdminApiError('VALIDATION_ERROR', 'Thể loại không tồn tại');
-  }
-  return parsed.data;
-}
-
-function nextId(prefix: string, ids: string[]) {
-  const max = ids.reduce((highest, id) => {
-    const value = Number(id.slice(prefix.length));
-    return Number.isFinite(value) ? Math.max(highest, value) : highest;
-  }, 0);
-  return `${prefix}${String(max + 1).padStart(2, '0')}`;
-}
-
-function list(params: AdminMovieListParams): Promise<Paginated<AdminMovie>> {
-  return mockResponse(() => {
-    const size = Math.min(Math.max(params.pageSize, 1), MAX_PAGE_SIZE);
-    const term = normalizeSearchText(params.q);
-    const matches = MOVIES.filter(
-      (movie) =>
-        (!term ||
-          normalizeSearchText(movie.title).includes(term) ||
-          normalizeSearchText(movie.originalTitle ?? '').includes(term)) &&
-        (!params.genreId || movie.genreIds.includes(params.genreId)) &&
-        (!params.status || movie.status === params.status),
-    );
-    const pageCount = Math.max(Math.ceil(matches.length / size), 1);
-    const page = Math.min(Math.max(params.page, 1), pageCount);
-    const start = (page - 1) * size;
-    return {
-      items: matches.slice(start, start + size).map(toAdminMovie),
-      total: matches.length,
-      page,
-      pageSize: size,
-    };
-  });
-}
-
-function create(input: MovieInput): Promise<AdminMovie> {
-  return mockResponse(() => {
-    const data = validateMovie(input);
-    const movie: Movie = {
-      ...data,
-      id: nextId(
-        'demo-movie-',
-        MOVIES.map((item) => item.id),
-      ),
-    };
-    MOVIES.unshift(movie);
-    return toAdminMovie(movie);
-  });
-}
-
-function update(movieId: string, input: MovieInput): Promise<AdminMovie> {
-  return mockResponse(() => {
-    const index = findMovieIndex(movieId);
-    const movie: Movie = { ...MOVIES[index], ...validateMovie(input) };
-    MOVIES[index] = movie;
-    return toAdminMovie(movie);
-  });
-}
-
-function setStatus(movieId: string, status: MovieStatus): Promise<AdminMovie> {
-  return mockResponse(() => {
-    const index = findMovieIndex(movieId);
-    const movie: Movie = { ...MOVIES[index], status };
-    MOVIES[index] = movie;
-    return toAdminMovie(movie);
-  });
-}
-
-function remove(movieId: string): Promise<void> {
-  return mockResponse(() => {
-    const index = findMovieIndex(movieId);
-    const count = showtimeCount(movieId);
-    if (count > 0) {
-      throw new AdminApiError(
-        'MOVIE_HAS_SHOWTIMES',
-        'Phim đã có suất chiếu nên không xóa được',
-        { showtimeCount: count },
-      );
-    }
-    MOVIES.splice(index, 1);
-  });
-}
-
-function slugify(name: string) {
-  return normalizeSearchText(name)
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-}
-
-function assertGenreName(name: string, exceptId?: string) {
-  const parsed = genreNameSchema.safeParse(name);
-  if (!parsed.success) {
-    throw new AdminApiError('VALIDATION_ERROR', 'Tên thể loại không hợp lệ');
-  }
-  const slug = slugify(parsed.data);
-  if (GENRES.some((genre) => genre.slug === slug && genre.id !== exceptId)) {
-    throw new AdminApiError('GENRE_EXISTS', 'Thể loại này đã có');
-  }
-  return { name: parsed.data, slug };
-}
-
-function movieCount(genreId: string) {
-  return MOVIES.filter((movie) => movie.genreIds.includes(genreId)).length;
-}
-
-function listGenres(): Promise<AdminGenre[]> {
-  return mockResponse(() =>
-    GENRES.map((genre) => ({ ...genre, movieCount: movieCount(genre.id) })),
-  );
-}
-
-function createGenre(name: string): Promise<AdminGenre> {
-  return mockResponse(() => {
-    const genre: Genre = {
-      id: nextId(
-        'demo-genre-',
-        GENRES.map((item) => item.id),
-      ),
-      ...assertGenreName(name),
-    };
-    GENRES.push(genre);
-    return { ...genre, movieCount: 0 };
-  });
-}
-
-function renameGenre(genreId: string, name: string): Promise<AdminGenre> {
-  return mockResponse(() => {
-    const index = GENRES.findIndex((genre) => genre.id === genreId);
-    if (index === -1) {
-      throw new AdminApiError('NOT_FOUND', 'Không tìm thấy thể loại');
-    }
-    const genre: Genre = {
-      ...GENRES[index],
-      ...assertGenreName(name, genreId),
-    };
-    GENRES[index] = genre;
-    return { ...genre, movieCount: movieCount(genreId) };
-  });
-}
-
-function removeGenre(genreId: string): Promise<void> {
-  return mockResponse(() => {
-    const index = GENRES.findIndex((genre) => genre.id === genreId);
-    if (index === -1) {
-      throw new AdminApiError('NOT_FOUND', 'Không tìm thấy thể loại');
-    }
-    const count = movieCount(genreId);
-    if (count > 0) {
-      throw new AdminApiError(
-        'GENRE_IN_USE',
-        `Thể loại đang có ${count} phim nên không xóa được`,
-        { movieCount: count },
-      );
-    }
-    GENRES.splice(index, 1);
-  });
-}
-
-export const adminMoviesApi = { list, create, update, setStatus, remove };
-
-export const adminGenresApi = {
-  list: listGenres,
-  create: createGenre,
-  rename: renameGenre,
-  remove: removeGenre,
+const KNOWN_CODES: Record<string, AdminErrorCode> = {
+  MOVIE_NOT_FOUND: 'NOT_FOUND',
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
+  MOVIE_HAS_SHOWTIMES: 'MOVIE_HAS_SHOWTIMES',
+  GENRE_EXISTS: 'GENRE_EXISTS',
+  GENRE_IN_USE: 'GENRE_IN_USE',
+  UNAUTHORIZED: 'UNAUTHORIZED',
+  FORBIDDEN: 'FORBIDDEN',
 };
+
+function toAdminError(error: unknown): unknown {
+  if (!(error instanceof ApiError)) return error;
+  const code =
+    error.code === 'GENRE_NOT_FOUND'
+      ? error.status === 404
+        ? 'NOT_FOUND'
+        : 'VALIDATION_ERROR'
+      : (KNOWN_CODES[error.code] ?? 'UNKNOWN');
+  const details =
+    error.details && typeof error.details === 'object'
+      ? (error.details as Record<string, number | string>)
+      : undefined;
+  return new AdminApiError(code, error.message, details);
+}
+
+export function adminErrorDescription(error: unknown, fallback: string) {
+  if (error instanceof AdminApiError && error.code === 'UNAUTHORIZED') {
+    return 'Bạn cần đăng nhập bằng tài khoản quản trị để dùng trang này.';
+  }
+  if (error instanceof AdminApiError && error.code === 'FORBIDDEN') {
+    return 'Tài khoản này không có quyền quản trị phim.';
+  }
+  return fallback;
+}
+
+function toAdminMovie(movie: AdminMovieDto): AdminMovie {
+  return { ...movie, genreIds: movie.genres.map((genre) => genre.id) };
+}
+
+export function createAdminMoviesApi(accessToken: string | null) {
+  async function request(path: string, method = 'GET', body?: object) {
+    if (!accessToken) {
+      throw new AdminApiError(
+        'UNAUTHORIZED',
+        'Vui lòng đăng nhập bằng tài khoản quản trị',
+      );
+    }
+    try {
+      return await apiRequest('/admin' + path, {
+        method,
+        accessToken,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch (error) {
+      throw toAdminError(error);
+    }
+  }
+
+  const movies = {
+    async list(params: AdminMovieListParams): Promise<Paginated<AdminMovie>> {
+      const search = new URLSearchParams({
+        page: String(params.page),
+        pageSize: String(params.pageSize),
+      });
+      if (params.q.trim()) search.set('q', params.q.trim());
+      if (params.genreId) search.set('genreId', params.genreId);
+      if (params.status) search.set('status', params.status);
+      const { data, pagination } = adminMovieListResponseSchema.parse(
+        await request('/movies?' + search),
+      );
+      return {
+        items: data.map(toAdminMovie),
+        total: pagination.total,
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+      };
+    },
+    async create(input: MovieInput) {
+      const { data } = adminMovieResponseSchema.parse(
+        await request('/movies', 'POST', input),
+      );
+      return toAdminMovie(data);
+    },
+    async update(movieId: string, input: MovieInput) {
+      const { data } = adminMovieResponseSchema.parse(
+        await request(`/movies/${movieId}`, 'PATCH', input),
+      );
+      return toAdminMovie(data);
+    },
+    async setStatus(movieId: string, status: MovieStatus) {
+      const { data } = adminMovieResponseSchema.parse(
+        await request(`/movies/${movieId}`, 'PATCH', { status }),
+      );
+      return toAdminMovie(data);
+    },
+    async remove(movieId: string) {
+      await request(`/movies/${movieId}`, 'DELETE');
+    },
+  };
+
+  const genres = {
+    async list(): Promise<AdminGenre[]> {
+      return adminGenreListResponseSchema.parse(await request('/genres')).data;
+    },
+    async create(name: string): Promise<AdminGenre> {
+      return adminGenreResponseSchema.parse(
+        await request('/genres', 'POST', { name }),
+      ).data;
+    },
+    async rename(genreId: string, name: string): Promise<AdminGenre> {
+      return adminGenreResponseSchema.parse(
+        await request(`/genres/${genreId}`, 'PATCH', { name }),
+      ).data;
+    },
+    async remove(genreId: string) {
+      await request(`/genres/${genreId}`, 'DELETE');
+    },
+  };
+
+  return { movies, genres };
+}

@@ -34,6 +34,10 @@ import {
   createCinemasRouter,
   createShowtimeLayoutRouter,
 } from './modules/cinemas/cinemas.router';
+import {
+  createAdminMoviesRouter,
+  createMoviesRouter,
+} from './modules/movies/movies.router';
 
 export interface CreateAppOptions {
   database?: Knex;
@@ -116,6 +120,8 @@ export function createApp({
   );
   app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
+  app.use('/api/v1', createMoviesRouter(database));
+  app.use('/api/v1/admin', createAdminMoviesRouter(database));
 
   app.use('/api/v1', createSchedulingRouter(database));
   const resolvedBookingsRepository =
