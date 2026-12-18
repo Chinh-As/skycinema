@@ -708,7 +708,11 @@ export default function CheckoutPage() {
                 </span>
               </div>
 
-              {(realHold ? catalog.isPending : isLiveHold && combosQuery.isPending) ? (
+              {(
+                realHold
+                  ? catalog.isPending
+                  : isLiveHold && combosQuery.isPending
+              ) ? (
                 <SkeletonGroup
                   label="Đang tải danh mục combo"
                   className="grid gap-3"
@@ -717,7 +721,9 @@ export default function CheckoutPage() {
                   <Skeleton className="h-20 w-full rounded-control" />
                   <Skeleton className="h-20 w-full rounded-control" />
                 </SkeletonGroup>
-              ) : (realHold ? catalog.isError : isLiveHold && combosQuery.isError) ? (
+              ) : (
+                  realHold ? catalog.isError : isLiveHold && combosQuery.isError
+                ) ? (
                 <div
                   role="alert"
                   className="flex flex-col justify-between gap-3 rounded-control border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive sm:flex-row sm:items-center"
@@ -734,7 +740,9 @@ export default function CheckoutPage() {
                     variant="outline"
                     size="sm"
                     onClick={() =>
-                      void (realHold ? catalog.refetch() : combosQuery.refetch())
+                      void (realHold
+                        ? catalog.refetch()
+                        : combosQuery.refetch())
                     }
                     className="shrink-0"
                   >
