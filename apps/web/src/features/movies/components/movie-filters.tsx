@@ -1,10 +1,10 @@
 import { Field } from '../../../components/ui/field';
 import { Select } from '../../../components/ui/select';
 import { Button } from '../../../components/ui/button';
-import { formatDayMonth, formatWeekday } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import { useCinemas, useShowtimeDates } from '../hooks/use-showtimes';
 import {
+  dateOptionLabel,
   SHOWTIME_FORMATS,
   TIME_SLOTS,
   type MovieFilters as Filters,
@@ -19,11 +19,6 @@ type MovieFiltersProps = {
   canClear: boolean;
   className?: string;
 };
-
-function dateLabel(date: string, index: number) {
-  const label = `${formatWeekday(`${date}T12:00:00+07:00`)} ${formatDayMonth(`${date}T12:00:00+07:00`)}`;
-  return index === 0 ? `Hôm nay, ${label}` : label;
-}
 
 export function MovieFilters({
   filters,
@@ -90,9 +85,9 @@ export function MovieFilters({
             onChange={(event) => onChange({ date: event.target.value || null })}
           >
             <option value="">Mọi ngày</option>
-            {dates.data?.map((date, index) => (
+            {dates.data?.map((date) => (
               <option key={date} value={date}>
-                {dateLabel(date, index)}
+                {dateOptionLabel(date)}
               </option>
             ))}
           </Select>
