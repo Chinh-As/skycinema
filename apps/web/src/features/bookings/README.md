@@ -6,9 +6,9 @@ Mô-đun **Đặt chỗ & Vé** do Nguyễn Anh Thái phụ trách, đã đồng
 
 ### Khách hàng (`CustomerLayout`)
 
-- `/showtimes/:showtimeId/seats` (`pages/seat-selection-page.tsx`): Chọn & giữ ghế nối Core API thật (`GET /api/v1/showtimes/:showtimeId/seats`, `POST /api/v1/showtimes/:showtimeId/holds`, `DELETE /api/v1/holds/:holdId`), đồng hồ đếm ngược máy chủ, trình chuyển suất chiếu nhanh kèm `Dialog` xác nhận giải phóng ghế đang giữ, và bàn giao `LiveHoldCheckoutHandoff` sang checkout.
-- `/checkout/:bookingId` (`pages/checkout-page.tsx`): Combo bắp nước & thông tin nhận vé QR; đọc ưu tiên `LiveHoldCheckoutHandoff` (qua `location.state` hoặc `sessionStorage`) khi vừa giữ ghế xong, hoặc gắn nhãn `Dữ liệu mẫu` khi mở trực tiếp route xem trước.
-- `/lookup` (`pages/ticket-lookup-page.tsx`): Tra cứu vé cho khách vãng lai với che PII một phần và URL sạch.
+- `/showtimes/:showtimeId/seats` (`pages/seat-selection-page.tsx`): Chọn & giữ ghế nối Core API thật (`GET /api/v1/showtimes/:showtimeId/seats`, `POST /api/v1/showtimes/:showtimeId/holds`, `DELETE /api/v1/holds/:holdId`), hỗ trợ ghế `unavailable` (bảo trì/tạm khóa), đồng hồ đếm ngược máy chủ, trình chuyển suất chiếu thật (`GET /api/v1/showtimes`) kèm `Dialog` xác nhận giải phóng ghế đang giữ, và bàn giao `LiveHoldCheckoutHandoff` sang checkout.
+- `/checkout/:bookingId` (`pages/checkout-page.tsx`): Combo bắp nước & thông tin nhận vé QR; nạp combo từ Core API (`GET /api/v1/combos`, `GET /api/v1/bookings/combos`), đọc `LiveHoldCheckoutHandoff` (qua `location.state` hoặc `sessionStorage`) hoặc `GET /api/v1/holds/:holdId`, tạo đơn và khởi tạo thanh toán qua Core (`POST /api/v1/bookings`, `POST /api/v1/bookings/:bookingId/payments`). Mở trực tiếp không có phiên giữ thật sẽ hiển thị chế độ `Dữ liệu mẫu`.
+- `/lookup` (`pages/ticket-lookup-page.tsx`): Tra cứu vé cho khách vãng lai & thành viên nối Core API (`POST /api/v1/bookings/lookup`, `GET /api/v1/bookings/:bookingId`) cho cả 4 trạng thái đơn (`pending_payment`, `confirmed`, `cancelled`, `expired`), che PII một phần, chỉ hiển thị mã vé/QR khi `confirmed` và URL sạch.
 - `/bookings` (`pages/booking-history-page.tsx`): Vé của tôi với `Tabs` (`Sắp tới` / `Lịch sử`), `Pagination` và hỗ trợ `useDemoState` (`?_state=loading|empty|error`).
 - `/bookings/:bookingId` (`pages/booking-detail-page.tsx`): Đọc chuẩn tham số `:bookingId`, hiển thị `BoardingPassTicket`, mã QR token hóa (không hardcode hex / không chứa bí mật) và `Dialog` hủy đơn trước giờ chiếu tối thiểu 60 phút.
 
@@ -20,10 +20,10 @@ Mô-đun **Đặt chỗ & Vé** do Nguyễn Anh Thái phụ trách, đã đồng
 
 ## Kiểm thử & Kiểm định
 
-- **Unit tests**: `npx vitest run tests/bookings-logic.test.ts tests/bookings-seat-map.test.ts`
-- **Playwright E2E (8 route × 3 chế độ trời × `data-motion="paused"` × `320/360/768/1280px`)**: `npx playwright test tests/e2e/bookings-sky-sync.spec.ts`
+- **Unit & Integration tests**: `npx vitest run tests/bookings-logic.test.ts tests/bookings-seat-map.test.ts tests/bookings-checkout-payment.integration.test.ts`
+- **Playwright E2E (8 route × 3 chế độ trời × `data-motion="paused"` × `320/360/768/1280px` và luồng checkout)**: `npx playwright test tests/e2e/bookings-sky-sync.spec.ts tests/e2e/bookings-checkout-payment.spec.ts`
 - **`design-taste-frontend`**: Chạy tuần tự `copy-lint.mjs`, `consistency.mjs`, `assets/layout/check.mjs`, `perf.mjs` và `gate.mjs` trên local preview server (`apps/web/dist`) để kiểm tra tương phản, tập trung bàn phím, kích thước nút chạm và bố cục đáp ứng.
 
 ## Làm sau
 
-- Nối `bookings-api.ts` sang Core API thật (tạo đơn, checkout, thanh toán giả lập với `services/payment`, nhận vé QR/email, hủy đơn, check-in) và bổ sung WebSocket cập nhật sơ đồ ghế thời gian thực.
+- Hoàn thiện nối Core API thật cho hủy đơn, gửi email vé QR, lịch sử vé (`/bookings`), quầy check-in (`/admin/check-in`), danh sách khán giả (`/admin/showtimes/:showtimeId/audience`), đồng bộ trang `/payments` với Core BFF và bổ sung WebSocket cập nhật sơ đồ ghế thời gian thực.
