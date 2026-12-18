@@ -1,9 +1,38 @@
 import { expect, test } from '@playwright/test';
 import { createSeatHoldResponseSchema } from '@skycinema/contracts';
 
+const SWITCH_SHOWTIMES_PAYLOAD = {
+  data: [
+    {
+      id: 'demo-showtime-01',
+      movieTitle: 'Đào, Phở và Piano',
+      cinemaName: 'SkyCinema Nguyễn Trãi',
+      roomName: 'Phòng 03',
+      startsAt: '2026-12-20T19:30:00+07:00',
+      format: '2D Phụ đề',
+    },
+    {
+      id: 'demo-showtime-02',
+      movieTitle: 'Mai',
+      cinemaName: 'SkyCinema Nguyễn Trãi',
+      roomName: 'Phòng 02',
+      startsAt: '2026-12-20T21:45:00+07:00',
+      format: '2D Tiếng Việt',
+    },
+  ],
+};
+
 test('chỉ giải phóng ghế sau khi xác nhận đổi sang suất khác', async ({
   page,
 }) => {
+  await page.route('**/api/v1/showtimes?*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(SWITCH_SHOWTIMES_PAYLOAD),
+    });
+  });
+
   const response = await page.request.post(
     '/api/v1/showtimes/demo-showtime-01/holds',
     { data: { seatIds: ['seat-A7'] } },
@@ -32,7 +61,8 @@ test('chỉ giải phóng ghế sau khi xác nhận đổi sang suất khác', a
   expect(releases).toEqual([]);
   await expect(held).toBeVisible();
 
-  await page.getByRole('button', { name: /21:45/ }).click();
+  await openPicker.click();
+  await dialog.getByRole('button', { name: /21:45/ }).click();
   await dialog.getByRole('button', { name: 'Giữ suất hiện tại' }).click();
   await expect(page).toHaveURL(/\/showtimes\/demo-showtime-01\/seats$/);
   await expect(held).toBeVisible();
@@ -51,6 +81,14 @@ test('chỉ giải phóng ghế sau khi xác nhận đổi sang suất khác', a
 });
 
 test('đổi suất ngay khi chưa giữ ghế', async ({ page }) => {
+  await page.route('**/api/v1/showtimes?*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(SWITCH_SHOWTIMES_PAYLOAD),
+    });
+  });
+
   await page.goto('/showtimes/demo-showtime-01/seats');
   await page.getByRole('button', { name: 'Đổi suất khác' }).click();
   await page.getByRole('dialog').getByRole('button', { name: /21:45/ }).click();
