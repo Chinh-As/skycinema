@@ -24,14 +24,14 @@ Schema zod dùng chung FE/BE: [packages/contracts/src/movies.ts](../../../../../
 
 Tham số của `GET /api/v1/movies` (tham số lạ → 400):
 
-| Tham số                                                                                                             | Giá trị                                                      | Mặc định                                           |
-| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------- |
-| `releaseState`                                                                                                      | `now-showing` \| `coming-soon` (so ngày giờ Việt Nam)        | `now-showing`                                      |
-| `q`                                                                                                                 | ≤ 100 ký tự, không phân biệt dấu/hoa thường                  |                                                    |
-| `genreId`                                                                                                           | UUID thể loại                                                |                                                    |
-| `cinemaId`, `date` (`YYYY-MM-DD`), `format` (`2D`/`3D`/`IMAX`), `timeSlot` (`morning`/`afternoon`/`evening`/`late`) | Chỉ giữ phim có suất `on_sale` chưa chiếu khớp mọi điều kiện |                                                    |
-| `sort`                                                                                                              | `featured` \| `releaseDate` \| `-releaseDate` \| `title`     | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
-| `page`, `pageSize`                                                                                                  | Số nguyên ≥ 1; `pageSize` ≤ 100                              | 1, 12                                              |
+| Tham số                                                                                                             | Giá trị                                                                                         | Mặc định                                           |
+| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `releaseState`                                                                                                      | `now-showing` \| `coming-soon` (so ngày giờ Việt Nam)                                           | `now-showing`                                      |
+| `q`                                                                                                                 | ≤ 100 ký tự, không phân biệt dấu/hoa thường                                                     |                                                    |
+| `genreId`                                                                                                           | UUID thể loại                                                                                   |                                                    |
+| `cinemaId`, `date` (`YYYY-MM-DD`), `format` (`2D`/`3D`/`IMAX`), `timeSlot` (`morning`/`afternoon`/`evening`/`late`) | Chỉ giữ phim có một suất đặt được khớp mọi điều kiện (cùng quy tắc với `GET /api/v1/showtimes`) |                                                    |
+| `sort`                                                                                                              | `featured` \| `releaseDate` \| `-releaseDate` \| `title`                                        | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
+| `page`, `pageSize`                                                                                                  | Số nguyên ≥ 1; `pageSize` ≤ 100                                                                 | 1, 12                                              |
 
 ## API quản trị (`Authorization: Bearer <JWT>`, vai trò `admin`)
 

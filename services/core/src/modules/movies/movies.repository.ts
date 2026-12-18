@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import {
+  MAX_CINEMA_UNIT_PRICE,
   MOVIE_SUGGESTION_LIMIT,
   TIME_SLOT_HOURS,
   type AdminGenreDto,
@@ -87,6 +88,18 @@ function whereGenre(db: Knex, query: Knex.QueryBuilder, genreId?: string) {
   );
 }
 
+function unpricedSeats(db: Knex) {
+  return db('seats as seat')
+    .leftJoin('price_rules as p', (join) => {
+      join.on('p.showtime_id', 's.id').andOn('p.seat_type', 'seat.seat_type');
+    })
+    .select(db.raw('1'))
+    .whereRaw('seat.room_id = s.room_id')
+    .whereRaw('(p.price_vnd IS NULL OR p.price_vnd NOT BETWEEN 1 AND ?)', [
+      MAX_CINEMA_UNIT_PRICE,
+    ]);
+}
+
 function whereShowing(
   db: Knex,
   query: Knex.QueryBuilder,
@@ -97,10 +110,16 @@ function whereShowing(
   const local = `(s.starts_at AT TIME ZONE '${VN_TIME_ZONE}')`;
   const showtimes = db('showtimes as s')
     .join('rooms as r', 'r.id', 's.room_id')
+    .join('cinemas as c', 'c.id', 'r.cinema_id')
     .select(db.raw('1'))
     .whereRaw('s.movie_id = m.id')
-    .andWhere('s.status', 'on_sale')
-    .andWhere('s.starts_at', '>', db.fn.now());
+    .andWhere({
+      's.status': 'on_sale',
+      'r.is_active': true,
+      'c.is_active': true,
+    })
+    .andWhere('s.starts_at', '>', db.fn.now())
+    .whereNotExists(unpricedSeats(db));
   if (cinemaId) showtimes.andWhere('r.cinema_id', cinemaId);
   if (date) showtimes.andWhereRaw(`${local}::date = ?::date`, [date]);
   if (format) showtimes.andWhere('s.format', format);
