@@ -34,8 +34,10 @@ import { SeatMap } from '../components/seat-map';
 import {
   OnlineSalesClosedError,
   SeatConflictError,
+  SeatUnavailableError,
   ShowtimeNotFoundError,
   createSeatHold,
+  fetchOnSaleShowtimes,
   fetchShowtimeSeatMap,
   releaseSeatHold,
 } from '../seat-map-api';
@@ -50,34 +52,6 @@ import {
 } from '../seat-map-logic';
 
 const SEAT_MAP_POLL_INTERVAL_MS = 12_000;
-
-interface ShowtimeSwitchOption {
-  showtimeId: string;
-  label: string;
-  roomName: string;
-  timeLabel: string;
-}
-
-const SHOWTIME_SWITCH_OPTIONS: readonly ShowtimeSwitchOption[] = [
-  {
-    showtimeId: 'demo-showtime-01',
-    label: 'Đào, Phở và Piano · SkyCinema Nguyễn Trãi',
-    roomName: 'Phòng 03',
-    timeLabel: '19:30',
-  },
-  {
-    showtimeId: 'demo-showtime-02',
-    label: 'Mai · SkyCinema Nguyễn Trãi',
-    roomName: 'Phòng 02',
-    timeLabel: '21:45',
-  },
-  {
-    showtimeId: 'demo-showtime-closed',
-    label: 'Suất sắp chiếu (< 15 phút)',
-    roomName: 'Phòng 01',
-    timeLabel: 'Ngừng bán online',
-  },
-];
 
 function normalizeAgeRating(rating: string): AgeRating {
   return (AGE_RATINGS as readonly string[]).includes(rating)
@@ -99,7 +73,7 @@ function toContractSeatType(
 }
 
 export default function SeatSelectionPage() {
-  const { showtimeId = 'demo-showtime-01' } = useParams();
+  const { showtimeId = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { accessToken } = useAuth();
@@ -130,8 +104,20 @@ export default function SeatSelectionPage() {
     queryKey: ['showtime-seat-map', showtimeId, Boolean(accessToken)],
     queryFn: ({ signal }) =>
       fetchShowtimeSeatMap(showtimeId, { signal, accessToken }),
+    enabled: showtimeId.trim().length > 0,
     refetchInterval: SEAT_MAP_POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+  const switchShowtimesQuery = useQuery({
+    queryKey: ['on-sale-showtimes', seatMapQuery.data?.movieId ?? null],
+    queryFn: ({ signal }) =>
+      fetchOnSaleShowtimes({
+        movieId: seatMapQuery.data?.movieId,
+        signal,
+      }),
+    enabled: isSwitchShowtimeOpen && !pendingSwitchShowtimeId,
     retry: false,
   });
 
@@ -191,7 +177,12 @@ export default function SeatSelectionPage() {
 
     const unavailableSet = new Set(
       data.seats
-        .filter((s) => s.status === 'sold' || s.status === 'held_by_other')
+        .filter(
+          (s) =>
+            s.status === 'sold' ||
+            s.status === 'held_by_other' ||
+            s.status === 'unavailable',
+        )
         .map((s) => s.id),
     );
     setSelectedIds((prev) => {
@@ -351,7 +342,10 @@ export default function SeatSelectionPage() {
         await queryClient.invalidateQueries({
           queryKey: ['showtime-seat-map', showtimeId],
         });
-      } else if (error instanceof OnlineSalesClosedError) {
+      } else if (
+        error instanceof OnlineSalesClosedError ||
+        error instanceof SeatUnavailableError
+      ) {
         setSelectionError(error.message);
         await queryClient.invalidateQueries({
           queryKey: ['showtime-seat-map', showtimeId],
@@ -631,43 +625,6 @@ export default function SeatSelectionPage() {
               </Button>
             )}
           </div>
-
-          {data.layoutSource === 'seeded_fallback' && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-              <span className="text-sm font-semibold text-muted-foreground">
-                Chuyển nhanh suất chiếu:
-              </span>
-              {SHOWTIME_SWITCH_OPTIONS.map((option) => {
-                const isCurrent = option.showtimeId === showtimeId;
-                return (
-                  <button
-                    key={option.showtimeId}
-                    type="button"
-                    aria-current={isCurrent ? 'page' : undefined}
-                    onClick={() => requestSwitchShowtime(option.showtimeId)}
-                    className={cn(
-                      'inline-flex min-h-11 items-center gap-2 rounded-control border px-3 text-sm font-semibold tabular-nums motion-safe:transition-colors duration-150',
-                      isCurrent
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
-                    )}
-                  >
-                    <span>{option.timeLabel}</span>
-                    <span
-                      className={cn(
-                        'text-xs',
-                        isCurrent
-                          ? 'text-primary-foreground/85'
-                          : 'text-muted-foreground',
-                      )}
-                    >
-                      {option.roomName}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </section>
 
         {salesClosed && (
@@ -832,23 +789,55 @@ export default function SeatSelectionPage() {
             )}
             {!pendingSwitchShowtimeId && (
               <div className="flex flex-col gap-2">
-                {SHOWTIME_SWITCH_OPTIONS.map((option) => (
+                {switchShowtimesQuery.isPending && (
+                  <p className="py-4 text-center text-sm text-muted-foreground">
+                    Đang tải danh sách suất chiếu thực tế…
+                  </p>
+                )}
+                {switchShowtimesQuery.isError && (
+                  <div className="space-y-3 rounded-control bg-destructive-soft p-3 text-sm text-destructive">
+                    <p className="font-semibold">
+                      {switchShowtimesQuery.error instanceof Error
+                        ? switchShowtimesQuery.error.message
+                        : 'Không thể tải danh sách suất chiếu.'}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void switchShowtimesQuery.refetch()}
+                    >
+                      Thử lại
+                    </Button>
+                  </div>
+                )}
+                {switchShowtimesQuery.data &&
+                  switchShowtimesQuery.data.length === 0 && (
+                    <p className="py-4 text-center text-sm text-muted-foreground">
+                      Hiện chưa có suất chiếu khác đang mở bán.
+                    </p>
+                  )}
+                {switchShowtimesQuery.data?.map((option) => (
                   <button
-                    key={option.showtimeId}
+                    key={option.id}
                     type="button"
-                    onClick={() => requestSwitchShowtime(option.showtimeId)}
+                    onClick={() => requestSwitchShowtime(option.id)}
                     className={cn(
                       'flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-control border px-4 py-3 text-left motion-safe:transition-colors duration-150',
-                      option.showtimeId === showtimeId
+                      option.id === showtimeId
                         ? 'border-primary bg-accent font-semibold text-accent-foreground'
                         : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
                     )}
                   >
                     <span>
-                      {option.label} · {option.roomName}
+                      {option.movieTitle} · {option.cinemaName} ·{' '}
+                      {option.roomName}
+                      {option.format ? ` · ${option.format}` : ''}
                     </span>
                     <span className="text-sm text-muted-foreground tabular-nums">
-                      {option.timeLabel}
+                      {option.startsAtIso
+                        ? `${formatDate(option.startsAtIso)} · ${formatTime(option.startsAtIso)}`
+                        : 'Đang mở bán'}
                     </span>
                   </button>
                 ))}

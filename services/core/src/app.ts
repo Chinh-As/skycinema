@@ -29,6 +29,7 @@ import {
 } from './modules/bookings/seat-layout-provider';
 import {
   createDefaultComboCatalogProvider,
+  KnexComboCatalogProvider,
   type ComboCatalogProvider,
 } from './modules/bookings/combo-catalog-provider';
 import {
@@ -165,7 +166,9 @@ export function createApp({
   };
   const resolvedComboCatalogProvider =
     comboCatalogProvider ??
-    createDefaultComboCatalogProvider(env.CINEMAS_API_BASE_URL);
+    (env.CINEMAS_API_BASE_URL
+      ? createDefaultComboCatalogProvider(env.CINEMAS_API_BASE_URL)
+      : new KnexComboCatalogProvider(database));
   const resolvedPaymentServiceClient =
     paymentServiceClient ??
     new HttpPaymentServiceClient({

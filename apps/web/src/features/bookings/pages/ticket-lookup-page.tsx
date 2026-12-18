@@ -184,7 +184,9 @@ export default function TicketLookupPage() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-[24px] leading-tight text-foreground md:text-[26px]">
-                  Thông tin vé hợp lệ
+                  {result.status === 'confirmed'
+                    ? 'Thông tin vé hợp lệ'
+                    : 'Thông tin đặt chỗ'}
                 </h2>
                 <BookingStatusBadge status={result.status} />
               </div>
@@ -236,7 +238,11 @@ export default function TicketLookupPage() {
                     to={`/bookings/${result.id}`}
                     state={{ fromLookup: true }}
                   >
-                    <span>Xem chi tiết vé &amp; mã QR</span>
+                    <span>
+                      {result.status === 'confirmed'
+                        ? 'Xem chi tiết vé & mã QR'
+                        : 'Xem chi tiết đặt chỗ'}
+                    </span>
                     <ArrowRight className="size-4" aria-hidden="true" />
                   </Link>
                 </Button>
