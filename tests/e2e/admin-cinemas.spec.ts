@@ -287,6 +287,15 @@ test('tạo combo và ngừng bán trên màn hình quản trị', async ({ page
 test('manager chỉ xem rạp được gán', async ({ page }) => {
   await login(page, '/admin/cinemas', 'manager');
   await expect(
+    page.getByRole('heading', { name: 'Rạp', level: 1 }),
+  ).toBeVisible();
+  const header = page.getByRole('banner');
+  await expect(header.getByText('Quản lý Rạp Mẫu 01')).toBeVisible();
+  await expect(header.getByText('Quản lý rạp', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Combo', exact: true }),
+  ).toHaveCount(0);
+  await expect(
     page.getByRole('link', { name: 'Phòng chiếu SkyCinema Nguyễn Trãi' }),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Thêm rạp' })).toHaveCount(0);
@@ -295,4 +304,8 @@ test('manager chỉ xem rạp được gán', async ({ page }) => {
     page.getByRole('button', { name: 'Tạo suất chiếu' }),
   ).toBeEnabled();
   await expect(page.getByLabel('Cụm rạp').locator('option')).toHaveCount(1);
+  await login(page, '/admin/combos', 'manager');
+  await expect(
+    page.getByText('Bạn không có quyền truy cập trang này'),
+  ).toBeVisible();
 });

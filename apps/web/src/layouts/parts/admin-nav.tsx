@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
 import { Logo } from '../../components/brand/logo';
+import { useAuth } from '../../features/auth/auth-context';
 import { cn } from '../../lib/utils';
 
 type AdminNavItem = { to: string; label: string; icon: LucideIcon };
@@ -74,6 +75,7 @@ type AdminNavProps = {
 
 export function AdminNav({ tone, onNavigate }: AdminNavProps) {
   const dark = tone === 'dark';
+  const { user } = useAuth();
 
   return (
     <div className="flex h-full flex-col gap-6">
@@ -99,31 +101,39 @@ export function AdminNav({ tone, onNavigate }: AdminNavProps) {
               {group.label}
             </p>
             <ul className="grid gap-0.5">
-              {group.items.map((item) => (
-                <li key={item.to}>
-                  <NavLink
-                    to={item.to}
-                    onClick={onNavigate}
-                    className={({ isActive }) =>
-                      cn(
-                        'relative flex min-h-10 items-center gap-3 rounded-control px-3 text-[15px] transition-colors duration-150',
-                        dark
-                          ? 'text-white hover:bg-white/10'
-                          : 'text-foreground hover:bg-accent',
-                        isActive &&
-                          'font-semibold before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full',
-                        isActive &&
-                          (dark
-                            ? 'bg-white/14 before:bg-[#9cc9dc] dawn:before:bg-[#f0a98a] dusk:before:bg-[#f0a98a]'
-                            : 'bg-accent before:bg-highlight'),
-                      )
-                    }
-                  >
-                    <item.icon aria-hidden="true" className="size-4 shrink-0" />
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
+              {group.items
+                .filter(
+                  (item) =>
+                    item.to !== '/admin/combos' || user?.role === 'admin',
+                )
+                .map((item) => (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      onClick={onNavigate}
+                      className={({ isActive }) =>
+                        cn(
+                          'relative flex min-h-10 items-center gap-3 rounded-control px-3 text-[15px] transition-colors duration-150',
+                          dark
+                            ? 'text-white hover:bg-white/10'
+                            : 'text-foreground hover:bg-accent',
+                          isActive &&
+                            'font-semibold before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full',
+                          isActive &&
+                            (dark
+                              ? 'bg-white/14 before:bg-[#9cc9dc] dawn:before:bg-[#f0a98a] dusk:before:bg-[#f0a98a]'
+                              : 'bg-accent before:bg-highlight'),
+                        )
+                      }
+                    >
+                      <item.icon
+                        aria-hidden="true"
+                        className="size-4 shrink-0"
+                      />
+                      {item.label}
+                    </NavLink>
+                  </li>
+                ))}
             </ul>
           </div>
         ))}

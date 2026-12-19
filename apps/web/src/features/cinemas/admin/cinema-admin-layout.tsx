@@ -30,7 +30,7 @@ export default function CinemaAdminLayout() {
       />
     );
   const isAdmin = user.role === 'admin';
-  if (!isAdmin && (user.role !== 'manager' || /\/combos\/?$/.test(pathname)))
+  if (!isAdmin && (user.role !== 'manager' || /\/combos\/*$/i.test(pathname)))
     return <EmptyState title="Bạn không có quyền truy cập trang này" />;
   const context: CinemaAdminContext = {
     api: createCoreCinemaApi(accessToken),

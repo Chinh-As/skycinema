@@ -13,6 +13,7 @@ import { MotionToggle } from '../components/sky/motion-toggle';
 import { SkyBackdrop } from '../components/sky/sky-backdrop';
 import { SkyModeOptions } from '../components/sky/sky-mode-options';
 import { Drawer } from '../components/ui/drawer';
+import { getUserInitials, useAuth } from '../features/auth/auth-context';
 import { AccountAvatar } from './parts/account-menu';
 import { AdminNav, findAdminNav } from './parts/admin-nav';
 import { SkyModeMenu } from './parts/sky-mode-menu';
@@ -54,13 +55,29 @@ function AdminBreadcrumb() {
   );
 }
 
+const roleLabels = {
+  admin: 'Quản trị viên',
+  manager: 'Quản lý rạp',
+  staff: 'Nhân viên',
+  customer: 'Khách hàng',
+};
+
 function AdminAccountSummary() {
+  const { user } = useAuth();
+  if (!user) return null;
   return (
-    <div className="flex items-center gap-3">
-      <AccountAvatar initials="QT" />
-      <span className="grid leading-tight">
-        <span className="text-sm font-semibold">Quản trị viên</span>
-        <span className="text-xs text-muted-foreground">Tài khoản mẫu</span>
+    <div className="flex min-w-0 items-center gap-3">
+      <AccountAvatar initials={getUserInitials(user.fullName)} />
+      <span className="grid min-w-0 leading-tight">
+        <span
+          className="max-w-48 truncate text-sm font-semibold"
+          title={user.fullName}
+        >
+          {user.fullName}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {roleLabels[user.role]}
+        </span>
       </span>
     </div>
   );
