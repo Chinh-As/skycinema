@@ -6,10 +6,11 @@ import { scheduleListSchema } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
 
 const databaseUrl = process.env.MOVIES_TEST_DATABASE_URL;
+const runPgTests = Boolean(databaseUrl) || process.env.REQUIRE_PG_TESTS === '1';
 const cinemaId = '00000000-0000-4000-8000-000000000402';
 const imaxRoomId = '00000000-0000-4000-8000-000000000503';
 
-describe.skipIf(!databaseUrl)('Shared showtimes demo seed', () => {
+describe.skipIf(!runPgTests)('Shared showtimes demo seed', () => {
   const schema = `showtimes_seed_test_${randomUUID().replaceAll('-', '')}`;
   let admin: Knex | undefined;
   let database: Knex;
@@ -19,6 +20,8 @@ describe.skipIf(!databaseUrl)('Shared showtimes demo seed', () => {
     database.seed.run({ specific: '008_shared_showtimes_demo.cjs' });
 
   beforeAll(async () => {
+    if (!databaseUrl)
+      throw new Error('Set MOVIES_TEST_DATABASE_URL to a test database');
     admin = knex({ client: 'pg', connection: databaseUrl });
     for (const extension of ['unaccent', 'pg_trgm']) {
       await admin.raw('CREATE EXTENSION IF NOT EXISTS ?? WITH SCHEMA public', [

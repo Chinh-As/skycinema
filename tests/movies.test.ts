@@ -19,6 +19,7 @@ import { signAccessToken } from '../services/core/src/modules/auth';
 const seededMovieId = '00000000-0000-4000-8000-000000000301';
 const seededGenreId = '00000000-0000-4000-8000-000000000201';
 const databaseUrl = process.env.MOVIES_TEST_DATABASE_URL;
+const runPgTests = Boolean(databaseUrl) || process.env.REQUIRE_PG_TESTS === '1';
 
 function errorCode(body: unknown) {
   return errorSchema.parse(body).error.code;
@@ -38,7 +39,7 @@ describe('Movies API documentation', () => {
   });
 });
 
-describe.skipIf(!databaseUrl)('Movies API with PostgreSQL', () => {
+describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
   const schema = `movies_test_${randomUUID().replaceAll('-', '')}`;
   let admin: Knex | undefined;
   let database: Knex;
@@ -47,6 +48,8 @@ describe.skipIf(!databaseUrl)('Movies API with PostgreSQL', () => {
   let customerToken: string;
 
   beforeAll(async () => {
+    if (!databaseUrl)
+      throw new Error('Set MOVIES_TEST_DATABASE_URL to a test database');
     admin = knex({ client: 'pg', connection: databaseUrl });
     await admin.raw(
       'CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public',
