@@ -215,7 +215,12 @@ export default function AdminCinemasPage() {
   async function save(input: CinemaFormInput) {
     if ('address' in input) await api.saveCinema(input, drawer.record?.id);
     else if (cinemaId) await api.saveRoom(cinemaId, input, drawer.record?.id);
-    await queryClient.invalidateQueries({ queryKey });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: ['cinemas'] }),
+      queryClient.invalidateQueries({ queryKey: ['showtimes'] }),
+      queryClient.invalidateQueries({ queryKey: ['movies'] }),
+    ]);
     toast({
       variant: 'success',
       title: drawer.record ? `Đã cập nhật ${entity}` : `Đã thêm ${entity}`,
@@ -285,7 +290,18 @@ export default function AdminCinemasPage() {
   return (
     <div className="grid min-w-0 gap-6">
       <title>{heading} · SkyCinema</title>
-      {roomMode && <div>{roomsBack}</div>}
+      {roomMode && (
+        <div className="flex flex-wrap gap-2">
+          {roomsBack}
+          {cinema.data && (
+            <Button asChild variant="secondary">
+              <Link to={'/admin/showtimes?cinemaId=' + cinema.data.id}>
+                Lịch chiếu của rạp
+              </Link>
+            </Button>
+          )}
+        </div>
+      )}
       <AdminPageHeader
         title={heading}
         sampleData={false}

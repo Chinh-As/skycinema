@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { screeningDuration } from './screening-duration';
 import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
 import {
   scheduleItemSchema,
@@ -63,7 +64,7 @@ function screenings(db: Knex) {
       movieId: 'm.id',
       movieTitle: 'm.title',
       ageRating: 'm.age_rating',
-      durationMinutes: 'm.duration_minutes',
+      durationMinutes: screeningDuration(db),
       posterUrl: 'm.poster_url',
       roomId: 'r.id',
       roomName: 'r.name',

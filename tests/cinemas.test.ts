@@ -69,6 +69,25 @@ describe('Cinema administration access and documentation', () => {
     expect(bookingLayout.responses['400']).toBeDefined();
     const paths = response.body.paths;
     expect(paths['/api/v1/showtimes'].get.security).toBeUndefined();
+    expect(paths['/api/v1/showtimes'].get.parameters).toEqual(
+      expect.arrayContaining(
+        ['movieId', 'cinemaId', 'format', 'date', 'fromTime', 'toTime'].map(
+          (name) => expect.objectContaining({ name, in: 'query' }),
+        ),
+      ),
+    );
+    expect(paths['/api/v1/combos'].get.parameters).toContainEqual(
+      expect.objectContaining({ name: 'cinemaId', required: true }),
+    );
+    for (const operation of [
+      paths['/api/v1/admin/showtimes'].post,
+      paths['/api/v1/admin/showtimes/{id}'].patch,
+    ]) {
+      expect(operation.security).toEqual([{ cinemasBearer: [] }]);
+      expect(operation.responses['409'].description).toContain(
+        'SCHEDULE_CONFLICT',
+      );
+    }
     expect(paths['/api/v1/admin/showtimes/{id}/prices'].put.security).toEqual([
       { cinemasBearer: [] },
     ]);
@@ -556,7 +575,7 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
     });
   });
 
-  describe('Week 2 scheduling with JWT and PostgreSQL', () => {
+  describe('Scheduling with JWT and PostgreSQL', () => {
     const path = '/api/v1/admin/showtimes';
     const publicPath = '/api/v1/showtimes';
     const combos = '/api/v1/admin/combos';
@@ -760,6 +779,45 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       await api('patch', url).send({ format: 'IMAX' }).expect(200);
       await api('patch', url).send({ status: 'cancelled' }).expect(200);
       await api('patch', url).send({ status: 'on_sale' }).expect(409);
+    });
+    it('keeps the booked interval across midnight and later movie edits', async () => {
+      const created = await api('post', path)
+        .send({ ...input, startsAtIso: '2040-02-10T22:00:00+07:00' })
+        .expect(201);
+      const id = created.body.data.id;
+      const url = path + '/' + id;
+      const updated = await api('patch', url)
+        .send({ startsAtIso: '2040-02-10T23:30:00+07:00' })
+        .expect(200);
+      const endsAtIso = '2040-02-10T18:08:00.000Z'; // 01:08 on February 11 in Vietnam
+      expect(updated.body.data.endsAtIso).toBe(endsAtIso);
+      await api('post', path)
+        .send({ ...input, startsAtIso: '2040-02-11T01:07:00+07:00' })
+        .expect(409);
+      await api('post', path)
+        .send({ ...input, startsAtIso: endsAtIso })
+        .expect(201);
+      await api('put', url + '/prices', adminToken)
+        .send(prices)
+        .expect(200);
+      await api('patch', url).send({ status: 'on_sale' }).expect(200);
+
+      const movie = database('movies').where({ id: movieId });
+      const duration = updated.body.data.durationMinutes;
+      try {
+        await movie.clone().update({ duration_minutes: duration + 15 });
+        const schedule = await request(core)
+          .get(publicPath)
+          .query({ date: '2040-02-10', movieId })
+          .expect(200);
+        expect(schedule.body.data).toMatchObject([
+          { id, durationMinutes: duration, endsAtIso },
+        ]);
+        const layout = await request(core).get(layoutPath(id)).expect(200);
+        expect(layout.body.data.durationMinutes).toBe(duration);
+      } finally {
+        await movie.update({ duration_minutes: duration });
+      }
     });
     it('publishes real UUIDs only after pricing and locks the opened schedule', async () => {
       const {
@@ -1257,5 +1315,76 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
     } finally {
       await trx.rollback();
     }
+  });
+
+  it('books a seat and local combo from the filtered IMAX schedule', async () => {
+    await database.seed.run({ specific: networkSeed });
+    const date = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+    }).format(Date.now() + 86400000);
+    const guest = request.agent(app);
+    const shows = await guest
+      .get('/api/v1/showtimes')
+      .query({
+        date,
+        format: 'IMAX',
+        fromTime: '19:30',
+        toTime: '20:00',
+      })
+      .expect(200);
+    expect(shows.body.data.length).toBeGreaterThan(0);
+    const [show] = shows.body.data;
+    const haiChau = networkId(402);
+    const cauGiay = networkId(403);
+    const { cinemaId } = show;
+    expect([haiChau, cauGiay]).toContain(cinemaId);
+    const soloPrice = cinemaId === haiChau ? 60000 : 65000;
+    expect(new Date(show.startsAtIso)).toEqual(
+      new Date(date + 'T19:30:00+07:00'),
+    );
+    const layout = await guest.get(layoutPath(show.id)).expect(200);
+    expect(layout.body.data.cinemaId).toBe(cinemaId);
+    expect(layout.body.data.seats).toHaveLength(44);
+    const seat = layout.body.data.seats[0];
+    expect(seat).toMatchObject({ code: 'A1', priceVnd: 110000 });
+    const seats = await guest
+      .get('/api/v1/showtimes/' + show.id + '/seats')
+      .expect(200);
+    expect(seats.body.data.seats).toContainEqual(
+      expect.objectContaining({ id: seat.id, priceVnd: 110000 }),
+    );
+    const feed = await guest
+      .get('/api/v1/combos')
+      .query({ cinemaId })
+      .expect(200);
+    expect(feed.body.data).toHaveLength(2);
+    const solo = feed.body.data.find(
+      (item: { code: string }) => item.code === 'SOLO',
+    );
+    expect(solo).toMatchObject({ cinemaId, priceVnd: soloPrice });
+    const held = await guest
+      .post('/api/v1/showtimes/' + show.id + '/holds')
+      .send({ seatIds: [seat.id] })
+      .expect(201);
+    const foreign = await database('combos')
+      .where({
+        cinema_id: cinemaId === haiChau ? cauGiay : haiChau,
+        code: 'SOLO',
+      })
+      .first('id');
+    const order = (comboId: string) =>
+      guest.post('/api/v1/bookings').send({
+        holdId: held.body.data.holdId,
+        customerName: 'Nguyễn An',
+        customerEmail: 'an@example.com',
+        customerPhone: '0901234567',
+        combos: [{ comboId, quantity: 1 }],
+      });
+    await order(foreign.id).expect(400);
+    const booking = await order(solo.id).expect(201);
+    expect(booking.body.data).toMatchObject({
+      totalVnd: 110000 + soloPrice,
+      combosSubtotalVnd: soloPrice,
+    });
   });
 });
