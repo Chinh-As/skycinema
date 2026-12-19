@@ -1084,20 +1084,24 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
     });
   });
 
-  it('seeds three upcoming days across two additional cinemas without replacing edited prices', async () => {
-    const run = () => database.seed.run({ specific: '008_cinema_network.cjs' });
+  const thuDuc = '00000000-0000-4000-8000-000000000402';
+  const daNang = '00000000-0000-4000-8000-000000000403';
+  async function seedNetwork() {
+    await database.seed.run({ specific: '008_shared_showtimes_demo.cjs' });
+    await database.seed.run({ specific: '009_cinema_combos.cjs' });
+  }
+
+  it('seeds seven full days of shared screenings and preserves edited prices and combos', async () => {
+    await seedNetwork();
     const rooms = database('rooms')
-      .whereIn('cinema_id', [
-        '00000000-0000-4000-8000-000000000402',
-        '00000000-0000-4000-8000-000000000403',
-      ])
+      .whereIn('cinema_id', [thuDuc, daNang])
       .select('id');
     const schedule = database('showtimes')
       .whereIn('room_id', rooms)
       .orderBy('id');
-    await run();
     const first = await schedule.clone();
-    expect(first).toHaveLength(24);
+    expect(first.length).toBeGreaterThanOrEqual(7 * 4 * 4);
+    expect(first.length).toBeLessThanOrEqual(8 * 4 * 4);
     expect(new Set(first.map((s) => s.room_id)).size).toBe(4);
     expect(new Set(first.map((s) => s.format)).size).toBe(3);
     expect(
@@ -1107,12 +1111,75 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       showtime_id: first[0].id,
       seat_type: 'vip',
     });
+    const combo = database('combos').where({ cinema_id: daNang, code: 'DUO' });
     await price.clone().update({ price_vnd: 123000 });
-    await run();
+    await combo.clone().update({ price_vnd: 98000, is_active: false });
+    await seedNetwork();
     expect(await schedule.clone()).toEqual(first);
     expect((await price.first()).price_vnd).toBe(123000);
-    const result = await request(app).get(layoutPath(first[0].id)).expect(200);
-    expect(result.body.data.seats).toHaveLength(44);
-    expect(result.body.data.seats[4]).toMatchObject({ code: 'A5', col: 6 });
+    expect(await combo.first()).toMatchObject({
+      price_vnd: 98000,
+      is_active: false,
+    });
+  });
+
+  it('books a seat and local combo from the filtered IMAX schedule', async () => {
+    await seedNetwork();
+    const date = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+    }).format(Date.now() + 86400000);
+    const guest = request.agent(app);
+    const shows = await guest
+      .get('/api/v1/showtimes')
+      .query({
+        cinemaId: thuDuc,
+        date,
+        format: 'IMAX',
+        fromTime: '17:00',
+        toTime: '22:00',
+      })
+      .expect(200);
+    expect(shows.body.data).toHaveLength(1);
+    const [show] = shows.body.data;
+    expect(new Date(show.startsAtIso)).toEqual(
+      new Date(date + 'T18:00:00+07:00'),
+    );
+    const layout = await guest.get(layoutPath(show.id)).expect(200);
+    expect(layout.body.data.seats).toHaveLength(44);
+    const seat = layout.body.data.seats[0];
+    expect(seat).toMatchObject({ code: 'A1', priceVnd: 120000 });
+    const seats = await guest
+      .get('/api/v1/showtimes/' + show.id + '/seats')
+      .expect(200);
+    expect(seats.body.data.seats).toContainEqual(
+      expect.objectContaining({ id: seat.id, priceVnd: 120000 }),
+    );
+    const feed = await guest
+      .get('/api/v1/combos')
+      .query({ cinemaId: thuDuc })
+      .expect(200);
+    expect(feed.body.data).toHaveLength(2);
+    const solo = feed.body.data.find(
+      (item: { code: string }) => item.code === 'SOLO',
+    );
+    expect(solo).toMatchObject({ cinemaId: thuDuc, priceVnd: 60000 });
+    const held = await guest
+      .post('/api/v1/showtimes/' + show.id + '/holds')
+      .send({ seatIds: [seat.id] })
+      .expect(201);
+    const booking = await guest
+      .post('/api/v1/bookings')
+      .send({
+        holdId: held.body.data.holdId,
+        customerName: 'Nguyễn An',
+        customerEmail: 'an@example.com',
+        customerPhone: '0901234567',
+        combos: [{ comboId: solo.id, quantity: 1 }],
+      })
+      .expect(201);
+    expect(booking.body.data).toMatchObject({
+      totalVnd: 180000,
+      combosSubtotalVnd: 60000,
+    });
   });
 });
