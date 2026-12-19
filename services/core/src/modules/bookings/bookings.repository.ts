@@ -1,4 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import {
+  MAX_CINEMA_UNIT_PRICE,
+  type CreateBookingRequest,
+} from '@skycinema/contracts';
+import { z } from 'zod';
+import { priceCombos } from './price-combos';
 import type { Knex } from 'knex';
 import type {
   BookingStatusDto,
@@ -94,6 +100,7 @@ export interface CreateBookingFromHoldInput {
   customerEmail: string;
   customerPhone: string;
   combos: readonly CreateBookingComboLineInput[];
+  cinemaSelections?: CreateBookingRequest['combos'];
 }
 
 export interface BookingDetailRecord {
@@ -810,6 +817,31 @@ export class PgBookingsRepository implements BookingsRepository {
         );
       }
 
+      let priced = input.combos;
+      if (input.cinemaSelections?.length) {
+        const ids = input.cinemaSelections
+          .map((item) => item.comboId)
+          .filter((id) => z.uuid().safeParse(id).success);
+        const catalog = await trx('combos as c')
+          .join('cinemas as v', 'v.id', 'c.cinema_id')
+          .where({
+            'c.cinema_id': input.showtimeSnapshot.cinemaId,
+            'c.is_active': true,
+            'v.is_active': true,
+          })
+          .whereIn('c.id', ids)
+          .where('c.price_vnd', '<=', MAX_CINEMA_UNIT_PRICE)
+          .select(
+            'c.id',
+            'c.name',
+            'c.description',
+            'c.price_vnd as priceVnd',
+            'c.is_active as isActive',
+          )
+          .forShare();
+        priced = priceCombos(input.cinemaSelections, catalog);
+      }
+
       // Read wall-clock time strictly AFTER acquiring the FOR UPDATE row lock
       const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
         'SELECT clock_timestamp() AS server_now',
@@ -915,7 +947,7 @@ export class PgBookingsRepository implements BookingsRepository {
         (sum, s) => sum + s.unitPriceVnd,
         0,
       );
-      const combos = input.combos.map((c) => ({
+      const combos = priced.map((c) => ({
         comboId: c.comboId,
         comboName: c.comboName,
         quantity: c.quantity,

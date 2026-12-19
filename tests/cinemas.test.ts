@@ -840,6 +840,57 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       });
     });
 
+    it('prices only active combos at the booked cinema and snapshots the price', async () => {
+      const guest = request.agent(app);
+      const { seats } = await getLayout();
+      const held = await guest
+        .post('/api/v1/showtimes/' + seededShowtime + '/holds')
+        .send({ seatIds: [seats[0].id] })
+        .expect(201);
+      const other = await createCinema('OTHER-COMBO');
+      const [foreign, disabled, local] = await database('combos')
+        .insert(
+          [other.id, demoCinemaId, demoCinemaId].map((cinema_id, i) => ({
+            cinema_id,
+            code: 'ORDER-' + i,
+            name: 'Combo ' + i,
+            price_vnd: 60000,
+            is_active: i !== 1,
+          })),
+        )
+        .returning('id');
+      function order(comboId: string, quantity = 1) {
+        return guest.post('/api/v1/bookings').send({
+          holdId: held.body.data.holdId,
+          customerName: 'Nguyễn An',
+          customerEmail: 'an@example.com',
+          customerPhone: '0901234567',
+          combos: [
+            { comboId, quantity },
+            { comboId, quantity: 1 },
+          ],
+        });
+      }
+      for (const id of ['combo-solo', foreign.id, disabled.id, randomUUID()])
+        await order(id).expect(400);
+      await order(local.id, 10).expect(400);
+      await database('combos')
+        .where({ id: local.id })
+        .update({ price_vnd: 65000 });
+      const created = await order(local.id).expect(201);
+      expect(created.body.data).toMatchObject({
+        totalVnd: seats[0].priceVnd + 130000,
+        combos: [{ quantity: 2, unitPriceVnd: 65000 }],
+      });
+      await database('combos')
+        .where({ id: local.id })
+        .update({ price_vnd: 90000 });
+      const saved = await guest
+        .get('/api/v1/bookings/' + created.body.data.id)
+        .expect(200);
+      expect(saved.body.data.combosSubtotalVnd).toBe(130000);
+    });
+
     it('preserves edited showtime prices on repeated seed runs', async () => {
       const price = { showtime_id: seededShowtime, seat_type: 'vip' };
       await database('price_rules').where(price).update({ price_vnd: 97_000 });
