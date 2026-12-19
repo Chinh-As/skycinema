@@ -35,12 +35,12 @@ import {
   type BookingDetailRecord,
   type BookingShowtimeSnapshot,
   type BookingsRepository,
-  type CreateBookingComboLineInput,
 } from './bookings.repository';
 import type { SeatLayoutProvider } from './seat-layout-provider';
 
+import { priceCombos } from './price-combos';
+
 const MAX_SEAT_UNITS = 8;
-const MAX_COMBO_QTY_PER_ITEM = 10;
 
 function toShowtimeSnapshot(layout: ShowtimeLayout): BookingShowtimeSnapshot {
   return {
@@ -443,40 +443,14 @@ export class BookingsService {
       );
     }
 
-    const catalog = await this.comboCatalogProvider.listActiveCombos();
-    const comboMap = new Map(catalog.combos.map((c) => [c.id, c]));
-    const aggregatedCombos = new Map<string, number>();
-
-    for (const item of input.combos) {
-      const catalogItem = comboMap.get(item.comboId);
-      if (!catalogItem || !catalogItem.isActive) {
-        throw new BookingsError(
-          400,
-          'INVALID_COMBO_SELECTION',
-          `Combo "${item.comboId}" không tồn tại hoặc đã ngừng bán.`,
+    // Canonical screenings use the cinema's locked prices inside the booking transaction.
+    const real = provided.source === 'cinemas_api';
+    const comboLines = real
+      ? []
+      : priceCombos(
+          input.combos,
+          (await this.comboCatalogProvider.listActiveCombos()).combos,
         );
-      }
-      const nextQty = (aggregatedCombos.get(item.comboId) ?? 0) + item.quantity;
-      if (nextQty > MAX_COMBO_QTY_PER_ITEM) {
-        throw new BookingsError(
-          400,
-          'INVALID_COMBO_SELECTION',
-          `Combo "${catalogItem.name}" tối đa ${MAX_COMBO_QTY_PER_ITEM} phần mỗi đơn.`,
-        );
-      }
-      aggregatedCombos.set(item.comboId, nextQty);
-    }
-
-    const comboLines: CreateBookingComboLineInput[] = [];
-    for (const [comboId, quantity] of aggregatedCombos.entries()) {
-      const catalogItem = comboMap.get(comboId)!;
-      comboLines.push({
-        comboId: catalogItem.id,
-        comboName: catalogItem.name,
-        quantity,
-        unitPriceVnd: catalogItem.priceVnd,
-      });
-    }
 
     const showtimeSnapshot = toShowtimeSnapshot(provided.layout);
     const record = await this.repository.createBookingFromHold({
@@ -488,6 +462,7 @@ export class BookingsService {
       customerEmail: input.customerEmail,
       customerPhone: input.customerPhone,
       combos: comboLines,
+      cinemaSelections: real ? input.combos : undefined,
     });
 
     return toBookingDetailData(record, showtimeSnapshot, 'full');

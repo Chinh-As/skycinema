@@ -228,11 +228,12 @@ export default function CheckoutPage() {
     retry: false,
   });
 
+  const currentHold = holdQuery.data ?? liveHoldHandoff;
+  const cinemaId = currentHold?.cinemaId;
   const realHold =
-    !!liveHoldHandoff &&
-    !liveHoldHandoff.showtimeId.startsWith('demo-showtime-') &&
-    Boolean(liveHoldHandoff.cinemaId);
-  const cinemaId = liveHoldHandoff?.cinemaId;
+    !!currentHold &&
+    !currentHold.showtimeId.startsWith('demo-showtime-') &&
+    !!cinemaId;
   const catalog = useQuery({
     queryKey: ['checkout-combos', cinemaId],
     enabled: realHold,
@@ -252,7 +253,7 @@ export default function CheckoutPage() {
   const combosQuery = useQuery({
     queryKey: ['booking-combos'],
     queryFn: ({ signal }) => fetchBookingCombos({ signal }),
-    enabled: (isHoldUuid || liveHoldHandoff !== null) && !realHold,
+    enabled: !!currentHold && !realHold,
     retry: false,
   });
 

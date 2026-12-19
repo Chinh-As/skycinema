@@ -89,10 +89,55 @@ const physicalSeatSchema = z.discriminatedUnion('type', [
     pairId: id,
   }),
 ]);
+export const MAX_LAYOUT_SEATS = 1000;
+export const saveRoomSeatsSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  seats: z
+    .array(
+      z.strictObject({
+        row: seatLocation.row,
+        col: seatLocation.col,
+        type: z.enum(['standard', 'vip', 'couple']),
+      }),
+    )
+    .min(1)
+    .max(MAX_LAYOUT_SEATS)
+    .refine(
+      (seats) =>
+        new Set(seats.map((s) => s.row + ':' + s.col)).size === seats.length,
+      'Vị trí ghế bị trùng',
+    ),
+});
+export type SaveRoomSeats = z.infer<typeof saveRoomSeatsSchema>;
+export type SeatPosition = SaveRoomSeats['seats'][number];
+
+// Columns are selectable units. A couple occupies one column and has two ticket numbers.
+export function numberRoomSeats(seats: SeatPosition[]) {
+  const last = new Map<string, number>();
+  return [...seats]
+    .sort(
+      (a, b) =>
+        a.row.length - b.row.length ||
+        a.row.localeCompare(b.row) ||
+        a.col - b.col,
+    )
+    .map((seat) => {
+      const n = (last.get(seat.row) ?? 0) + 1;
+      const pair = seat.type === 'couple';
+      last.set(seat.row, pair ? n + 1 : n);
+      return {
+        ...seat,
+        code: seat.row + n + (pair ? '-' + seat.row + (n + 1) : ''),
+      };
+    });
+}
+
 export const cinemaRoomSeatsResponseSchema = z.object({
   data: z.object({
     cinemaId: id,
     roomId: id,
+    version: z.int().nonnegative(),
+    locked: z.boolean(),
     capacity: z.number().int().nonnegative(),
     rows: z.array(seatLocation.row),
     seats: z.array(physicalSeatSchema),

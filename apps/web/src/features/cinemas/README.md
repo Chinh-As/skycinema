@@ -6,7 +6,7 @@ Giao diện dùng phiên đăng nhập của Auth và dữ liệu Core. Các đ�
 | --------------------------------------- | -------------------------- | ------------------------------------- |
 | `/admin/cinemas`                        | Thêm, sửa và xem rạp       | Xem rạp được gán                      |
 | `/admin/cinemas/:cinemaId/rooms`        | Thêm, sửa và xem phòng     | Xem phòng của rạp được gán            |
-| `/admin/rooms/:roomId/seats?cinemaId=…` | Xem sơ đồ vật lý           | Xem sơ đồ trong phạm vi rạp           |
+| `/admin/rooms/:roomId/seats?cinemaId=…` | Tạo, sửa và xem sơ đồ      | Xem sơ đồ trong phạm vi rạp           |
 | `/admin/showtimes`                      | Xếp lịch và vận hành       | Xếp lịch và vận hành tại rạp được gán |
 | `/admin/pricing`                        | Đặt giá theo suất nháp     | Xem giá tại rạp được gán              |
 | `/admin/combos`                         | Thêm, sửa, ngừng bán combo | Không có quyền                        |
@@ -17,6 +17,12 @@ Giao diện dùng phiên đăng nhập của Auth và dữ liệu Core. Các đ�
 2. Chọn SkyCinema Nguyễn Trãi → Tạo suất chiếu → Mùa Hoa Đá → Phòng 01. Chọn giờ Việt Nam trong tương lai cách hiện tại hơn 15 phút, tránh suất đã có. Phòng mới chưa có ghế chỉ tạo được bản nháp.
 3. Chọn **Đặt giá** tại suất vừa tạo hoặc vào **Giá vé**. Nhập đủ ba mức giá, giá đôi tính cho cả cặp. Chọn **Mở bán** và xác nhận. **Xem ghế** mở màn hình của Thái theo UUID thật.
 4. Vào **Combo**, chọn rạp, thêm combo, sửa giá và bỏ chọn **Đang bán** để ẩn khỏi API công khai.
+
+## Chỉnh sơ đồ
+
+Vào **Rạp → Phòng chiếu → Sơ đồ ghế** trên một phòng mới. Chọn **Tạo sơ đồ ghế**, nhập tên hàng và số ô, rồi chọn **Thêm hàng**. Chọn Thường, VIP, Đôi hoặc Lối đi và bấm vào các ô cần đổi. Nút cộng và trừ điều chỉnh cuối hàng. Nút thùng rác bỏ một hàng khỏi bản nháp.
+
+Kiểm tra mã ghế và sức chứa trước khi chọn **Lưu sơ đồ → Xác nhận**. Để bỏ bản nháp, chọn **Hủy sửa**. Nếu một Admin khác đã lưu trước, chọn **Tải lại** để xem phiên bản mới. Các phòng có suất đang bán, đang chiếu hoặc có đặt chỗ chờ thanh toán hay đã xác nhận chỉ cho xem sơ đồ.
 
 ## Kiểm thử
 

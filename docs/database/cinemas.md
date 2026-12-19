@@ -22,15 +22,21 @@ erDiagram
 
 Các bảng dùng `id uuid` làm PK với mặc định `gen_random_uuid()`, và `created_at`, `updated_at` kiểu `timestamptz`, mặc định `now()`. Các cột bên dưới đều bắt buộc. API cập nhật `updated_at` khi sửa.
 
-| Bảng      | Cột bổ sung                                                                                                  | Ràng buộc và chỉ mục                                                                                                                                                                         |
-| --------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cinemas` | `code varchar(32)`, `name varchar(120)`, `address varchar(255)`, `is_active boolean DEFAULT true`            | `code` duy nhất. Tên và địa chỉ có nội dung.                                                                                                                                                 |
-| `rooms`   | `cinema_id uuid`, `code varchar(32)`, `name varchar(120)`, `is_active boolean DEFAULT true`                  | FK đến `cinemas.id`, `ON DELETE RESTRICT`. Unique `(cinema_id, code)` phục vụ liệt kê phòng theo rạp.                                                                                        |
-| `seats`   | `room_id uuid`, `code varchar(32)`, `row_label varchar(3)`, `column_number smallint`, `seat_type varchar(8)` | FK đến `rooms.id`, `ON DELETE RESTRICT`. Unique `(room_id, code)` và `(room_id, row_label, column_number)`. Hàng gồm 1–3 chữ in hoa, cột từ 1 đến 100, loại `standard`, `vip` hoặc `couple`. |
+| Bảng      | Cột bổ sung                                                                                                                     | Ràng buộc và chỉ mục                                                                                                                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cinemas` | `code varchar(32)`, `name varchar(120)`, `address varchar(255)`, `is_active boolean DEFAULT true`                               | `code` duy nhất. Tên và địa chỉ có nội dung.                                                                                                                                                 |
+| `rooms`   | `cinema_id uuid`, `code varchar(32)`, `name varchar(120)`, `is_active boolean DEFAULT true`, `layout_version integer DEFAULT 0` | FK đến `cinemas.id`, `ON DELETE RESTRICT`. Unique `(cinema_id, code)` phục vụ liệt kê phòng theo rạp.                                                                                        |
+| `seats`   | `room_id uuid`, `code varchar(32)`, `row_label varchar(3)`, `column_number smallint`, `seat_type varchar(8)`                    | FK đến `rooms.id`, `ON DELETE RESTRICT`. Unique `(room_id, code)` và `(room_id, row_label, column_number)`. Hàng gồm 1–3 chữ in hoa, cột từ 1 đến 100, loại `standard`, `vip` hoặc `couple`. |
 
 Mã rạp/phòng dùng chữ in hoa, số và dấu gạch ngang giữa các nhóm ký tự. Mã ghế và vị trí duy nhất trong một phòng. Cột là thứ tự của mục chọn trong hàng. Một mục `couple` đại diện cả cặp, có một UUID ổn định và tính hai chỗ. Sức chứa là tổng số chỗ từ sơ đồ, gồm hai chỗ cho mỗi ghế đôi.
 
 Quản lý tuần 1 hỗ trợ ngừng sử dụng bằng `is_active`. Việc sửa sơ đồ, xóa rạp/phòng và thay đổi bố trí của phòng đã mở bán cần quy tắc riêng với mô-đun đặt chỗ. Giữ ghế, trạng thái ghế theo suất và lịch sử vé thuộc mô-đun đặt chỗ.
+
+## Chỉnh sơ đồ sau tuần 2
+
+Mỗi lần sửa sơ đồ, Core khóa bản ghi phòng, đối chiếu `layout_version` và kiểm tra trạng thái suất cùng đặt chỗ. Các suất `on_sale`, `started` hoặc đơn `pending_payment`, `confirmed` của bất kỳ suất nào trong phòng đều ngăn chỉnh sửa. Phòng chỉ có suất nháp hoặc suất hoàn tất không có các đơn trên vẫn sửa được. Sức chứa lịch sử nằm trong `capacity_at_sale`.
+
+Khi thay đổi sơ đồ, phiên bản tăng một lần. Vị trí giữ nguyên hàng, cột, mã và loại ghế giữ nguyên UUID. Các vị trí đổi mã hoặc loại được thay thế trong cùng transaction. Mã ghế được đánh lại theo hàng, bỏ qua khoảng trống. Xem [hợp đồng API](../../services/core/src/modules/cinemas/README.md#lưu-sơ-đồ-ghế).
 
 ## Dữ liệu suất chiếu cho báo cáo
 

@@ -20,8 +20,26 @@ Các đường dẫn tương đối với `/api/v1/cinemas`.
 | GET, POST  | `/{cinemaId}/rooms`                | Liệt kê phòng hoặc tạo phòng với `code`, `name` và `isActive` tùy chọn. |
 | GET, PATCH | `/{cinemaId}/rooms/{roomId}`       | Xem hoặc sửa các trường của phòng thuộc rạp.                            |
 | GET        | `/{cinemaId}/rooms/{roomId}/seats` | Lấy sơ đồ ghế vật lý của đúng phòng và rạp.                             |
+| PUT        | `/{cinemaId}/rooms/{roomId}/seats` | Admin lưu toàn bộ sơ đồ và nhận lại phiên bản mới.                      |
 
 API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, tối đa 100) và trả `{ data, pagination: { page, pageSize, total } }`. POST trả 201 và header `Location`. PATCH cần ít nhất một trường cho phép. Dữ liệu sai trả 400, thiếu quyền truy cập local trả 401, không tìm thấy trả 404, mã bị trùng trả 409.
+
+## Lưu sơ đồ ghế
+
+Chạy migration `202612190001_room_layout_version.cjs` trước khi dùng. Lấy `version` và `locked` từ GET sơ đồ phòng. Ví dụ PUT cho phòng mới có lối đi ở cột 3 và sức chứa 4 chỗ.
+
+```json
+{
+  "version": 0,
+  "seats": [
+    { "row": "A", "col": 1, "type": "standard" },
+    { "row": "A", "col": 2, "type": "vip" },
+    { "row": "A", "col": 4, "type": "couple" }
+  ]
+}
+```
+
+Mỗi hàng có tên gồm 1–3 chữ cái A–Z, cột từ 1 đến 100. Gửi 1–1000 vị trí riêng biệt. Server đánh số ghế, bỏ qua lối đi và tính ghế đôi cho cả cặp. Phiên bản cũ trả 409 `STALE_LAYOUT`. Phòng đã khóa trả 409 `LAYOUT_LOCKED`. Manager chỉ được xem sơ đồ thuộc rạp được gán.
 
 ## Tích hợp đặt chỗ
 
@@ -69,6 +87,17 @@ Tạo suất với thời gian còn trống. Ví dụ sau dùng phim và phòng 
 Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ bản nháp được phép hủy. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá. Từ giờ chiếu có thể chuyển `on_sale → started → completed`.
 
 ## Dữ liệu và kiểm thử
+
+- Seed `008_cinema_network.cjs` của Việt tạo rạp, phòng, ghế và combo. Mỗi phòng có 44 mục ghế, tương ứng 48 chỗ. Lịch mẫu của seed này có 2 suất lúc 10:00 và 19:30 mỗi ngày trong 3 ngày tới.
+- Khi tích hợp mô-đun phim, seed `009_shared_showtimes_demo.cjs` của An chạy sau `008`, chỉ thêm suất và giá vào các phòng có sẵn. Bốn khung giờ bổ sung là 08:00, 14:00, 17:15 và 22:15. Phòng 501 thuộc rạp Nguyễn Trãi do seed `004` tạo.
+- Chạy `npm run db:seed -w @skycinema/core` ở thư mục gốc. Nếu UUID hoặc mã đã thuộc rạp hay phòng khác, `008` báo lỗi và hoàn tác giao dịch của chính nó. Với CSDL đã chạy seed Thủ Đức cũ, dùng CSDL thử nghiệm mới hoặc đối chiếu dữ liệu trước khi chuyển đổi. Không đổi UUID của các bản ghi đã có đặt chỗ.
+
+| Đuôi UUID rạp | Mã rạp | Tên rạp            | Phòng 01 / 02 | SOLO / DUO (đ)  |
+| ------------- | ------ | ------------------ | ------------- | --------------- |
+| 402           | SKY-DN | SkyCinema Hải Châu | 502 / 503     | 60.000 / 90.000 |
+| 403           | SKY-HN | SkyCinema Cầu Giấy | 504 / 505     | 65.000 / 95.000 |
+
+- [Kết quả đo HTTP và EXPLAIN ANALYZE](../../../../../docs/cinemas-performance.md).
 
 - Migration `202612160001_cinema_combos.cjs` tạo bảng combos. Seed `007_combos.cjs` cung cấp SOLO và DUO của rạp mẫu, giữ nguyên chỉnh sửa khi chạy lại.
 
