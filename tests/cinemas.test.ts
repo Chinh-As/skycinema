@@ -1083,4 +1083,36 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       await expectNoLayout(seededShowtime);
     });
   });
+
+  it('seeds three upcoming days across two additional cinemas without replacing edited prices', async () => {
+    const run = () => database.seed.run({ specific: '008_cinema_network.cjs' });
+    const rooms = database('rooms')
+      .whereIn('cinema_id', [
+        '00000000-0000-4000-8000-000000000402',
+        '00000000-0000-4000-8000-000000000403',
+      ])
+      .select('id');
+    const schedule = database('showtimes')
+      .whereIn('room_id', rooms)
+      .orderBy('id');
+    await run();
+    const first = await schedule.clone();
+    expect(first).toHaveLength(24);
+    expect(new Set(first.map((s) => s.room_id)).size).toBe(4);
+    expect(new Set(first.map((s) => s.format)).size).toBe(3);
+    expect(
+      first.every((s) => s.capacity_at_sale === 48 && s.starts_at > new Date()),
+    ).toBe(true);
+    const price = database('price_rules').where({
+      showtime_id: first[0].id,
+      seat_type: 'vip',
+    });
+    await price.clone().update({ price_vnd: 123000 });
+    await run();
+    expect(await schedule.clone()).toEqual(first);
+    expect((await price.first()).price_vnd).toBe(123000);
+    const result = await request(app).get(layoutPath(first[0].id)).expect(200);
+    expect(result.body.data.seats).toHaveLength(44);
+    expect(result.body.data.seats[4]).toMatchObject({ code: 'A5', col: 6 });
+  });
 });
