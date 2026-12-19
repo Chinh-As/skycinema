@@ -640,6 +640,85 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         await assignment.update({ cinema_id: demoCinemaId });
       }
     });
+    it('lets only admins save valid positions for a room in the specified cinema', async () => {
+      const room = await createRoom(demoCinemaId, 'LAYOUT');
+      const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
+      const first = { row: 'A', col: 1, type: 'standard' };
+      const pair = { row: 'A', col: 3, type: 'couple' };
+      const body = {
+        version: 0,
+        seats: [pair, first, { row: 'A', col: 4, type: 'vip' }],
+      };
+      await api('put', url).send(body).expect(403);
+      await api('put', url.replace(demoCinemaId, randomUUID()), adminToken)
+        .send(body)
+        .expect(404);
+      for (const seats of [
+        [],
+        [first, first],
+        [{ ...first, col: 101 }],
+        [{ ...first, row: 'A1' }],
+        [{ ...first, type: 'unknown' }],
+        [{ ...first, code: 'A1' }],
+      ])
+        await api('put', url, adminToken)
+          .send({ version: 0, seats })
+          .expect(400);
+      const saved = (await api('put', url, adminToken).send(body).expect(200))
+        .body.data;
+      expect(saved).toMatchObject({
+        version: 1,
+        capacity: 4,
+        locked: false,
+        seats: [
+          { code: 'A1' },
+          { code: 'A2-A3', col: 3, seatCount: 2 },
+          { code: 'A4' },
+        ],
+      });
+      const results = await Promise.all(
+        ['vip', 'standard'].map((type) =>
+          api('put', url, adminToken).send({
+            version: 1,
+            seats: [first, { ...pair, type }],
+          }),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(results.find((r) => r.status === 409)?.body.error.code).toBe(
+        'STALE_LAYOUT',
+      );
+      const updated = (await api('get', url).expect(200)).body.data;
+      expect(updated).toMatchObject({
+        capacity: 2,
+        version: 2,
+        seats: [{ id: saved.seats[0].id }, { code: 'A2' }],
+      });
+      const draft = (
+        await api('post', path)
+          .send({
+            ...input,
+            roomId: room.id,
+            startsAtIso: '2041-02-14T04:00:00Z',
+          })
+          .expect(201)
+      ).body.data;
+      await api('put', path + '/' + draft.id + '/prices', adminToken)
+        .send(prices)
+        .expect(200);
+      await api('patch', path + '/' + draft.id)
+        .send({ status: 'on_sale' })
+        .expect(200);
+      const locked = await api('put', url, adminToken)
+        .send({ ...body, version: 2 })
+        .expect(409);
+      expect(locked.body.error.code).toBe('LAYOUT_LOCKED');
+      expect((await api('get', url)).body.data).toEqual({
+        ...updated,
+        locked: true,
+      });
+    });
+
     it('lists active movie choices with pagination', async () => {
       await api('get', path + '/films?pageSize=1')
         .expect(200)

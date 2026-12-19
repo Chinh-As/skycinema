@@ -23,6 +23,7 @@ import {
   cinemaRoomResponseSchema,
   cinemaRoomsListResponseSchema,
   cinemaRoomSeatsResponseSchema,
+  saveRoomSeatsSchema,
   cinemaShowtimeLayoutParamsSchema,
   cinemaShowtimeLayoutResponseSchema,
   cinemasListQuerySchema,
@@ -164,6 +165,23 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
   const duplicate = json('Mã đã được sử dụng', errorSchema);
 
   const paths: ResourcePath[] = [
+    {
+      method: 'put',
+      path: `${room}/seats`,
+      summary: 'Lưu sơ đồ ghế theo phiên bản (admin)',
+      request: {
+        ...inRoom,
+        body: {
+          required: true,
+          ...json('Các vị trí ghế và phiên bản hiện tại', saveRoomSeatsSchema),
+        },
+      },
+      responses: {
+        200: json('Sơ đồ đã lưu', cinemaRoomSeatsResponseSchema),
+        404: notFound,
+        409: json('Sơ đồ đã thay đổi hoặc đang khóa', errorSchema),
+      },
+    },
     {
       method: 'get',
       path: root,

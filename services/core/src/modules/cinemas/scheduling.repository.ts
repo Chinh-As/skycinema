@@ -162,7 +162,9 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
     .join('cinemas as c', 'c.id', 'r.cinema_id')
     .where({ 'r.id': input.roomId, 'r.is_active': true, 'c.is_active': true });
   if (scope) rooms.whereIn('c.id', scope);
-  found(await rooms.first('r.id').forShare());
+  // Serialize changes within a room before PostgreSQL checks the exclusion index.
+  // Two simultaneous inserts holding only SHARE locks can deadlock in GiST.
+  found(await rooms.first('r.id').forNoKeyUpdate('r'));
   const movie = found(
     await db('movies')
       .where({ id: input.movieId, status: 'active' })
@@ -220,6 +222,11 @@ export function editScreening(
           'Không thể chuyển sang trạng thái này',
         );
       if (input.status === 'on_sale') {
+        // Validate the final layout only after concurrent edits have committed.
+        await trx('rooms')
+          .where({ id: old.room_id })
+          .forNoKeyUpdate()
+          .first('id');
         const valid = await screenings(trx)
           .where({ 's.id': id, 'ticket.complete': true })
           .first();

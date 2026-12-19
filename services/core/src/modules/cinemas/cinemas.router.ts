@@ -1,11 +1,12 @@
 import { requireCurrentCinemaAccess } from './cinema-permissions';
-import { CinemaInUse } from './cinemas.repository';
+import { CinemaInUse, LayoutConflict } from './cinemas.repository';
 import { Router, type ErrorRequestHandler } from 'express';
 import { requireAuth, requireRole } from '../auth';
 import type { Knex } from 'knex';
 import { ZodError } from 'zod';
 import {
   cinemaParamsSchema,
+  saveRoomSeatsSchema,
   cinemaRoomParamsSchema,
   cinemaShowtimeLayoutParamsSchema,
   cinemasListQuerySchema,
@@ -51,6 +52,13 @@ const handleCinemaError: ErrorRequestHandler = (
       },
       requestId,
     });
+    return;
+  }
+
+  if (error instanceof LayoutConflict) {
+    res
+      .status(409)
+      .json({ error: { code: error.code, message: error.message }, requestId });
     return;
   }
 
@@ -199,6 +207,17 @@ export function createCinemasRouter(db: Knex) {
     const { cinemaId, roomId } = cinemaRoomParamsSchema.parse(req.params);
     res.json({
       data: requireFound(await cinemas.getRoomSeats(cinemaId, roomId), 'ROOM'),
+    });
+  });
+
+  router.put('/:cinemaId/rooms/:roomId/seats', async (req, res) => {
+    const { cinemaId, roomId } = cinemaRoomParamsSchema.parse(req.params);
+    const input = saveRoomSeatsSchema.parse(req.body);
+    res.json({
+      data: requireFound(
+        await cinemas.saveRoomSeats(cinemaId, roomId, input),
+        'ROOM',
+      ),
     });
   });
 
