@@ -88,10 +88,16 @@ Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoản
 
 ## Dữ liệu và kiểm thử
 
-- Seed `008_shared_showtimes_demo.cjs` dùng chung với mô-đun phim. Hai rạp Thủ Đức và Đà Nẵng có tổng cộng 4 phòng, mỗi phòng 44 mục ghế tương ứng 48 chỗ. Seed xếp các phim đang hoạt động đã đến ngày phát hành vào 09:30, 13:30, 18:00 và 22:15 theo giờ Việt Nam. Lịch bao gồm hôm nay và 7 ngày tiếp theo, bỏ qua suất cách lúc chạy dưới 30 phút và các lịch đã có.
-- Seed `009_cinema_combos.cjs` thêm SOLO và DUO cho hai rạp. Chạy lại `npm run db:seed -w @skycinema/core` để bổ sung ngày mới. Các chỉnh sửa về lịch, giá và combo được giữ nguyên.
-- Nếu đã nạp `008_cinema_network.cjs` trước đây, UUID đuôi 402 và 403 có thể vẫn mang tên Hải Châu và Cầu Giấy. Seed mới giữ dữ liệu cũ. Dùng CSDL thử nghiệm mới để tái hiện chính xác ví dụ bên dưới.
-- [Kết quả đo HTTP và EXPLAIN ANALYZE trên bộ dữ liệu trước khi thống nhất lịch](../../../../../docs/cinemas-performance.md).
+- Seed `008_cinema_network.cjs` của Việt tạo rạp, phòng, ghế và combo. Mỗi phòng có 44 mục ghế, tương ứng 48 chỗ. Lịch mẫu của seed này có 2 suất lúc 10:00 và 19:30 mỗi ngày trong 3 ngày tới.
+- Khi tích hợp mô-đun phim, seed `009_shared_showtimes_demo.cjs` của An chạy sau `008`, chỉ thêm suất và giá vào các phòng có sẵn. Bốn khung giờ bổ sung là 08:00, 14:00, 17:15 và 22:15. Phòng 501 thuộc rạp Nguyễn Trãi do seed `004` tạo.
+- Chạy `npm run db:seed -w @skycinema/core` ở thư mục gốc. Nếu UUID hoặc mã đã thuộc rạp hay phòng khác, `008` báo lỗi và hoàn tác giao dịch của chính nó. Với CSDL đã chạy seed Thủ Đức cũ, dùng CSDL thử nghiệm mới hoặc đối chiếu dữ liệu trước khi chuyển đổi. Không đổi UUID của các bản ghi đã có đặt chỗ.
+
+| Đuôi UUID rạp | Mã rạp | Tên rạp            | Phòng 01 / 02 | SOLO / DUO (đ)  |
+| ------------- | ------ | ------------------ | ------------- | --------------- |
+| 402           | SKY-DN | SkyCinema Hải Châu | 502 / 503     | 60.000 / 90.000 |
+| 403           | SKY-HN | SkyCinema Cầu Giấy | 504 / 505     | 65.000 / 95.000 |
+
+- [Kết quả đo HTTP và EXPLAIN ANALYZE](../../../../../docs/cinemas-performance.md).
 
 - Migration `202612160001_cinema_combos.cjs` tạo bảng combos. Seed `007_combos.cjs` cung cấp SOLO và DUO của rạp mẫu, giữ nguyên chỉnh sửa khi chạy lại.
 
@@ -103,11 +109,11 @@ Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoản
 
 ### Kiểm tra tích hợp lịch chiếu và đặt chỗ
 
-Dùng ngày mai theo giờ Việt Nam thay cho `YYYY-MM-DD` sau khi seed trên CSDL mới. Tất cả đường dẫn API dưới đây có tiền tố `/api/v1`.
+Sau khi tích hợp seed `009` của An, dùng ngày mai theo giờ Việt Nam thay cho `YYYY-MM-DD` sau khi seed trên CSDL mới. Tất cả đường dẫn API dưới đây có tiền tố `/api/v1`.
 
-1. An gọi `GET /showtimes?cinemaId=00000000-0000-4000-8000-000000000402&date=YYYY-MM-DD&format=IMAX&fromTime=17:00&toTime=22:00`. Kết quả có một suất 18:00 tại Thủ Đức. Dùng `movieId` để lọc theo phim và `id` để mở trang web `/showtimes/{id}/seats`.
+1. An gọi `GET /showtimes?cinemaId=00000000-0000-4000-8000-000000000402&date=YYYY-MM-DD&format=IMAX&fromTime=14:00&toTime=15:00`. Kết quả có một suất 14:00 tại Phòng 01 của Hải Châu. Dùng `movieId` để lọc theo phim và `id` để mở trang web `/showtimes/{id}/seats`.
 2. Thái gọi `GET /showtimes/{id}/seat-layout` xem sơ đồ và `GET /showtimes/{id}/seats` xem trạng thái. Giá ghế A1 là 120.000đ, ghế VIP 150.000đ và ghế đôi 320.000đ cho cả cặp.
-3. Gọi `GET /combos?cinemaId=00000000-0000-4000-8000-000000000402`. Giữ A1 bằng UUID ghế rồi tạo đơn với `holdId`, thông tin khách và `combos` gồm UUID của SOLO cùng số lượng 1. Tổng tiền Core trả về là 180.000đ. Cùng mã SOLO ở Đà Nẵng có UUID khác và giá 65.000đ.
+3. Gọi `GET /combos?cinemaId=00000000-0000-4000-8000-000000000402`. Giữ A1 bằng UUID ghế rồi tạo đơn với `holdId`, thông tin khách và `combos` gồm UUID của SOLO cùng số lượng 1. Tổng tiền Core trả về là 180.000đ. Cùng mã SOLO ở Cầu Giấy có UUID khác và giá 65.000đ.
 4. Khi sửa suất nháp, Core tính lại giờ kết thúc. Với suất đã mở bán, lịch và sơ đồ ghế dùng thời lượng đã chốt kể cả khi thời lượng phim được sửa sau đó. Bộ lọc ngày dựa trên lúc bắt đầu, kể cả suất qua nửa đêm.
 
 ### Suất lịch sử cho báo cáo

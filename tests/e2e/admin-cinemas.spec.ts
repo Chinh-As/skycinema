@@ -313,7 +313,9 @@ test('tạo combo và ngừng bán trên màn hình quản trị', async ({ page
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   await expect(row.getByText('Ngừng bán')).toBeVisible();
 });
-test('giữ đúng rạp khi xem giá, combo và chọn ghế IMAX', async ({ page }) => {
+test('giữ đúng rạp khi xem giá, combo và chọn ghế theo phòng', async ({
+  page,
+}) => {
   const cinemaId = '00000000-0000-4000-8000-000000000402';
   const day = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Ho_Chi_Minh',
@@ -331,31 +333,27 @@ test('giữ đúng rạp khi xem giá, combo và chọn ghế IMAX', async ({ pa
   await page.getByRole('link', { name: 'Giá vé', exact: true }).click();
   await expect(page.getByLabel('Ngày chiếu')).toHaveValue(day);
   await expect(page.getByLabel('Trạng thái')).toHaveValue('on_sale');
-  const imax = page
+  const evening = page
     .getByRole('article')
-    .filter({ hasText: 'IMAX' })
-    .filter({ hasText: '18:00' });
-  await expect(imax).toContainText('120.000');
+    .filter({ hasText: 'Phòng 02' })
+    .filter({ hasText: '19:30' });
+  await expect(evening).toContainText(/(80|95|110)\.000/);
   await expect(
-    imax.getByRole('link', { name: 'Sơ đồ ghế Phòng IMAX' }),
+    evening.getByRole('link', { name: 'Sơ đồ ghế Phòng 02' }),
   ).toHaveAttribute(
     'href',
     '/admin/rooms/00000000-0000-4000-8000-000000000503/seats?cinemaId=' +
       cinemaId,
   );
   await page.getByRole('link', { name: 'Suất chiếu', exact: true }).click();
-  const seats = await imax
+  const seats = await evening
     .getByRole('link', { name: 'Xem ghế' })
     .getAttribute('href');
   await page.goto(
-    '/showtimes?date=' +
-      day +
-      '&cinema=' +
-      cinemaId +
-      '&format=IMAX&slot=evening',
+    '/showtimes?date=' + day + '&cinema=' + cinemaId + '&slot=evening',
   );
   const publicLink = page.locator('a[href="' + seats + '"]').first();
-  await expect(publicLink).toContainText('18:00');
+  await expect(publicLink).toContainText('19:30');
   await publicLink.click();
   await expect(page.getByRole('button', { name: /Ghế A1,/ })).toBeVisible();
 });

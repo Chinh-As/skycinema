@@ -62,6 +62,8 @@ export default function MoviesPage() {
   function update(changes: Partial<Filters>, replace = false) {
     setSearchParams((current) => applyFilterChanges(current, changes), {
       replace,
+      // Commit the selected day before the next filter reads the URL.
+      flushSync: !('q' in changes),
       preventScrollReset: true,
     });
   }
