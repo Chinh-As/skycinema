@@ -3,98 +3,108 @@ import {
   scheduleListSchema,
   type ScheduleItem,
 } from '../../packages/contracts/src/scheduling';
-import { movieListResponseSchema } from '../../packages/contracts/src/movies';
+import {
+  movieListResponseSchema,
+  TIME_SLOT_HOURS,
+} from '../../packages/contracts/src/movies';
 
-const CINEMA = {
-  id: '00000000-0000-4000-8000-000000000402',
-  name: 'SkyCinema Thủ Đức',
-};
-const FORMAT = 'IMAX';
-const EVENING = { value: 'evening', fromHour: 17, toHour: 22 };
-const SEATS_PER_ROOM = 44;
 const DAY_MS = 24 * 60 * 60_000;
+const [EVENING_FROM, EVENING_TO] = TIME_SLOT_HOURS.evening;
 
 const vietnamDate = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Ho_Chi_Minh',
 });
-const vietnamHour = new Intl.DateTimeFormat('en-GB', {
+const vietnamTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Ho_Chi_Minh',
   hour: '2-digit',
+  minute: '2-digit',
   hourCycle: 'h23',
 });
 
 const tomorrow = vietnamDate.format(Date.now() + DAY_MS);
 const [, month, day] = tomorrow.split('-');
 
-const filterSteps = [
+const startTime = (row: ScheduleItem) =>
+  vietnamTime.format(new Date(row.startsAtIso));
+
+function isEvening(row: ScheduleItem) {
+  const hour = Number(startTime(row).slice(0, 2));
+  return hour >= EVENING_FROM && hour < EVENING_TO;
+}
+
+async function getJson(page: Page, path: string) {
+  const response = await page.request.get(path);
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+
+async function loadTomorrow(page: Page) {
+  const { data: movies } = movieListResponseSchema.parse(
+    await getJson(page, '/api/v1/movies?releaseState=now-showing&pageSize=100'),
+  );
+  const { data: schedule, pagination } = scheduleListSchema.parse(
+    await getJson(page, `/api/v1/showtimes?date=${tomorrow}&pageSize=100`),
+  );
+  expect(pagination.total).toBe(schedule.length);
+  expect(
+    schedule.every(
+      (row) => vietnamDate.format(new Date(row.startsAtIso)) === tomorrow,
+    ),
+  ).toBe(true);
+
+  const nowShowingIds = new Set(movies.map((movie) => movie.id));
+  const nowShowing = schedule.filter((row) => nowShowingIds.has(row.movieId));
+  const target = nowShowing.filter(isEvening).at(-1);
+  if (!target) throw new Error(`Không có suất buổi tối ngày ${tomorrow}`);
+  return { schedule, nowShowing, target };
+}
+
+const filtersFor = (target: ScheduleItem) => [
   {
     label: 'Rạp',
     param: 'cinema',
-    value: CINEMA.id,
-    matches: (row: ScheduleItem) => row.cinemaId === CINEMA.id,
-  },
-  {
-    label: 'Ngày chiếu',
-    param: 'date',
-    value: tomorrow,
-    matches: (row: ScheduleItem) =>
-      vietnamDate.format(new Date(row.startsAtIso)) === tomorrow,
+    value: target.cinemaId,
+    matches: (row: ScheduleItem) => row.cinemaId === target.cinemaId,
   },
   {
     label: 'Định dạng',
     param: 'format',
-    value: FORMAT,
-    matches: (row: ScheduleItem) => row.format === FORMAT,
+    value: target.format,
+    matches: (row: ScheduleItem) => row.format === target.format,
   },
   {
     label: 'Khung giờ',
     param: 'slot',
-    value: EVENING.value,
-    matches: (row: ScheduleItem) => {
-      const hour = Number(vietnamHour.format(new Date(row.startsAtIso)));
-      return hour >= EVENING.fromHour && hour < EVENING.toHour;
-    },
+    value: 'evening',
+    matches: isEvening,
   },
 ];
 
-async function loadCinemaSchedule(page: Page) {
-  const response = await page.request.get(
-    `/api/v1/showtimes?cinemaId=${CINEMA.id}&pageSize=100`,
-  );
-  expect(response.ok()).toBe(true);
-  const schedule = scheduleListSchema.parse(await response.json());
-  expect(schedule.pagination.total).toBe(schedule.data.length);
-  return schedule.data;
+async function chooseFilter(
+  page: Page,
+  { label, param, value }: { label: string; param: string; value: string },
+) {
+  await page.getByLabel(label, { exact: true }).selectOption(value);
+  await expect(page).toHaveURL((url) => url.searchParams.get(param) === value);
 }
 
-async function chooseFilter(page: Page, step: (typeof filterSteps)[number]) {
-  await page.getByLabel(step.label, { exact: true }).selectOption(step.value);
-  await expect(page).toHaveURL(
-    (url) => url.searchParams.get(step.param) === step.value,
-  );
-}
-
-test('lọc phim theo rạp, ngày, định dạng và khung giờ khớp lịch chiếu', async ({
+test('lọc phim theo ngày, rạp, định dạng và khung giờ khớp lịch chiếu', async ({
   page,
 }) => {
-  const nowShowing = movieListResponseSchema.parse(
-    await (
-      await page.request.get(
-        '/api/v1/movies?releaseState=now-showing&pageSize=100',
-      )
-    ).json(),
-  );
-  const nowShowingIds = new Set(nowShowing.data.map((movie) => movie.id));
-  let expected = (await loadCinemaSchedule(page)).filter((row) =>
-    nowShowingIds.has(row.movieId),
-  );
+  const { nowShowing, target } = await loadTomorrow(page);
+  const dateFilter = {
+    label: 'Ngày chiếu',
+    param: 'date',
+    value: tomorrow,
+    matches: () => true,
+  };
+  let expected = nowShowing;
   await page.goto('/movies');
 
-  for (const step of filterSteps) {
-    await chooseFilter(page, step);
-    expected = expected.filter(step.matches);
+  for (const filter of [dateFilter, ...filtersFor(target)]) {
+    await chooseFilter(page, filter);
+    expected = expected.filter(filter.matches);
     const titles = [...new Set(expected.map((row) => row.movieTitle))];
-    expect(titles.length).toBeGreaterThan(0);
     await expect(
       page.getByText(`Tìm thấy ${titles.length} phim`, { exact: true }),
     ).toBeAttached();
@@ -107,13 +117,9 @@ test('lọc phim theo rạp, ngày, định dạng và khung giờ khớp lịch
 });
 
 test('lọc suất chiếu, chọn suất và mở đúng sơ đồ ghế', async ({ page }) => {
-  const schedule = await loadCinemaSchedule(page);
-  const matching = schedule.filter((row) =>
-    filterSteps.every((step) => step.matches(row)),
-  );
-  expect(matching).toHaveLength(1);
-  const [showtime] = matching;
-  const seatsPath = `/showtimes/${showtime.id}/seats`;
+  const { schedule, target } = await loadTomorrow(page);
+  const filters = filtersFor(target);
+  const seatsPath = `/showtimes/${target.id}/seats`;
 
   await page.goto('/showtimes');
   const dateButton = page
@@ -122,53 +128,48 @@ test('lọc suất chiếu, chọn suất và mở đúng sơ đồ ghế', asyn
   await dateButton.click();
   await expect(dateButton).toHaveAttribute('aria-pressed', 'true');
 
-  const [cinemaStep, dateStep, formatStep, slotStep] = filterSteps;
-  let expected = schedule.filter(dateStep.matches);
-  for (const step of [cinemaStep, formatStep, slotStep]) {
-    await chooseFilter(page, step);
-    expected = expected.filter(step.matches);
+  let expected = schedule;
+  for (const filter of filters) {
+    await chooseFilter(page, filter);
+    expected = expected.filter(filter.matches);
     await expect(
       page.getByText(`${expected.length} suất chiếu`, { exact: true }),
     ).toBeAttached();
   }
-  await expect(page).toHaveURL((url) =>
-    filterSteps.every(
-      ({ param, value }) => url.searchParams.get(param) === value,
-    ),
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get('date') === tomorrow &&
+      filters.every(
+        ({ param, value }) => url.searchParams.get(param) === value,
+      ),
   );
-
-  const showtimeLink = page.getByRole('link', { name: /chọn ghế/ });
-  await expect(showtimeLink).toHaveCount(1);
-  await expect(showtimeLink).toHaveAttribute('href', seatsPath);
+  await expect(page.getByRole('link', { name: /chọn ghế/ })).toHaveCount(
+    expected.length,
+  );
 
   const seatMapResponse = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === `/api/v1${seatsPath}` &&
       response.ok(),
   );
-  await showtimeLink.click();
-  await seatMapResponse;
+  await page.locator(`a[href="${seatsPath}"]`).click();
+  const { data: seatMap } = await (await seatMapResponse).json();
   await expect(page).toHaveURL((url) => url.pathname === seatsPath);
 
   const info = page.getByRole('region', { name: 'Thông tin suất chiếu' });
   await expect(
-    info.getByRole('heading', { name: showtime.movieTitle }),
+    info.getByRole('heading', { name: target.movieTitle }),
   ).toBeVisible();
   await expect(
-    info.getByText(`${CINEMA.name} · ${showtime.roomName}`),
+    info.getByText(`${target.cinemaName} · ${target.roomName}`),
   ).toBeVisible();
-  await expect(info.getByText(FORMAT, { exact: true })).toBeVisible();
-  await expect(info.getByText(/18:00/)).toBeVisible();
+  await expect(info.getByText(target.format, { exact: true })).toBeVisible();
+  await expect(info.getByText(new RegExp(startTime(target)))).toBeVisible();
 
-  const seats = page
-    .getByRole('region', { name: 'Sơ đồ chọn ghế' })
-    .getByRole('button', { name: /^Ghế / });
-  await expect(seats).toHaveCount(SEATS_PER_ROOM);
-  const firstFreeSeat = seats.and(page.locator(':enabled')).first();
-  await firstFreeSeat.click();
-  await expect(
-    page
-      .getByRole('region', { name: 'Sơ đồ chọn ghế' })
-      .getByRole('button', { pressed: true }),
-  ).toHaveCount(1);
+  const map = page.getByRole('region', { name: 'Sơ đồ chọn ghế' });
+  const seats = map.getByRole('button', { name: /^Ghế / });
+  expect(seatMap.seats.length).toBeGreaterThan(0);
+  await expect(seats).toHaveCount(seatMap.seats.length);
+  await seats.and(page.locator(':enabled')).first().click();
+  await expect(map.getByRole('button', { pressed: true })).toHaveCount(1);
 });
