@@ -829,6 +829,69 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       }
       await request(core).get(layoutPath(data.id)).expect(200);
     });
+    it('prevents an early start and closing a cinema or room during sales', async () => {
+      const draft = await api('post', path)
+        .send({ ...input, startsAtIso: '2042-04-17T15:00:00Z' })
+        .expect(201);
+      const url = path + '/' + draft.body.data.id;
+      await api('put', url + '/prices', adminToken)
+        .send(prices)
+        .expect(200);
+      await api('patch', url).send({ status: 'on_sale' }).expect(200);
+      const early = await api('patch', url)
+        .send({ status: 'started' })
+        .expect(409);
+      expect(early.body.error.code).toBe('TOO_EARLY');
+      for (const target of [root + '/' + demoCinemaId, root + demoRoomPath]) {
+        const result = await api('patch', target, adminToken)
+          .send({ isActive: false })
+          .expect(409);
+        expect(result.body.error.code).toBe('CINEMA_IN_USE');
+      }
+    });
+
+    it('runs an elapsed screening once, keeps capacity and releases its unsold room', async () => {
+      const room = await createRoom(demoCinemaId, 'LIFECYCLE');
+      const seatUrl =
+        root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
+      await api('put', seatUrl, adminToken)
+        .send({ version: 0, seats: [{ row: 'A', col: 1, type: 'couple' }] })
+        .expect(200);
+      const [screening] = await database('showtimes')
+        .insert({
+          movie_id: movieId,
+          room_id: room.id,
+          format: '3D',
+          status: 'on_sale',
+          starts_at: new Date(Date.now() - 120 * 60000),
+          ends_at: new Date(Date.now() - 22 * 60000),
+        })
+        .returning('id');
+      const url = path + '/' + screening.id;
+      await api('patch', url, other).send({ status: 'started' }).expect(404);
+      const results = await Promise.all(
+        [1, 2].map(() => api('patch', url).send({ status: 'started' })),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect((await api('get', seatUrl)).body.data.locked).toBe(true);
+      await api('patch', url).send({ status: 'cancelled' }).expect(409);
+      const end = await api('patch', url)
+        .send({ status: 'completed' })
+        .expect(200);
+      expect(end.body.data).toMatchObject({
+        status: 'completed',
+        capacityAtSale: 2,
+      });
+      await api('patch', url).send({ status: 'on_sale' }).expect(409);
+      await api('put', seatUrl, adminToken)
+        .send({ version: 1, seats: [{ row: 'A', col: 1, type: 'vip' }] })
+        .expect(200);
+      const report = await database('cinema_report_showtimes')
+        .where({ showtime_id: screening.id })
+        .first();
+      expect(report.capacity_at_sale).toBe(2);
+    });
+
     it('rejects inverted time windows and invalid days', async () => {
       await request(core)
         .get(publicPath + '?fromTime=21:00&toTime=12:00')
