@@ -556,7 +556,7 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
     });
   });
 
-  describe('Week 2 scheduling with JWT and PostgreSQL', () => {
+  describe('Scheduling with JWT and PostgreSQL', () => {
     const path = '/api/v1/admin/showtimes';
     const publicPath = '/api/v1/showtimes';
     const combos = '/api/v1/admin/combos';
@@ -760,6 +760,45 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       await api('patch', url).send({ format: 'IMAX' }).expect(200);
       await api('patch', url).send({ status: 'cancelled' }).expect(200);
       await api('patch', url).send({ status: 'on_sale' }).expect(409);
+    });
+    it('keeps the booked interval across midnight and later movie edits', async () => {
+      const created = await api('post', path)
+        .send({ ...input, startsAtIso: '2040-02-10T22:00:00+07:00' })
+        .expect(201);
+      const id = created.body.data.id;
+      const url = path + '/' + id;
+      const updated = await api('patch', url)
+        .send({ startsAtIso: '2040-02-10T23:30:00+07:00' })
+        .expect(200);
+      const endsAtIso = '2040-02-10T18:08:00.000Z'; // 01:08 on February 11 in Vietnam
+      expect(updated.body.data.endsAtIso).toBe(endsAtIso);
+      await api('post', path)
+        .send({ ...input, startsAtIso: '2040-02-11T01:07:00+07:00' })
+        .expect(409);
+      await api('post', path)
+        .send({ ...input, startsAtIso: endsAtIso })
+        .expect(201);
+      await api('put', url + '/prices', adminToken)
+        .send(prices)
+        .expect(200);
+      await api('patch', url).send({ status: 'on_sale' }).expect(200);
+
+      const movie = database('movies').where({ id: movieId });
+      const duration = updated.body.data.durationMinutes;
+      try {
+        await movie.clone().update({ duration_minutes: duration + 15 });
+        const schedule = await request(core)
+          .get(publicPath)
+          .query({ date: '2040-02-10', movieId })
+          .expect(200);
+        expect(schedule.body.data).toMatchObject([
+          { id, durationMinutes: duration, endsAtIso },
+        ]);
+        const layout = await request(core).get(layoutPath(id)).expect(200);
+        expect(layout.body.data.durationMinutes).toBe(duration);
+      } finally {
+        await movie.update({ duration_minutes: duration });
+      }
     });
     it('publishes real UUIDs only after pricing and locks the opened schedule', async () => {
       const {

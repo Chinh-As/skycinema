@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { screeningDuration } from './screening-duration';
 import {
   MAX_CINEMA_UNIT_PRICE,
   numberRoomSeats,
@@ -337,7 +338,7 @@ export function createCinemasRepository(db: Knex) {
             movie_title: 'm.title',
             age_rating: 'm.age_rating',
             format: 's.format',
-            duration_minutes: 'm.duration_minutes',
+            duration_minutes: screeningDuration(trx),
             cinema_id: 'c.id',
             cinema_name: 'c.name',
             room_name: 'r.name',
