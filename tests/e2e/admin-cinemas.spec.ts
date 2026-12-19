@@ -5,7 +5,7 @@ async function login(page: Page, path: string, role = 'admin') {
   await page.locator('#login-email').fill(role + '@skycinema.demo');
   await page.locator('#login-password').fill('SkyCinema@2026');
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
-  await expect(page).toHaveURL((url) => url.pathname === path);
+  await expect(page).toHaveURL((url) => url.pathname + url.search === path);
 }
 test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
@@ -172,7 +172,16 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await dialog
     .getByLabel('Phòng chiếu')
     .selectOption('00000000-0000-4000-8000-000000000501');
-  await dialog.getByLabel('Giờ bắt đầu').fill(day + 'T19:30');
+  await dialog.getByLabel('Giờ bắt đầu').fill(day + 'T23:30');
+  const nextDay = new Date(Date.parse(day) + 86400000)
+    .toISOString()
+    .slice(0, 10)
+    .split('-')
+    .reverse()
+    .join('/');
+  await expect(
+    dialog.getByText('Kết thúc lúc 01:08 ngày ' + nextDay + '.'),
+  ).toBeVisible();
   const created = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
@@ -180,12 +189,32 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   );
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   const { data: showtime } = await (await created).json();
-  await expect(page.getByRole('button', { name: 'Đặt giá' })).toBeVisible();
+  await expect(page.getByRole('article')).toContainText('01:08');
+  await expect(
+    page.getByText('Đã tạo suất nháp', { exact: false }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Tạo suất chiếu' }).click();
+  await dialog.getByLabel('Phim').selectOption(showtime.movieId);
+  await dialog.getByLabel('Phòng chiếu').selectOption(showtime.roomId);
+  await dialog.getByLabel('Giờ bắt đầu').fill(day + 'T23:45');
+  await dialog.getByRole('button', { name: 'Lưu' }).click();
+  await expect(dialog.getByRole('alert')).toContainText(
+    'Phòng đã có suất chiếu',
+  );
+  await dialog
+    .getByRole('button', { name: 'Đóng', exact: true })
+    .last()
+    .click();
+  await page.getByRole('button', { name: 'Sửa lịch' }).click();
+  await dialog.getByLabel('Giờ bắt đầu').fill(day + 'T19:30');
+  await dialog.getByRole('button', { name: 'Lưu' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('article')).toContainText('21:08');
   await page.getByRole('link', { name: 'Giá vé', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Giá vé', level: 1 }),
   ).toBeVisible();
-  await page.getByLabel('Ngày chiếu').fill(day);
+  await expect(page.getByLabel('Ngày chiếu')).toHaveValue(day);
   await page.getByRole('button', { name: 'Đặt giá' }).click();
   await dialog.getByLabel('Thường').fill('80000');
   await dialog.getByLabel('VIP').fill('95000');
@@ -196,7 +225,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await expect(
     page.getByRole('heading', { name: 'Suất chiếu', level: 1 }),
   ).toBeVisible();
-  await page.getByLabel('Ngày chiếu').fill(day);
+  await expect(page.getByLabel('Ngày chiếu')).toHaveValue(day);
   await page.getByRole('button', { name: 'Mở bán', exact: true }).click();
   await dialog.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(dialog).toBeHidden();
@@ -284,8 +313,62 @@ test('tạo combo và ngừng bán trên màn hình quản trị', async ({ page
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   await expect(row.getByText('Ngừng bán')).toBeVisible();
 });
+test('giữ đúng rạp khi xem giá, combo và chọn ghế theo phòng', async ({
+  page,
+}) => {
+  const cinemaId = '00000000-0000-4000-8000-000000000402';
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+  }).format(Date.now() + 86400000);
+  await login(page, '/admin/cinemas/' + cinemaId + '/rooms');
+  await page.getByRole('link', { name: 'Lịch chiếu của rạp' }).click();
+  await expect(page.getByLabel('Cụm rạp')).toHaveValue(cinemaId);
+  await page.getByLabel('Ngày chiếu').fill(day);
+  await page.getByLabel('Trạng thái').selectOption('on_sale');
+  await page.getByRole('link', { name: 'Combo', exact: true }).click();
+  await expect(page.getByLabel('Cụm rạp')).toHaveValue(cinemaId);
+  await expect(
+    page.getByRole('article').filter({ hasText: 'SOLO' }),
+  ).toContainText('60.000');
+  await page.getByRole('link', { name: 'Giá vé', exact: true }).click();
+  await expect(page.getByLabel('Ngày chiếu')).toHaveValue(day);
+  await expect(page.getByLabel('Trạng thái')).toHaveValue('on_sale');
+  const evening = page
+    .getByRole('article')
+    .filter({ hasText: 'Phòng 02' })
+    .filter({ hasText: '19:30' });
+  await expect(evening).toContainText(/(80|95|110)\.000/);
+  await expect(
+    evening.getByRole('link', { name: 'Sơ đồ ghế Phòng 02' }),
+  ).toHaveAttribute(
+    'href',
+    '/admin/rooms/00000000-0000-4000-8000-000000000503/seats?cinemaId=' +
+      cinemaId,
+  );
+  await page.getByRole('link', { name: 'Suất chiếu', exact: true }).click();
+  const seats = await evening
+    .getByRole('link', { name: 'Xem ghế' })
+    .getAttribute('href');
+  await page.goto(
+    '/showtimes?date=' + day + '&cinema=' + cinemaId + '&slot=evening',
+  );
+  const publicLink = page.locator('a[href="' + seats + '"]').first();
+  await expect(publicLink).toContainText('19:30');
+  await publicLink.click();
+  await expect(page.getByRole('button', { name: /Ghế A1,/ })).toBeVisible();
+});
+
 test('manager chỉ xem rạp được gán', async ({ page }) => {
   await login(page, '/admin/cinemas', 'manager');
+  await expect(
+    page.getByRole('heading', { name: 'Rạp', level: 1 }),
+  ).toBeVisible();
+  const header = page.getByRole('banner');
+  await expect(header.getByText('Quản lý Rạp Mẫu 01')).toBeVisible();
+  await expect(header.getByText('Quản lý rạp', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Combo', exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole('link', { name: 'Phòng chiếu SkyCinema Nguyễn Trãi' }),
   ).toBeVisible();
@@ -295,4 +378,25 @@ test('manager chỉ xem rạp được gán', async ({ page }) => {
     page.getByRole('button', { name: 'Tạo suất chiếu' }),
   ).toBeEnabled();
   await expect(page.getByLabel('Cụm rạp').locator('option')).toHaveCount(1);
+  await login(
+    page,
+    '/admin/showtimes?cinemaId=00000000-0000-4000-8000-000000000402',
+    'manager',
+  );
+  await expect(
+    page.getByText('Rạp không tồn tại hoặc ngoài phạm vi quản lý'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Tạo suất chiếu' }),
+  ).toBeDisabled();
+  await page
+    .getByLabel('Cụm rạp')
+    .selectOption('00000000-0000-4000-8000-000000000401');
+  await expect(
+    page.getByRole('button', { name: 'Tạo suất chiếu' }),
+  ).toBeEnabled();
+  await login(page, '/admin/combos', 'manager');
+  await expect(
+    page.getByText('Bạn không có quyền truy cập trang này'),
+  ).toBeVisible();
 });

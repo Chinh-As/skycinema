@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Dialog } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast-context';
-import { formatTime, toDateKey } from '@/lib/format';
+import { formatDate, formatTime, toDateKey } from '@/lib/format';
 import { useCinemaAdmin } from './cinema-admin-layout';
 import { allOptions } from '../api/scheduling-api';
 
@@ -73,7 +73,11 @@ export function ScheduleDialog({
   const duration = film.data?.find(
     (movie) => movie.id === movieId,
   )?.durationMinutes;
-  const startTime = Date.parse(start + ':00+07:00');
+  const startTime = Date.parse(start + '+07:00');
+  const endTime =
+    duration && Number.isFinite(startTime)
+      ? startTime + duration * 60000
+      : undefined;
   const title =
     action.kind === 'transition'
       ? action.label
@@ -96,10 +100,19 @@ export function ScheduleDialog({
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey }),
-        client.invalidateQueries({ queryKey: ['showtimes'] }),
-        client.invalidateQueries({ queryKey: ['cinemas'] }),
+        ...(action.kind === 'combos'
+          ? [
+              client.invalidateQueries({
+                queryKey: ['checkout-combos', cinemaId],
+              }),
+            ]
+          : [
+              client.invalidateQueries({ queryKey: ['showtimes'] }),
+              client.invalidateQueries({ queryKey: ['movies'] }),
+            ]),
       ]);
-      toast({ title: 'Đã lưu thay đổi', variant: 'success' });
+      if (action.kind !== 'showtimes')
+        toast({ title: 'Đã lưu thay đổi', variant: 'success' });
       close(action.kind === 'showtimes' ? start.slice(0, 10) : undefined);
     },
   });
@@ -206,10 +219,12 @@ export function ScheduleDialog({
               />
             </label>
             <p className="text-muted-foreground">
-              {duration && Number.isFinite(startTime)
+              {endTime !== undefined
                 ? 'Kết thúc lúc ' +
-                  formatTime(startTime + duration * 60000) +
-                  ' theo thời lượng phim.'
+                  formatTime(endTime) +
+                  ' ngày ' +
+                  formatDate(endTime) +
+                  '.'
                 : 'Suất mới được lưu dưới dạng nháp. Đặt giá vé trước khi mở bán.'}
             </p>
           </>
@@ -303,7 +318,11 @@ export function ScheduleDialog({
           <Button
             type="submit"
             loading={mutation.isPending}
-            disabled={loading || !!error}
+            disabled={
+              loading ||
+              !!error ||
+              (action.kind === 'showtimes' && !Number.isFinite(startTime))
+            }
           >
             {action.kind === 'transition' ? 'Xác nhận' : 'Lưu'}
           </Button>

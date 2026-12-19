@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, Plus, Popcorn } from 'lucide-react';
 import type { ScheduleItem } from '@skycinema/contracts';
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Pagination } from '@/components/ui/pagination';
 import { EmptyState } from '@/components/ui/empty-state';
-import { formatPrice, formatDate, formatTime } from '@/lib/format';
+import { formatPrice, formatDate, formatTime, toDateKey } from '@/lib/format';
 import { allOptions } from '../api/scheduling-api';
 import { useCinemaAdmin } from '../admin/cinema-admin-layout';
 import {
@@ -38,7 +38,7 @@ const card =
   'flex min-w-0 flex-wrap items-center gap-4 rounded-panel border border-border bg-card p-4 shadow-panel md:p-5';
 
 export default function SchedulingPage() {
-  const pathname = useLocation().pathname.replace(/\/+$/, '');
+  const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '');
   return (
     <Management
       key={pathname}
@@ -57,23 +57,45 @@ function Management({
 }) {
   const { api, schedule, isAdmin, queryKey } = useCinemaAdmin();
   const title = combos ? 'Combo' : pricing ? 'Giá vé' : 'Suất chiếu';
-  const [selected, select] = useState('');
-  const [date, setDate] = useState('');
-  const [status, setStatus] = useState('');
+  const [search, setSearch] = useSearchParams();
+  const selected = search.get('cinemaId');
+  const date = search.get('date') ?? '';
+  const status = search.get('status') ?? '';
   const [page, setPage] = useState(1);
   const [action, open] = useState<Action>();
+  const [savedSchedule, setSavedSchedule] = useState('');
   const cinemas = useQuery({
     queryKey: [...queryKey, 'choices'],
     queryFn: () => allOptions(api.listCinemas),
   });
-  const cinemaId = selected || cinemas.data?.[0]?.id || '';
+  const cinema = selected
+    ? cinemas.data?.find((item) => item.id === selected)
+    : cinemas.data?.[0];
+  const cinemaId = cinema?.id ?? '';
+  const invalidSelection = !!selected && !!cinemas.data && !cinema;
+  function updateFilters(changes: Record<string, string>) {
+    setSavedSchedule('');
+    const next = new URLSearchParams(search);
+    if (cinemaId) next.set('cinemaId', cinemaId);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    // Keep consecutive edits to the controlled filters in sync with the navigation links.
+    setSearch(next, {
+      replace: true,
+      preventScrollReset: true,
+      flushSync: true,
+    });
+    setPage(1);
+  }
   const params = new URLSearchParams({
     cinemaId,
     page: String(page),
     pageSize: '10',
   });
-  if (date) params.set('date', date);
-  if (status) params.set('status', status);
+  if (!combos && date) params.set('date', date);
+  if (!combos && status) params.set('status', status);
   const listing = useQuery({
     queryKey: [...queryKey, combos ? 'combos' : 'schedule', params.toString()],
     queryFn: async () =>
@@ -92,7 +114,7 @@ function Management({
         actions={
           !pricing && (
             <Button
-              disabled={!cinemaId}
+              disabled={!cinemaId || (!combos && !cinema?.isActive)}
               onClick={() =>
                 open(combos ? { kind: 'combos' } : { kind: 'showtimes' })
               }
@@ -108,11 +130,13 @@ function Management({
           Cụm rạp
           <Select
             value={cinemaId}
-            onChange={(e) => {
-              select(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => updateFilters({ cinemaId: e.target.value })}
           >
+            {invalidSelection && (
+              <option value="" disabled>
+                Chọn rạp khác
+              </option>
+            )}
             {cinemas.data?.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -128,20 +152,14 @@ function Management({
               <Input
                 type="date"
                 value={date}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => updateFilters({ date: e.target.value })}
               />
             </label>
             <label className="grid min-w-0 gap-1.5">
               Trạng thái
               <Select
                 value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => updateFilters({ status: e.target.value })}
               >
                 <option value="">Tất cả</option>
                 {Object.entries(statuses).map(([key, label]) => (
@@ -154,11 +172,7 @@ function Management({
             <Button
               variant="link"
               className="self-end"
-              onClick={() => {
-                setDate('');
-                setStatus('');
-                setPage(1);
-              }}
+              onClick={() => updateFilters({ date: '', status: '' })}
             >
               Xóa lọc
             </Button>
@@ -182,6 +196,8 @@ function Management({
         />
       ) : cinemas.isPending ? (
         <p role="status">Đang tải rạp…</p>
+      ) : invalidSelection ? (
+        <EmptyState title="Rạp không tồn tại hoặc ngoài phạm vi quản lý" />
       ) : !cinemaId ? (
         <EmptyState title="Chưa có rạp trong phạm vi quản lý" />
       ) : listing.isPending ? (
@@ -200,6 +216,12 @@ function Management({
           <p className="text-sm text-muted-foreground">
             {count} {combos ? 'combo' : 'suất chiếu'}
             {!combos && ' · Giờ Việt Nam'}
+            {!action && savedSchedule && (
+              <span role="status" className="font-semibold text-primary">
+                {' '}
+                · {savedSchedule}
+              </span>
+            )}
           </p>
           <div className="grid min-w-0 gap-3">
             {listing.data.data.map((item) => {
@@ -237,6 +259,12 @@ function Management({
                       <CalendarClock aria-hidden className="size-4" />
                       {formatTime(item.startsAtIso)} –{' '}
                       {formatTime(item.endsAtIso)}
+                      {toDateKey(item.startsAtIso) !==
+                        toDateKey(item.endsAtIso) && (
+                        <span className="text-xs">
+                          ({formatDate(item.endsAtIso)})
+                        </span>
+                      )}
                     </strong>
                     {formatDate(item.startsAtIso)}
                   </div>
@@ -254,7 +282,19 @@ function Management({
                     </Badge>
                     <h2 className="mt-1 font-semibold">{item.movieTitle}</h2>
                     <p className="text-sm text-muted-foreground">
-                      {item.roomName} · {item.format}
+                      <Link
+                        className="underline underline-offset-4 hover:text-primary"
+                        aria-label={'Sơ đồ ghế ' + item.roomName}
+                        to={
+                          '/admin/rooms/' +
+                          item.roomId +
+                          '/seats?cinemaId=' +
+                          item.cinemaId
+                        }
+                      >
+                        {item.roomName}
+                      </Link>{' '}
+                      · {item.format}
                       {item.capacityAtSale
                         ? ' · ' + item.capacityAtSale + ' chỗ'
                         : ''}
@@ -341,17 +381,18 @@ function Management({
           />
         </>
       )}
-      {action && (
+      {action && cinemaId && (
         <ScheduleDialog
           action={action}
           cinemaId={cinemaId}
           selectedDate={date}
           close={(day) => {
             if (day) {
-              setDate(day);
-              setStatus('');
-              setPage(1);
-            }
+              updateFilters({ date: day, status: '' });
+              setSavedSchedule(
+                action.item ? 'Đã cập nhật lịch chiếu' : 'Đã tạo suất nháp',
+              );
+            } else setSavedSchedule('');
             open(undefined);
           }}
         />
