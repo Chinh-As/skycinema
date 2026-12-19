@@ -11,6 +11,7 @@ import {
   movieItemsResponseSchema,
   movieListResponseSchema,
   movieResponseSchema,
+  scheduleListSchema,
 } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
 import { signAccessToken } from '../services/core/src/modules/auth';
@@ -18,6 +19,7 @@ import { signAccessToken } from '../services/core/src/modules/auth';
 const seededMovieId = '00000000-0000-4000-8000-000000000301';
 const seededGenreId = '00000000-0000-4000-8000-000000000201';
 const databaseUrl = process.env.MOVIES_TEST_DATABASE_URL;
+const runPgTests = Boolean(databaseUrl) || process.env.REQUIRE_PG_TESTS === '1';
 
 function errorCode(body: unknown) {
   return errorSchema.parse(body).error.code;
@@ -37,7 +39,7 @@ describe('Movies API documentation', () => {
   });
 });
 
-describe.skipIf(!databaseUrl)('Movies API with PostgreSQL', () => {
+describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
   const schema = `movies_test_${randomUUID().replaceAll('-', '')}`;
   let admin: Knex | undefined;
   let database: Knex;
@@ -46,6 +48,8 @@ describe.skipIf(!databaseUrl)('Movies API with PostgreSQL', () => {
   let customerToken: string;
 
   beforeAll(async () => {
+    if (!databaseUrl)
+      throw new Error('Set MOVIES_TEST_DATABASE_URL to a test database');
     admin = knex({ client: 'pg', connection: databaseUrl });
     await admin.raw(
       'CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public',
@@ -327,6 +331,238 @@ describe.skipIf(!databaseUrl)('Movies API with PostgreSQL', () => {
         .delete(`/api/v1/admin/genres/${genre.id}`)
         .set(auth)
         .expect(204);
+    });
+  });
+
+  describe('showtime filters', () => {
+    const dayMs = 24 * 60 * 60_000;
+    const dayFromNow = (days: number) =>
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+      }).format(new Date(Date.now() + days * dayMs));
+    const movie = (n: number) => `00000000-0000-4000-8000-000000000${300 + n}`;
+    const tomorrow = dayFromNow(1);
+    const cinemaId = randomUUID();
+    const standardRoomId = randomUUID();
+    const imaxRoomId = randomUUID();
+
+    async function addShowtime(
+      roomId: string,
+      movieId: string,
+      format: string,
+      startsAt: string | Date,
+    ) {
+      const id = randomUUID();
+      const start =
+        startsAt instanceof Date ? startsAt : new Date(`${startsAt}:00+07:00`);
+      await database('showtimes').insert({
+        id,
+        room_id: roomId,
+        movie_id: movieId,
+        format,
+        status: 'on_sale',
+        starts_at: start,
+        ends_at: new Date(start.getTime() + 60 * 60_000),
+      });
+      await database('price_rules').insert([
+        { showtime_id: id, seat_type: 'standard', price_vnd: 75_000 },
+        { showtime_id: id, seat_type: 'vip', price_vnd: 95_000 },
+      ]);
+    }
+
+    async function movieIds(query: Record<string, string>) {
+      const response = await request(app)
+        .get('/api/v1/movies')
+        .query({ ...query, pageSize: '100' })
+        .expect(200);
+      return movieListResponseSchema
+        .parse(response.body)
+        .data.map((item) => item.id)
+        .sort();
+    }
+
+    async function scheduledMovieIds(query: Record<string, string>) {
+      const response = await request(app)
+        .get('/api/v1/showtimes')
+        .query({ ...query, pageSize: '100' })
+        .expect(200);
+      const { data } = scheduleListSchema.parse(response.body);
+      return [...new Set(data.map((showtime) => showtime.movieId))].sort();
+    }
+
+    beforeAll(async () => {
+      await database('cinemas').insert({
+        id: cinemaId,
+        code: 'FILTER-CINEMA',
+        name: 'Rạp kiểm thử bộ lọc',
+        address: 'Địa chỉ kiểm thử',
+      });
+      await database('rooms').insert([
+        {
+          id: standardRoomId,
+          cinema_id: cinemaId,
+          code: 'STANDARD',
+          name: 'Phòng thường',
+        },
+        {
+          id: imaxRoomId,
+          cinema_id: cinemaId,
+          code: 'IMAX',
+          name: 'Phòng IMAX',
+        },
+      ]);
+      await database('seats').insert(
+        [standardRoomId, imaxRoomId].flatMap((roomId) => [
+          {
+            room_id: roomId,
+            code: 'A1',
+            row_label: 'A',
+            column_number: 1,
+            seat_type: 'standard',
+          },
+          {
+            room_id: roomId,
+            code: 'B1',
+            row_label: 'B',
+            column_number: 1,
+            seat_type: 'vip',
+          },
+        ]),
+      );
+      await addShowtime(standardRoomId, movie(2), '2D', `${tomorrow}T09:00`);
+      await addShowtime(standardRoomId, movie(3), '3D', `${tomorrow}T14:00`);
+      await addShowtime(standardRoomId, movie(7), '2D', `${tomorrow}T20:30`);
+      await addShowtime(imaxRoomId, movie(7), 'IMAX', `${tomorrow}T09:00`);
+      await addShowtime(imaxRoomId, movie(4), 'IMAX', `${tomorrow}T19:00`);
+      await addShowtime(imaxRoomId, movie(5), 'IMAX', `${dayFromNow(2)}T22:30`);
+    });
+
+    it.each([
+      ['cinema', { cinemaId }, { cinemaId }, [2, 3, 4, 5, 7]],
+      ['date', { date: tomorrow }, { date: tomorrow }, [2, 3, 4, 7]],
+      ['format', { format: 'IMAX' }, { format: 'IMAX' }, [4, 5, 7]],
+      [
+        'morning',
+        { cinemaId, timeSlot: 'morning' },
+        { cinemaId, toTime: '12:00' },
+        [2, 7],
+      ],
+      [
+        'afternoon',
+        { cinemaId, timeSlot: 'afternoon' },
+        { cinemaId, fromTime: '12:00', toTime: '17:00' },
+        [3],
+      ],
+      [
+        'late',
+        { cinemaId, timeSlot: 'late' },
+        { cinemaId, fromTime: '22:00' },
+        [5],
+      ],
+      [
+        'one showtime matching every condition',
+        { cinemaId, date: tomorrow, format: 'IMAX', timeSlot: 'evening' },
+        {
+          cinemaId,
+          date: tomorrow,
+          format: 'IMAX',
+          fromTime: '17:00',
+          toTime: '22:00',
+        },
+        [4],
+      ],
+    ])(
+      'filters by %s like the public schedule',
+      async (_name, movieQuery, scheduleQuery, expected) => {
+        const ids = expected.map(movie);
+        expect(await movieIds(movieQuery)).toEqual(ids);
+        expect(await scheduledMovieIds(scheduleQuery)).toEqual(ids);
+      },
+    );
+
+    it.each([
+      ['room', 'rooms', imaxRoomId],
+      ['cinema', 'cinemas', cinemaId],
+    ])('hides movies shown only in a closed %s', async (_name, table, id) => {
+      await database(table).where({ id }).update({ is_active: false });
+      try {
+        expect(await movieIds({ format: 'IMAX' })).toEqual([]);
+      } finally {
+        await database(table).where({ id }).update({ is_active: true });
+      }
+    });
+
+    it('hides movies whose showtimes miss a seat price', async () => {
+      const imaxShowtimes = database('showtimes')
+        .where({ room_id: imaxRoomId })
+        .select('id');
+      const removed = await database('price_rules')
+        .whereIn('showtime_id', imaxShowtimes)
+        .where({ seat_type: 'vip' })
+        .delete()
+        .returning(['showtime_id', 'seat_type', 'price_vnd']);
+      try {
+        expect(await movieIds({ format: 'IMAX' })).toEqual([]);
+      } finally {
+        await database('price_rules').insert(removed);
+      }
+    });
+
+    it('keeps only movies that can still be booked online', async () => {
+      const soonCinemaId = randomUUID();
+      await database('cinemas').insert({
+        id: soonCinemaId,
+        code: 'SOON-CINEMA',
+        name: 'Rạp sắp chiếu',
+        address: 'Địa chỉ kiểm thử',
+      });
+      const now = Date.now();
+      for (const [minutes, movieId] of [
+        [16, movie(2)],
+        [15, movie(3)],
+        [14, movie(4)],
+      ] as const) {
+        const roomId = randomUUID();
+        await database('rooms').insert({
+          id: roomId,
+          cinema_id: soonCinemaId,
+          code: `SOON-${minutes}`,
+          name: `Phòng ${minutes}`,
+        });
+        await database('seats').insert({
+          room_id: roomId,
+          code: 'A1',
+          row_label: 'A',
+          column_number: 1,
+          seat_type: 'standard',
+        });
+        await addShowtime(
+          roomId,
+          movieId,
+          '2D',
+          new Date(now + minutes * 60_000),
+        );
+      }
+
+      expect(await movieIds({ cinemaId: soonCinemaId })).toEqual([movie(2)]);
+      const schedule = scheduleListSchema.parse(
+        (
+          await request(app)
+            .get('/api/v1/showtimes')
+            .query({ cinemaId: soonCinemaId })
+            .expect(200)
+        ).body,
+      );
+      expect(
+        schedule.data.map(({ movieId, onlineBookingClosed }) => [
+          movieId,
+          onlineBookingClosed,
+        ]),
+      ).toEqual([
+        [movie(4), true],
+        [movie(3), true],
+        [movie(2), false],
+      ]);
     });
   });
 });

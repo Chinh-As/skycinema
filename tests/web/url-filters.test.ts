@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyFilterChanges,
+  dateOptionLabel,
   hasActiveFilters,
   parseMovieFilters,
   timeSlotOfHour,
@@ -79,6 +80,13 @@ describe('movie filters on the URL', () => {
       false,
     );
     expect(hasActiveFilters(parseMovieFilters(params('slot=late')))).toBe(true);
+  });
+
+  it('marks only the current date as today', () => {
+    expect(dateOptionLabel('2026-12-18', '2026-12-18')).toBe(
+      'Hôm nay, Thứ 6 18/12',
+    );
+    expect(dateOptionLabel('2026-12-23', '2026-12-18')).toBe('Thứ 4 23/12');
   });
 
   it('maps hours to time slots', () => {
