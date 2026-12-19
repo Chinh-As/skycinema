@@ -89,6 +89,12 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       path: '/api/v1' + path,
       tags: ['Cinemas'],
       summary,
+      description:
+        path === '/showtimes'
+          ? 'Lọc theo movieId, cinemaId, format và ngày bắt đầu tại Việt Nam. fromTime tính cả mốc đầu, toTime loại mốc cuối. Dùng id cho /showtimes/{showtimeId}/seats và cinemaId cho /combos. Khóa nút đặt vé nếu onlineBookingClosed là true.'
+          : path === '/combos'
+            ? 'Bắt buộc truyền cinemaId của suất chiếu. Chỉ trả combo đang bán của rạp hoạt động. Khi đặt chỗ, gửi comboId và quantity để Core tính tiền.'
+            : undefined,
       request: { query },
       ...(managed ? { security: [{ cinemasBearer: [] }] } : {}),
       responses: {
@@ -141,6 +147,12 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       path: '/api/v1/admin' + path,
       tags: ['Cinemas'],
       summary,
+      description:
+        path === '/showtimes'
+          ? 'Admin hoặc quản lý rạp được gán gửi startsAtIso kèm múi giờ. Core tính endsAtIso từ thời lượng phim. Cho phép suất kế tiếp bắt đầu đúng giờ kết thúc suất trước.'
+          : path === '/showtimes/{id}'
+            ? 'Sửa lịch khi còn ở trạng thái draft. Gửi riêng status để chuyển trạng thái. Mở bán cần sơ đồ ghế, giá cho từng loại ghế và còn hơn 15 phút trước giờ chiếu. Khi đã mở bán, lịch và giá được cố định.'
+            : undefined,
       security: [{ cinemasBearer: [] }],
       request: {
         ...(method === 'post' ? {} : { params: scheduleIdSchema }),
@@ -151,7 +163,16 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
         ...protectedResponses,
         400: json('Dữ liệu sai', errorSchema),
         404: json('Không tìm thấy', errorSchema),
-        409: json('Trùng lịch, mã hoặc trạng thái không hợp lệ', errorSchema),
+        409: json(
+          path.startsWith('/combos')
+            ? 'DUPLICATE_CODE — Mã combo đã tồn tại tại rạp'
+            : method === 'put'
+              ? 'FROZEN — Chỉ có thể đặt giá khi suất còn là bản nháp'
+              : method === 'post'
+                ? 'SCHEDULE_CONFLICT — Khoảng chiếu trùng với một suất khác trong cùng phòng'
+                : 'SCHEDULE_CONFLICT khi trùng lịch phòng, FROZEN khi lịch đã chốt, MISSING_PRICES khi thiếu ghế hoặc giá, SALES_CLOSED khi quá hạn mở bán, TOO_EARLY khi chưa đến giờ chiếu hoặc INVALID_TRANSITION khi chuyển trạng thái sai',
+          errorSchema,
+        ),
       },
     });
   }
@@ -310,6 +331,8 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
     path: '/api/v1/showtimes/{showtimeId}/seat-layout',
     tags: ['Cinemas'],
     summary: 'Sơ đồ ghế và giá của suất đang mở bán',
+    description:
+      'Sơ đồ tĩnh kèm giá VND theo suất. Giá ghế đôi tính cho cả cặp. Dùng GET /api/v1/showtimes/{showtimeId}/seats để xem trạng thái giữ và đặt ghế.',
     request: { params: cinemaShowtimeLayoutParamsSchema },
     responses: {
       200: json('Sơ đồ ghế theo suất', cinemaShowtimeLayoutResponseSchema),

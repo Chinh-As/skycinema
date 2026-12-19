@@ -69,6 +69,25 @@ describe('Cinema administration access and documentation', () => {
     expect(bookingLayout.responses['400']).toBeDefined();
     const paths = response.body.paths;
     expect(paths['/api/v1/showtimes'].get.security).toBeUndefined();
+    expect(paths['/api/v1/showtimes'].get.parameters).toEqual(
+      expect.arrayContaining(
+        ['movieId', 'cinemaId', 'format', 'date', 'fromTime', 'toTime'].map(
+          (name) => expect.objectContaining({ name, in: 'query' }),
+        ),
+      ),
+    );
+    expect(paths['/api/v1/combos'].get.parameters).toContainEqual(
+      expect.objectContaining({ name: 'cinemaId', required: true }),
+    );
+    for (const operation of [
+      paths['/api/v1/admin/showtimes'].post,
+      paths['/api/v1/admin/showtimes/{id}'].patch,
+    ]) {
+      expect(operation.security).toEqual([{ cinemasBearer: [] }]);
+      expect(operation.responses['409'].description).toContain(
+        'SCHEDULE_CONFLICT',
+      );
+    }
     expect(paths['/api/v1/admin/showtimes/{id}/prices'].put.security).toEqual([
       { cinemasBearer: [] },
     ]);

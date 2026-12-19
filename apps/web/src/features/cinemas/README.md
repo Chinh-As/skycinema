@@ -18,6 +18,12 @@ Giao diện dùng phiên đăng nhập của Auth và dữ liệu Core. Các đ�
 3. Chọn **Đặt giá** tại suất vừa tạo hoặc vào **Giá vé**. Nhập đủ ba mức giá, giá đôi tính cho cả cặp. Chọn **Mở bán** và xác nhận. **Xem ghế** mở màn hình của Thái theo UUID thật.
 4. Vào **Combo**, chọn rạp, thêm combo, sửa giá và bỏ chọn **Đang bán** để ẩn khỏi API công khai.
 
+## Chuyển giữa các màn hình quản lý
+
+Từ **Phòng chiếu**, chọn **Lịch chiếu của rạp**. Khi chuyển giữa **Suất chiếu**, **Giá vé** và **Combo**, các liên kết giữ rạp, ngày và trạng thái trong URL. Trang combo chỉ truy vấn theo rạp. Bấm tên phòng trong danh sách suất để xem sơ đồ ghế. Với suất qua nửa đêm, kiểm tra cả ngày kết thúc trong biểu mẫu và danh sách.
+
+Quản lý chỉ thấy rạp được gán, có thể lập lịch và xem giá. Admin có thể sửa rạp, phòng, giá và combo. Nếu URL chứa mã rạp ngoài phạm vi quản lý, chọn lại rạp được phép trước khi tạo suất.
+
 ## Chỉnh sơ đồ
 
 Vào **Rạp → Phòng chiếu → Sơ đồ ghế** trên một phòng mới. Chọn **Tạo sơ đồ ghế**, nhập tên hàng và số ô, rồi chọn **Thêm hàng**. Chọn Thường, VIP, Đôi hoặc Lối đi và bấm vào các ô cần đổi. Nút cộng và trừ điều chỉnh cuối hàng. Nút thùng rác bỏ một hàng khỏi bản nháp.

@@ -88,8 +88,10 @@ Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoản
 
 ## Dữ liệu và kiểm thử
 
-- Seed `008_cinema_network.cjs` thêm Hải Châu và Cầu Giấy, mỗi rạp 2 phòng, mỗi phòng 48 chỗ. Seed tạo tối đa 24 suất cho ba ngày tiếp theo tính theo giờ Việt Nam. Chạy lại để bổ sung ngày mới. Các suất trùng lịch được bỏ qua, giữ nguyên giá đã sửa và UUID của suất đã tạo.
-- [Kết quả đo HTTP và EXPLAIN ANALYZE](../../../../../docs/cinemas-performance.md).
+- Seed `008_shared_showtimes_demo.cjs` dùng chung với mô-đun phim. Hai rạp Thủ Đức và Đà Nẵng có tổng cộng 4 phòng, mỗi phòng 44 mục ghế tương ứng 48 chỗ. Seed xếp các phim đang hoạt động đã đến ngày phát hành vào 09:30, 13:30, 18:00 và 22:15 theo giờ Việt Nam. Lịch bao gồm hôm nay và 7 ngày tiếp theo, bỏ qua suất cách lúc chạy dưới 30 phút và các lịch đã có.
+- Seed `009_cinema_combos.cjs` thêm SOLO và DUO cho hai rạp. Chạy lại `npm run db:seed -w @skycinema/core` để bổ sung ngày mới. Các chỉnh sửa về lịch, giá và combo được giữ nguyên.
+- Nếu đã nạp `008_cinema_network.cjs` trước đây, UUID đuôi 402 và 403 có thể vẫn mang tên Hải Châu và Cầu Giấy. Seed mới giữ dữ liệu cũ. Dùng CSDL thử nghiệm mới để tái hiện chính xác ví dụ bên dưới.
+- [Kết quả đo HTTP và EXPLAIN ANALYZE trên bộ dữ liệu trước khi thống nhất lịch](../../../../../docs/cinemas-performance.md).
 
 - Migration `202612160001_cinema_combos.cjs` tạo bảng combos. Seed `007_combos.cjs` cung cấp SOLO và DUO của rạp mẫu, giữ nguyên chỉnh sửa khi chạy lại.
 
@@ -98,6 +100,17 @@ Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoản
 - Migration `202612070003_showtime_reporting.cjs` tạo bảng `showtimes` và view `cinema_report_showtimes`. Khóa ngoại dùng bảng `movies` từ migration của An.
 - Seed `005_showtimes_reporting_demo.cjs` chạy sau seed phim và phòng để tạo ba suất đã hoàn tất. Chạy lại seed giữ nguyên các suất đã tạo.
 - Chạy `npm test -- tests/cinemas.test.ts`. Đặt `CINEMAS_TEST_DATABASE_URL` trỏ đến PostgreSQL 17 dành cho kiểm thử để chạy ca tích hợp. Bộ test tạo rồi dọn một schema riêng. CI cấp sẵn database kiểm thử. Nếu biến chưa được đặt, lệnh chỉ chạy các ca không cần PostgreSQL.
+
+### Kiểm tra tích hợp lịch chiếu và đặt chỗ
+
+Dùng ngày mai theo giờ Việt Nam thay cho `YYYY-MM-DD` sau khi seed trên CSDL mới. Tất cả đường dẫn API dưới đây có tiền tố `/api/v1`.
+
+1. An gọi `GET /showtimes?cinemaId=00000000-0000-4000-8000-000000000402&date=YYYY-MM-DD&format=IMAX&fromTime=17:00&toTime=22:00`. Kết quả có một suất 18:00 tại Thủ Đức. Dùng `movieId` để lọc theo phim và `id` để mở trang web `/showtimes/{id}/seats`.
+2. Thái gọi `GET /showtimes/{id}/seat-layout` xem sơ đồ và `GET /showtimes/{id}/seats` xem trạng thái. Giá ghế A1 là 120.000đ, ghế VIP 150.000đ và ghế đôi 320.000đ cho cả cặp.
+3. Gọi `GET /combos?cinemaId=00000000-0000-4000-8000-000000000402`. Giữ A1 bằng UUID ghế rồi tạo đơn với `holdId`, thông tin khách và `combos` gồm UUID của SOLO cùng số lượng 1. Tổng tiền Core trả về là 180.000đ. Cùng mã SOLO ở Đà Nẵng có UUID khác và giá 65.000đ.
+4. Khi sửa suất nháp, Core tính lại giờ kết thúc. Với suất đã mở bán, lịch và sơ đồ ghế dùng thời lượng đã chốt kể cả khi thời lượng phim được sửa sau đó. Bộ lọc ngày dựa trên lúc bắt đầu, kể cả suất qua nửa đêm.
+
+### Suất lịch sử cho báo cáo
 
 | UUID suất                              | Phim         | Giờ Việt Nam     | Sức chứa khi mở bán |
 | -------------------------------------- | ------------ | ---------------- | ------------------- |
