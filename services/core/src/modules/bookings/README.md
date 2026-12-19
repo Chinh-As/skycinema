@@ -4,23 +4,23 @@ Mô-đun **Đặt chỗ, Giữ ghế, Checkout & Tích hợp Thanh toán** thu�
 
 ## Danh sách API (`services/core` — Swagger tại `/docs`, OpenAPI JSON tại `/openapi.json`)
 
-| Method & Path                                                    | Xác thực                                                    | Mục đích                                                                                 |
-| :--------------------------------------------------------------- | :---------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
-| `GET /api/v1/showtimes/:showtimeId/seats`                        | `optionalAuth` + `sky_guest_session`                        | Đọc sơ đồ & trạng thái ghế thật (0 giây hết hạn)                                         |
-| `POST /api/v1/showtimes/:showtimeId/holds`                       | `optionalAuth` + `sky_guest_session`                        | Giữ/thay thế ghế nguyên tử (tối đa 8 chỗ, cặp ghế đôi, hạn `min(NOW+5m, starts_at-15m)`) |
-| `GET /api/v1/holds/:holdId`                                      | `optionalAuth` + `sky_guest_session`                        | Đọc chi tiết phiên giữ ghế đang còn hạn (hỗ trợ Q2 Guest→Customer)                       |
-| `DELETE /api/v1/holds/:holdId`                                   | `optionalAuth` + `sky_guest_session`                        | Giải phóng phiên giữ ghế thuộc chủ sở hữu (`200` lũy đẳng)                               |
-| `GET /api/v1/bookings/combos`                                    | Công khai                                                   | Lấy danh mục combo đang mở bán kèm đơn giá integer VND từ server                         |
-| `POST /api/v1/bookings`                                          | `optionalAuth` + `sky_guest_session`                        | Tạo đơn `pending_payment` từ phiên giữ ghế; tính tổng tiền VND tại server                |
-| `POST /api/v1/bookings/lookup`                                   | Công khai (rate limit 15/15m)                               | Tra cứu bằng `bookingCode` + `email`, che PII, cấp cookie `sky_booking_lookup`           |
-| `GET /api/v1/bookings/:bookingId`                                | `optionalAuth` / `sky_guest_session` / `sky_booking_lookup` | Đọc chi tiết đơn theo UUID/`bookingCode`; trả `full` hoặc `masked` theo quyền            |
-| `POST /api/v1/bookings/:bookingId/payments`                      | Chủ đơn gốc                                                 | Core proxy tạo giao dịch sang Payment (`X-Service-Secret`), retry sau `failed` còn hạn   |
-| `GET /api/v1/bookings/:bookingId/payments/:paymentTransactionId` | Chủ đơn / Lookup / Admin / Staff-Manager đúng rạp           | Core proxy đọc trạng thái giao dịch thuộc đơn (chống IDOR)                               |
-| `POST /api/v1/internal/bookings/payment-callback`                | HMAC-SHA256 (`X-Payment-Timestamp`, `X-Payment-Signature`)  | Nhận kết quả thanh toán từ Payment, chống trùng `paymentEventId`, cấp 1 vé `tickets`     |
+| Method & Path                                                    | Xác thực                                                    | Mục đích                                                                                       |
+| :--------------------------------------------------------------- | :---------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| `GET /api/v1/showtimes/:showtimeId/seats`                        | `optionalAuth` + `sky_guest_session`                        | Đọc sơ đồ & trạng thái ghế thật (0 giây hết hạn)                                               |
+| `POST /api/v1/showtimes/:showtimeId/holds`                       | `optionalAuth` + `sky_guest_session`                        | Giữ/thay thế ghế nguyên tử (tối đa 8 chỗ, cặp ghế đôi, hạn `min(NOW+5m, starts_at-15m)`)       |
+| `GET /api/v1/holds/:holdId`                                      | `optionalAuth` + `sky_guest_session`                        | Đọc chi tiết phiên giữ ghế đang còn hạn (hỗ trợ Q2 Guest→Customer)                             |
+| `DELETE /api/v1/holds/:holdId`                                   | `optionalAuth` + `sky_guest_session`                        | Giải phóng phiên giữ ghế thuộc chủ sở hữu (`200` lũy đẳng)                                     |
+| `GET /api/v1/bookings/combos`                                    | Công khai                                                   | Danh mục cho suất demo. Với suất thật, dùng `GET /api/v1/combos?cinemaId={uuid}` của đúng rạp. |
+| `POST /api/v1/bookings`                                          | `optionalAuth` + `sky_guest_session`                        | Tạo đơn `pending_payment` từ phiên giữ ghế; tính tổng tiền VND tại server                      |
+| `POST /api/v1/bookings/lookup`                                   | Công khai (rate limit 15/15m)                               | Tra cứu bằng `bookingCode` + `email`, che PII, cấp cookie `sky_booking_lookup`                 |
+| `GET /api/v1/bookings/:bookingId`                                | `optionalAuth` / `sky_guest_session` / `sky_booking_lookup` | Đọc chi tiết đơn theo UUID/`bookingCode`; trả `full` hoặc `masked` theo quyền                  |
+| `POST /api/v1/bookings/:bookingId/payments`                      | Chủ đơn gốc                                                 | Core proxy tạo giao dịch sang Payment (`X-Service-Secret`), retry sau `failed` còn hạn         |
+| `GET /api/v1/bookings/:bookingId/payments/:paymentTransactionId` | Chủ đơn / Lookup / Admin / Staff-Manager đúng rạp           | Core proxy đọc trạng thái giao dịch thuộc đơn (chống IDOR)                                     |
+| `POST /api/v1/internal/bookings/payment-callback`                | HMAC-SHA256 (`X-Payment-Timestamp`, `X-Payment-Signature`)  | Nhận kết quả thanh toán từ Payment, chống trùng `paymentEventId`, cấp 1 vé `tickets`           |
 
 ## Quy tắc bảo mật & Cơ chế nổi bật
 
-- **Tính tiền tại server**: `POST /api/v1/bookings` dùng `.strict()` từ chối trường giá lạ từ client (`400 VALIDATION_ERROR`); server tự lấy giá ghế từ `seat_hold_items` và giá combo từ `ComboCatalogProvider`.
+- **Tính tiền tại server**. `POST /api/v1/bookings` chỉ nhận mã combo và số lượng. Với suất thật, Core lấy rạp từ sơ đồ của suất đang giữ, đọc và khóa các combo đang bán của rạp trong transaction tạo đơn. Giá ghế lấy từ `seat_hold_items`. Đơn lưu tên, số lượng và đơn giá tại thời điểm đặt. Mã mẫu, combo khác rạp hoặc đã ngừng bán trả 400 và phiên giữ ghế còn hiệu lực vẫn dùng lại được.
 - **Chuyển giao Guest → Customer (Q2)**: Khi cùng trình duyệt vừa mang `Authorization: Bearer` vừa mang cookie `sky_guest_session` khớp phiên giữ gốc, `POST /api/v1/bookings` tự động gắn đơn vào `user_id` của thành viên.
 - **Thử thanh toán lại trong hạn giữ ghế (Q1)**: Khi callback báo `failed` mà đơn vẫn còn hạn, đơn giữ nguyên `pending_payment` và ghế đang khóa; chủ đơn có thể gọi lại `POST /api/v1/bookings/:bookingId/payments` với `idempotencyKey` mới.
 - **Callback HMAC-SHA256 (Q4)**: Xác minh chữ ký trên `req.rawBody` UTF-8 gốc với cửa sổ `±300s`. Thành công đúng hạn & khớp tiền sẽ chuyển `confirmed` và phát hành đúng 1 bản ghi `tickets` (`qr_payload` không chứa PII). Về muộn sau khi đơn `expired`/`cancelled` hoặc lệch số tiền sẽ trả `refundRequired: true`.
