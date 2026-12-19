@@ -69,7 +69,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: week1-integration-coverage, path: coverage/week1 }
-      - run: npm run test:e2e
+      - name: Run all browser tests within Core's per-IP request limit
+        shell: bash
+        run: |
+          npm run test:e2e -- --shard=1/2
+          # Both shards share the runner's IP. Wait for Core's current window to end.
+          quota=$(curl -sS -o /dev/null -w '%header{ratelimit}' http://localhost:8080/api/v1/health)
+          if [[ "$quota" =~ reset=([0-9]+) ]]; then
+            sleep "$((BASH_REMATCH[1] + 1))"
+          fi
+          npm run test:e2e -- --shard=2/2
       - run: docker compose logs
         if: failure()
       - run: docker compose down
