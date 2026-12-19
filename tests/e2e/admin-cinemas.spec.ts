@@ -201,6 +201,34 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
     page.getByRole('button', { name: 'Tăng số lượng Combo một người' }),
   ).toBeVisible();
   await expect(page.getByText('Combo Sky Solo')).toHaveCount(0);
+  // Simulate opening the checkout URL without the router's hold handoff.
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto(page.url());
+  await page
+    .getByRole('button', { name: 'Tăng số lượng Combo một người' })
+    .click();
+  await page.getByLabel(/Họ và tên/i).fill('Khách kiểm thử');
+  await page.getByLabel(/Email/i).fill('cinema@example.com');
+  await page.getByLabel(/Số điện thoại/i).fill('0901234567');
+  const order = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' && r.url().endsWith('/api/v1/bookings'),
+  );
+  await page.getByRole('button', { name: /Thanh toán/i }).click();
+  const result = await order;
+  expect(result.status()).toBe(201);
+  expect((await result.json()).data).toMatchObject({
+    seatsSubtotalVnd: 80000,
+    combosSubtotalVnd: 65000,
+    totalVnd: 145000,
+    combos: [
+      {
+        comboId: '00000000-0000-4000-8000-000000000801',
+        quantity: 1,
+        unitPriceVnd: 65000,
+      },
+    ],
+  });
 });
 test('tạo combo và ngừng bán trên màn hình quản trị', async ({ page }) => {
   await login(page, '/admin/combos');
