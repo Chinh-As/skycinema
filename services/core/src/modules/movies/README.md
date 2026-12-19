@@ -49,7 +49,10 @@ Thiếu token → 401 `UNAUTHORIZED`; không phải admin → 403 `FORBIDDEN`; d
 
 ```bash
 npx vitest run tests/movies-contracts.test.ts            # unit, không cần DB
-MOVIES_TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/test_db npx vitest run tests/movies.test.ts
+MOVIES_TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/test_db npx vitest run tests/movies.test.ts tests/shared-showtimes-seed.test.ts
+npx playwright test tests/e2e/movies-showtimes-smoke.spec.ts   # cần `docker compose up --build -d --wait`
 ```
 
-Bộ test API tạo schema tạm `movies_test_<uuid>`, chạy migration + seed 003/004/006, xong thì xóa schema.
+Bộ test API tạo schema tạm `movies_test_<uuid>`, chạy migration + seed 003/004/006, xong thì xóa schema. Khi có
+`REQUIRE_PG_TESTS=1` (CI), thiếu `MOVIES_TEST_DATABASE_URL` sẽ báo lỗi thay vì bỏ qua test. Smoke test chạy trên
+dữ liệu của seed 008: lọc phim và suất chiếu theo rạp, ngày, định dạng, khung giờ rồi mở sơ đồ ghế.
