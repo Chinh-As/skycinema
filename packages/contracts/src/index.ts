@@ -28,6 +28,7 @@ export const seatStatusSchema = z.enum([
   'held_by_me',
   'held_by_other',
   'sold',
+  'unavailable',
 ]);
 export type SeatStatusDto = z.infer<typeof seatStatusSchema>;
 
@@ -40,6 +41,7 @@ export const seatLayoutItemSchema = z.object({
   priceVnd: z.number().int().nonnegative(),
   seatCount: z.union([z.literal(1), z.literal(2)]),
   pairId: z.string().min(1).optional(),
+  isAvailable: z.boolean().optional(),
 });
 export type SeatLayoutItem = z.infer<typeof seatLayoutItemSchema>;
 

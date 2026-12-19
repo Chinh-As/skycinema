@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Ban,
   Check,
   Lock,
   RefreshCw,
@@ -120,7 +121,10 @@ export function SeatMap({
                       selectedSet.has(seat.id) || heldSet.has(seat.id);
                     const isSold = seat.status === 'sold';
                     const isHeldByOther = seat.status === 'held_by_other';
-                    const isUnavailable = isSold || isHeldByOther;
+                    const isMaintenanceUnavailable =
+                      seat.status === 'unavailable';
+                    const isUnavailable =
+                      isSold || isHeldByOther || isMaintenanceUnavailable;
                     const isCouple = seat.type === 'couple';
                     const isVip = seat.type === 'vip';
 
@@ -128,11 +132,13 @@ export function SeatMap({
                       ? 'border-primary bg-primary text-primary-foreground'
                       : isSold
                         ? 'cursor-not-allowed border-border bg-locked text-locked-foreground'
-                        : isHeldByOther
-                          ? 'cursor-not-allowed border-status-draft/40 bg-status-draft-soft text-status-draft'
-                          : isVip
-                            ? 'border-field border-t-4 border-t-highlight bg-card text-foreground hover:border-primary hover:bg-accent'
-                            : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
+                        : isMaintenanceUnavailable
+                          ? 'cursor-not-allowed border-dashed border-border bg-muted/60 text-muted-foreground'
+                          : isHeldByOther
+                            ? 'cursor-not-allowed border-status-draft/40 bg-status-draft-soft text-status-draft'
+                            : isVip
+                              ? 'border-field border-t-4 border-t-highlight bg-card text-foreground hover:border-primary hover:bg-accent'
+                              : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
 
                     const sizeClasses = isCouple
                       ? 'min-h-11 min-w-[112px] px-2'
@@ -168,6 +174,12 @@ export function SeatMap({
                         )}
                         {!isSelected && isSold && (
                           <X className="size-3.5 shrink-0" aria-hidden="true" />
+                        )}
+                        {!isSelected && isMaintenanceUnavailable && (
+                          <Ban
+                            className="size-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
                         )}
                         {!isSelected && isHeldByOther && (
                           <Lock
@@ -243,6 +255,15 @@ export function SeatMap({
               <X className="size-3.5" />
             </span>
             <span>Đã bán</span>
+          </span>
+          <span className="inline-flex items-center gap-2 text-muted-foreground">
+            <span
+              aria-hidden="true"
+              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-dashed border-border bg-muted/60 text-muted-foreground"
+            >
+              <Ban className="size-3.5" />
+            </span>
+            <span>Không khả dụng</span>
           </span>
         </div>
 

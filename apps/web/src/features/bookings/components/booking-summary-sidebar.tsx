@@ -21,6 +21,7 @@ interface BookingSummarySidebarProps {
   remainingSeconds: number;
   isSubmitting: boolean;
   isSalesClosed: boolean;
+  availabilityStale?: boolean;
   selectionError: string | null;
   onRemoveSeat: (seatId: string) => void;
   onHoldAndContinue: () => void;
@@ -34,6 +35,7 @@ export function BookingSummarySidebar({
   remainingSeconds,
   isSubmitting,
   isSalesClosed,
+  availabilityStale = false,
   selectionError,
   onRemoveSeat,
   onHoldAndContinue,
@@ -48,7 +50,10 @@ export function BookingSummarySidebar({
     hasActiveHold && remainingSeconds < URGENT_HOLD_THRESHOLD_SECONDS;
 
   const primaryDisabled =
-    selectedSeats.length === 0 || isSubmitting || isSalesClosed;
+    selectedSeats.length === 0 ||
+    isSubmitting ||
+    isSalesClosed ||
+    availabilityStale;
 
   return (
     <>
@@ -139,7 +144,7 @@ export function BookingSummarySidebar({
                         variant="ghost"
                         size="icon"
                         aria-label={`Bỏ chọn ghế ${seat.code}`}
-                        disabled={isSubmitting}
+                        disabled={isSubmitting || availabilityStale}
                         onClick={() => onRemoveSeat(seat.id)}
                       >
                         <X className="size-4" aria-hidden="true" />
@@ -193,7 +198,7 @@ export function BookingSummarySidebar({
               <Button
                 type="button"
                 variant="ghost"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (availabilityStale && !hasActiveHold)}
                 onClick={onReleaseHold}
                 className="w-full"
               >
@@ -223,7 +228,7 @@ export function BookingSummarySidebar({
               <Button
                 type="button"
                 variant="outline"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (availabilityStale && !hasActiveHold)}
                 onClick={onReleaseHold}
               >
                 {hasActiveHold ? 'Bỏ giữ' : 'Xóa'}

@@ -577,4 +577,51 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
       SeededComboCatalogProvider,
     );
   });
+
+  it('validates unavailable seat status, isAvailable field, and expired payment callback status (Spec 007)', () => {
+    const cbExpired = paymentCallbackPayloadSchema.parse({
+      paymentTransactionId: 'pay_tx_expired_01',
+      bookingRef: 'SKC-20261218-EXP1',
+      paymentEventId: 'evt_pay_expired_01',
+      status: 'expired',
+      amountVnd: 150_000,
+      confirmedAtIso: '2026-12-18T14:00:00.000Z',
+    });
+    expect(cbExpired.status).toBe('expired');
+
+    const seatMap = showtimeSeatsResponseSchema.parse({
+      data: {
+        showtimeId: '11111111-1111-4111-8111-111111111111',
+        movieId: 'movie-1',
+        movieTitle: 'Phim Test',
+        ageRating: 'P',
+        formatLabel: '2D',
+        durationMinutes: 100,
+        cinemaId: 'cinema-1',
+        cinemaName: 'Rạp Test',
+        roomName: 'Phòng 01',
+        startsAtIso: '2026-12-20T19:30:00+07:00',
+        onlineBookingClosed: false,
+        serverNowIso: '2026-12-20T18:00:00+07:00',
+        layoutSource: 'cinemas_api',
+        rows: ['A'],
+        seats: [
+          {
+            id: 'seat-A1',
+            code: 'A1',
+            row: 'A',
+            col: 1,
+            type: 'standard',
+            priceVnd: 75_000,
+            seatCount: 1,
+            isAvailable: false,
+            status: 'unavailable',
+          },
+        ],
+        activeHold: null,
+      },
+    });
+    expect(seatMap.data.seats[0]?.status).toBe('unavailable');
+    expect(seatMap.data.seats[0]?.isAvailable).toBe(false);
+  });
 });

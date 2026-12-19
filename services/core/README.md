@@ -1,9 +1,15 @@
 # core
 
-Core API dùng Express và TypeScript. Liveness: /api/v1/health; database readiness: /api/v1/ready; Swagger: /docs.
+Core API dùng Express và TypeScript. Liveness: `/api/v1/health`; database readiness: `/api/v1/ready`; Swagger: `/docs`.
 
-Mô-đun [rạp, phòng, sơ đồ ghế, suất chiếu, giá và combo](src/modules/cinemas/README.md) có API quản trị dùng JWT, lịch chiếu công khai và dữ liệu mẫu.
+## Các mô-đun trong `src/modules/`
 
-Copy .env.example thành .env khi chạy local. Chạy từ gốc: npm run dev -w @skycinema/core. Migration/seed: npm run db:migrate -w @skycinema/core, npm run db:seed -w @skycinema/core.
+- [auth](src/modules/auth/README.md): đăng ký, đăng nhập (JWT), `/me` và middleware phân quyền (`requireAuth`, `optionalAuth`, `requireRole`, `requireCinemaScope`).
+- [movies](src/modules/movies/README.md): danh sách/tìm kiếm/gợi ý phim công khai, thể loại và CRUD quản trị.
+- [cinemas](src/modules/cinemas/README.md): cụm rạp, phòng, sơ đồ ghế, suất chiếu, bảng giá và combo.
+- [bookings](src/modules/bookings/README.md): giữ ghế, combo, tạo đơn tính giá tại server, tra cứu, Core→Payment proxy và callback HMAC.
+- [reports](src/modules/reports/README.md): điểm triển khai mô-đun, chưa có API nghiệp vụ.
 
-Thêm router tại src/modules, gắn trong src/app.ts, đăng ký schema/path trong src/openapi.ts và bổ sung test. Bảng scaffold_metadata chỉ là mẫu hạ tầng. Mọi endpoint nghiệp vụ phải được chủ mô-đun bổ sung xác thực/phân quyền trước khi công khai.
+Copy `.env.example` thành `.env` khi chạy local. Chạy từ gốc: `npm run dev -w @skycinema/core`. Migration/seed: `npm run db:migrate -w @skycinema/core`, `npm run db:seed -w @skycinema/core` (hoặc `npm run db:reset-demo -w @skycinema/core` để khôi phục 4 tài khoản demo).
+
+Thêm router tại `src/modules`, gắn trong `src/app.ts`, đăng ký schema/path trong `src/openapi.ts` và bổ sung test. Bảng `scaffold_metadata` chỉ là mẫu hạ tầng. Mọi endpoint nghiệp vụ phải được chủ mô-đun bổ sung xác thực/phân quyền trước khi công khai.

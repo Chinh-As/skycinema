@@ -2,6 +2,7 @@ import {
   comboCatalogItemSchema,
   type ComboCatalogItem,
 } from '@skycinema/contracts';
+import type { Knex } from 'knex';
 import { z } from 'zod';
 
 export type ComboCatalogSource = 'cinemas_api' | 'seeded_fallback';
@@ -105,6 +106,45 @@ export class CinemasApiComboCatalogProvider implements ComboCatalogProvider {
       return {
         source: 'cinemas_api',
         combos: active,
+      };
+    } catch {
+      return this.fallback.listActiveCombos();
+    }
+  }
+}
+
+export class KnexComboCatalogProvider implements ComboCatalogProvider {
+  private readonly db: Knex;
+  private readonly fallback: ComboCatalogProvider;
+
+  constructor(
+    db: Knex,
+    fallback: ComboCatalogProvider = new SeededComboCatalogProvider(),
+  ) {
+    this.db = db;
+    this.fallback = fallback;
+  }
+
+  async listActiveCombos(): Promise<ComboCatalogResult> {
+    try {
+      const rows = await this.db('combos')
+        .where({ is_active: true })
+        .orderBy('code', 'asc')
+        .select('id', 'name', 'description', 'price_vnd', 'is_active');
+
+      if (!rows || rows.length === 0) {
+        return this.fallback.listActiveCombos();
+      }
+
+      return {
+        source: 'cinemas_api',
+        combos: rows.map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          description: String(row.description ?? ''),
+          priceVnd: Number(row.price_vnd),
+          isActive: Boolean(row.is_active),
+        })),
       };
     } catch {
       return this.fallback.listActiveCombos();

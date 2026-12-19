@@ -2,7 +2,7 @@
 
 SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi rạp tại Việt Nam. Hệ thống hỗ trợ tìm phim và suất chiếu, chọn ghế, thanh toán giả lập, nhận vé QR qua email, vận hành rạp và báo cáo. Nhóm chọn bổ sung đăng nhập Google, cập nhật ghế bằng WebSocket và trợ lý tra cứu dùng LLM.
 
-**Trạng thái hiện tại:** đã có bộ khung React và ba dịch vụ Express, Docker, PostgreSQL, Swagger và kiểm thử mẫu. Các màn hình hiện là điểm tích hợp; chưa hoàn thành chức năng nghiệp vụ hoặc triển khai cloud.
+**Trạng thái hiện tại:** đã triển khai local các mô-đun Core (`auth` cơ bản, `movies`, `cinemas`, `bookings`), `payment` (giao dịch, simulator và callback worker), `notification` (gửi email mẫu qua Mailpit) cùng các màn hình React tương ứng (`movies`, `cinemas`, `bookings`, `auth` đăng nhập/đăng ký, `assistant`, `payments` preview). Các phần còn lại (xác thực email/đổi mật khẩu/refresh token/hồ sơ/quản trị user, nối UI thanh toán thật qua Core, hủy đơn/email vé QR/check-in API/WebSocket ghế, `reports` và triển khai cloud) đang tiếp tục hoàn thiện.
 
 ## 1. Thông tin đồ án
 
@@ -26,8 +26,8 @@ SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi r
 
 - Hướng dẫn chạy, phân công, kế hoạch và phạm vi hiện được tổng hợp ngay trong README này.
 - Tài liệu API tự sinh khi chạy: [Core Swagger](http://localhost:3001/docs), [Payment Swagger](http://localhost:3002/docs), [Notification Swagger](http://localhost:3003/docs).
-- Source kiểm thử: [API mẫu](tests/scaffold.test.ts), [E2E khung](tests/e2e/scaffold.spec.ts).
-- [Thiết kế CSDL và nơi nộp ERD theo từng thành viên](docs/database/README.md): đã tạo mẫu làm việc, chưa có ERD hoàn thiện.
+- Source kiểm thử: [API mẫu](tests/scaffold.test.ts), [E2E khung](tests/e2e/scaffold.spec.ts), cùng các bộ test unit, integration và Playwright E2E theo từng mô-đun trong `tests/`.
+- [Thiết kế CSDL và nơi nộp ERD theo từng thành viên](docs/database/README.md): đã có migration/seed theo mô-đun và tài liệu làm việc, chưa có file ERD tổng hợp (`skycinema-erd.*`).
 - Hợp đồng API nghiệp vụ: chưa hoàn thiện.
 - Link bảng công việc và biên bản họp: chưa bổ sung.
 - URL cloud và video demo: chưa có.
@@ -104,13 +104,13 @@ suất chiếu, đặt chỗ, vé và báo cáo.
 
 ### Chức năng bắt buộc cần triển khai
 
-- [ ] Đăng ký, xác thực email, đăng nhập, hồ sơ, JWT/refresh token và phân quyền 5 vai trò.
-- [ ] Tìm phim/suất với autocomplete; lọc rạp, ngày, định dạng và khung giờ.
-- [ ] Quản lý phim/thể loại, cụm rạp, phòng, ghế, suất, bảng giá và combo.
-- [ ] Chọn/giữ ghế, đồng bộ trạng thái, chống đặt trùng và tính giá phía server.
-- [ ] Guest/customer checkout, thanh toán giả lập và xác nhận đặt chỗ.
-- [ ] Vé QR qua email, lịch sử, tra cứu và hủy theo chính sách.
-- [ ] Danh sách khán giả, check-in và vận hành trạng thái suất.
+- [ ] Đăng ký, đăng nhập, `/me` và middleware phân quyền đã chạy; còn xác thực email, hồ sơ, refresh token, quên/đặt lại mật khẩu và quản trị người dùng.
+- [x] Tìm phim/suất với autocomplete; lọc rạp, ngày, định dạng và khung giờ.
+- [x] Quản lý phim/thể loại, cụm rạp, phòng, ghế, suất, bảng giá và combo.
+- [x] Chọn/giữ ghế, chống đặt trùng và tính giá phía server (còn WebSocket đồng bộ thời gian thực).
+- [ ] Guest/customer checkout, tạo giao dịch Payment qua Core proxy và nhận callback HMAC đã chạy; còn nối UI thanh toán thật qua Core BFF.
+- [ ] Vé QR qua email, lịch sử, tra cứu và hủy theo chính sách (đã có tra cứu `POST /api/v1/bookings/lookup` và trang chi tiết/lịch sử; còn API hủy đơn và gửi email vé QR).
+- [ ] Danh sách khán giả, check-in và vận hành trạng thái suất (đã có vận hành trạng thái suất và UI soát vé/khán giả; còn nối API check-in/khán giả).
 - [ ] Thống kê doanh thu, vé bán và tỉ lệ lấp đầy theo phim/rạp/thời gian.
 - [ ] Hoàn thiện bảo mật, kiểm thử, responsive, hiệu năng và cloud theo đề.
 
@@ -167,7 +167,7 @@ skycinema/
 └── README.md
 ```
 
-Không sửa trực tiếp `dist/` hoặc `node_modules/`. Thư mục mô-đun hiện có README làm điểm bắt đầu; chưa chứa chức năng hoàn chỉnh. Bộ khung chưa có ERD/schema nghiệp vụ cuối cùng.
+Không sửa trực tiếp `dist/` hoặc `node_modules/`. Các mô-đun `auth`, `movies`, `cinemas`, `bookings`, `payments` và `assistant` đã có mã nguồn triển khai và README riêng; `reports` và `notification/src/modules/integration` hiện vẫn là điểm chờ triển khai.
 
 ## 7. Bắt đầu làm việc với repository
 
@@ -202,7 +202,7 @@ Trước khi làm màn hình, đọc [docs/design.md](docs/design.md). Đây là
 
 1. Đọc quy định màu, font, khoảng cách, layout và trạng thái giao diện trong tài liệu.
 2. Viết màn hình/component riêng tại `apps/web/src/features/<mô-đun>/`; không tự dựng lại toàn bộ frontend.
-3. Dùng layout có sẵn trong `apps/web/src/layouts/` và component tại `apps/web/src/components/ui/`. Hiện đã có Button, Input, Dialog, Table; component khác cần được bổ sung qua PR khi cần.
+3. Dùng layout có sẵn trong `apps/web/src/layouts/` và component tại `apps/web/src/components/ui/` (Button, Input, Dialog, Table, Badge, AgeRatingBadge, Drawer, EmptyState, Field, Pagination, Popover, Select, Skeleton, Tabs, Toast); component khác cần được bổ sung qua PR khi cần.
 4. Dùng token trong [styles.css](apps/web/src/styles.css), như `bg-primary`, `text-primary-foreground`, `bg-background`, `bg-card`, `text-foreground`, `border-border`, `bg-accent`; không tự chọn bảng màu riêng cho từng trang.
 5. Khi thêm route, phối hợp người quản lý router để ghép vào `apps/web/src/router.tsx`. Muốn đổi theme/layout hoặc props component chung phải trao đổi với leader và cập nhật `docs/design.md` nếu quy tắc thay đổi.
 6. Trước PR, kiểm tra ở 360/768/1280px, có loading/empty/error, label/focus/bàn phím và định dạng tiền/ngày/giờ phù hợp. Gửi ảnh giao diện cùng cách kiểm tra; chủ mô-đun sửa lỗi sau review.
@@ -299,7 +299,7 @@ Frontend phát triển chạy tại http://localhost:5173; Vite proxy `/api` đ�
 
 ### Hiện tại
 
-Migration/seed chỉ tạo bảng `scaffold_metadata` cho từng dịch vụ để kiểm tra hạ tầng. Chưa có phim, suất chiếu, đặt chỗ hoặc tài khoản demo nghiệp vụ. Trang quản trị hiện chỉ là layout/placeholder công khai, không phải cơ chế phân quyền.
+Core đã có seed cho 4 tài khoản demo (`admin`, `manager`, `staff`, `customer` — xem [tài khoản demo Auth](services/core/src/modules/auth/README.md) và lệnh `npm run db:reset-demo -w @skycinema/core`), cùng dữ liệu mẫu phim/thể loại, cụm rạp/phòng/ghế, suất chiếu và combo. Payment và Notification cũng đã có seed mẫu cho giao dịch và email thử nghiệm. Trang quản trị hiện yêu cầu đăng nhập qua `AuthContext`; một số route (`/admin`, `/admin/users`, `/admin/reports`, `/profile`, `/verify-email`, `/forgot-password`, `/reset-password`) vẫn đang là placeholder.
 
 ### Dữ liệu cần chuẩn bị
 

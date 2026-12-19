@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   SeatConflictError,
+  SeatUnavailableError,
   ShowtimeNotFoundError,
   createSeatHold,
+  fetchOnSaleShowtimes,
   fetchSeatHoldById,
   fetchShowtimeSeatMap,
   releaseSeatHold,
@@ -409,5 +411,48 @@ describe('bookings seat-map-api client (T016)', () => {
         }),
       }),
     );
+  });
+
+  it('parses SeatUnavailableError (409 SEAT_UNAVAILABLE) and fetches real on-sale showtimes', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'SEAT_UNAVAILABLE',
+              message:
+                'Ghế "A2" hiện không khả dụng (đang bảo trì hoặc tạm khóa).',
+            },
+            requestId: 'req-unavail-1',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: '22222222-2222-4222-8222-222222222222',
+                movieTitle: 'Đào, Phở và Piano',
+                cinemaName: 'SkyCinema Nguyễn Trãi',
+                roomName: 'Phòng 01',
+                startsAt: '2026-12-20T19:30:00+07:00',
+                format: '2D',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    await expect(
+      createSeatHold('22222222-2222-4222-8222-222222222222', ['seat-A2']),
+    ).rejects.toBeInstanceOf(SeatUnavailableError);
+
+    const showtimes = await fetchOnSaleShowtimes({ movieId: 'movie-1' });
+    expect(showtimes).toHaveLength(1);
+    expect(showtimes[0]?.id).toBe('22222222-2222-4222-8222-222222222222');
+    expect(showtimes[0]?.roomName).toBe('Phòng 01');
   });
 });

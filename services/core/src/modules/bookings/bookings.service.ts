@@ -257,6 +257,8 @@ export class BookingsService {
       let status: SeatStatusDto = 'available';
       if (occupancy.soldSeatIds.has(seat.id)) {
         status = 'sold';
+      } else if (seat.isAvailable === false) {
+        status = 'unavailable';
       } else if (myHeldSet.has(seat.id)) {
         status = 'held_by_me';
       } else if (occupancy.heldByOtherSeatIds.has(seat.id)) {
@@ -304,6 +306,17 @@ export class BookingsService {
           400,
           'INVALID_SEAT_SELECTION',
           `Ghế "${seatId}" không tồn tại trong suất chiếu này.`,
+        );
+      }
+      if (seat.isAvailable === false) {
+        throw new BookingsError(
+          409,
+          'SEAT_UNAVAILABLE',
+          `Ghế "${seat.code}" hiện không khả dụng (đang bảo trì hoặc tạm khóa).`,
+          {
+            unavailableSeatIds: [seat.id],
+            unavailableSeatCodes: [seat.code],
+          },
         );
       }
       selectedSeats.push(seat);
@@ -591,7 +604,7 @@ export class BookingsService {
       record.id,
     );
     const attemptNo =
-      existingStatus === 'failed'
+      existingStatus === 'failed' || existingStatus === 'expired'
         ? Math.max(2, failedEvents + 2)
         : failedEvents + 1;
     const idempotencyKey =

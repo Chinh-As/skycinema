@@ -1358,7 +1358,7 @@ export class PgBookingsRepository implements BookingsRepository {
   async countFailedPaymentEvents(bookingId: string): Promise<number> {
     const row = await this.db('booking_payment_events')
       .where('booking_id', bookingId)
-      .andWhere('callback_status', 'failed')
+      .whereIn('callback_status', ['failed', 'expired'])
       .count<{ count: string }>('* as count')
       .first();
     return Number(row?.count ?? 0);
@@ -1479,13 +1479,13 @@ export class PgBookingsRepository implements BookingsRepository {
         currentStatus = 'expired';
       }
 
-      if (payload.status === 'failed') {
+      if (payload.status === 'failed' || payload.status === 'expired') {
         await trx('booking_payment_events').insert({
           booking_id: bookingId,
           booking_code: bookingCode,
           payment_event_id: payload.paymentEventId,
           payment_transaction_id: payload.paymentTransactionId,
-          callback_status: 'failed',
+          callback_status: payload.status,
           amount_vnd: payload.amountVnd,
           handling_outcome: 'failed_expired_or_cancelled',
           confirmed_at: new Date(payload.confirmedAtIso),

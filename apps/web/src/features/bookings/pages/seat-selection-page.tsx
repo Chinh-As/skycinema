@@ -34,8 +34,10 @@ import { SeatMap } from '../components/seat-map';
 import {
   OnlineSalesClosedError,
   SeatConflictError,
+  SeatUnavailableError,
   ShowtimeNotFoundError,
   createSeatHold,
+  fetchOnSaleShowtimes,
   fetchShowtimeSeatMap,
   releaseSeatHold,
 } from '../seat-map-api';
@@ -50,34 +52,6 @@ import {
 } from '../seat-map-logic';
 
 const SEAT_MAP_POLL_INTERVAL_MS = 12_000;
-
-interface ShowtimeSwitchOption {
-  showtimeId: string;
-  label: string;
-  roomName: string;
-  timeLabel: string;
-}
-
-const SHOWTIME_SWITCH_OPTIONS: readonly ShowtimeSwitchOption[] = [
-  {
-    showtimeId: 'demo-showtime-01',
-    label: 'Đào, Phở và Piano · SkyCinema Nguyễn Trãi',
-    roomName: 'Phòng 03',
-    timeLabel: '19:30',
-  },
-  {
-    showtimeId: 'demo-showtime-02',
-    label: 'Mai · SkyCinema Nguyễn Trãi',
-    roomName: 'Phòng 02',
-    timeLabel: '21:45',
-  },
-  {
-    showtimeId: 'demo-showtime-closed',
-    label: 'Suất sắp chiếu (< 15 phút)',
-    roomName: 'Phòng 01',
-    timeLabel: 'Ngừng bán online',
-  },
-];
 
 function normalizeAgeRating(rating: string): AgeRating {
   return (AGE_RATINGS as readonly string[]).includes(rating)
@@ -99,7 +73,7 @@ function toContractSeatType(
 }
 
 export default function SeatSelectionPage() {
-  const { showtimeId = 'demo-showtime-01' } = useParams();
+  const { showtimeId = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { accessToken } = useAuth();
@@ -130,8 +104,20 @@ export default function SeatSelectionPage() {
     queryKey: ['showtime-seat-map', showtimeId, Boolean(accessToken)],
     queryFn: ({ signal }) =>
       fetchShowtimeSeatMap(showtimeId, { signal, accessToken }),
+    enabled: showtimeId.trim().length > 0,
     refetchInterval: SEAT_MAP_POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+  const switchShowtimesQuery = useQuery({
+    queryKey: ['on-sale-showtimes', seatMapQuery.data?.movieId ?? null],
+    queryFn: ({ signal }) =>
+      fetchOnSaleShowtimes({
+        movieId: seatMapQuery.data?.movieId,
+        signal,
+      }),
+    enabled: isSwitchShowtimeOpen && !pendingSwitchShowtimeId,
     retry: false,
   });
 
@@ -191,7 +177,12 @@ export default function SeatSelectionPage() {
 
     const unavailableSet = new Set(
       data.seats
-        .filter((s) => s.status === 'sold' || s.status === 'held_by_other')
+        .filter(
+          (s) =>
+            s.status === 'sold' ||
+            s.status === 'held_by_other' ||
+            s.status === 'unavailable',
+        )
         .map((s) => s.id),
     );
     setSelectedIds((prev) => {
@@ -275,6 +266,7 @@ export default function SeatSelectionPage() {
   };
 
   const handleToggleSeat = (seatId: string) => {
+    if (seatMapQuery.isError) return;
     setSelectionError(null);
     setHoldSuccessMessage(null);
     const result = toggleSeatSelection(activeSeats, selectedIds, seatId);
@@ -294,7 +286,8 @@ export default function SeatSelectionPage() {
   };
 
   const handleHoldAndContinue = async () => {
-    if (selectedIds.length === 0 || isSubmitting) return;
+    if (selectedIds.length === 0 || isSubmitting || seatMapQuery.isError)
+      return;
 
     const currentData = seatMapQuery.data;
     if (
@@ -349,7 +342,10 @@ export default function SeatSelectionPage() {
         await queryClient.invalidateQueries({
           queryKey: ['showtime-seat-map', showtimeId],
         });
-      } else if (error instanceof OnlineSalesClosedError) {
+      } else if (
+        error instanceof OnlineSalesClosedError ||
+        error instanceof SeatUnavailableError
+      ) {
         setSelectionError(error.message);
         await queryClient.invalidateQueries({
           queryKey: ['showtime-seat-map', showtimeId],
@@ -435,8 +431,9 @@ export default function SeatSelectionPage() {
     );
   }
 
-  if (seatMapQuery.isError) {
-    const isNotFound = seatMapQuery.error instanceof ShowtimeNotFoundError;
+  const isNotFoundError = seatMapQuery.error instanceof ShowtimeNotFoundError;
+  if (seatMapQuery.isError && (!seatMapQuery.data || isNotFoundError)) {
+    const isNotFound = isNotFoundError;
     return (
       <>
         <title>Chọn ghế · SkyCinema</title>
@@ -515,6 +512,7 @@ export default function SeatSelectionPage() {
   const salesClosed =
     data.onlineBookingClosed ||
     isOnlineBookingClosed(data.startsAtIso, getServerNowMs());
+  const availabilityStale = seatMapQuery.isError;
   const normalizedAgeRating = normalizeAgeRating(data.ageRating);
 
   return (
@@ -546,6 +544,28 @@ export default function SeatSelectionPage() {
         </div>
 
         <BookingStepper activeStep={1} />
+
+        {availabilityStale && (
+          <div
+            role="status"
+            className="flex flex-col justify-between gap-3 rounded-panel border border-status-draft/35 bg-status-draft-soft px-4 py-3 text-sm text-status-draft sm:flex-row sm:items-center"
+          >
+            <p className="font-semibold">
+              Không thể cập nhật sơ đồ ghế. Dữ liệu đang hiển thị có thể đã cũ;
+              bạn chưa thể chọn hoặc giữ ghế.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={seatMapQuery.isFetching}
+              onClick={() => void seatMapQuery.refetch()}
+              className="min-h-11 shrink-0 sm:min-h-9"
+            >
+              Thử tải lại
+            </Button>
+          </div>
+        )}
 
         <section
           aria-label="Thông tin suất chiếu"
@@ -605,43 +625,6 @@ export default function SeatSelectionPage() {
               </Button>
             )}
           </div>
-
-          {data.layoutSource === 'seeded_fallback' && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-              <span className="text-sm font-semibold text-muted-foreground">
-                Chuyển nhanh suất chiếu:
-              </span>
-              {SHOWTIME_SWITCH_OPTIONS.map((option) => {
-                const isCurrent = option.showtimeId === showtimeId;
-                return (
-                  <button
-                    key={option.showtimeId}
-                    type="button"
-                    aria-current={isCurrent ? 'page' : undefined}
-                    onClick={() => requestSwitchShowtime(option.showtimeId)}
-                    className={cn(
-                      'inline-flex min-h-11 items-center gap-2 rounded-control border px-3 text-sm font-semibold tabular-nums motion-safe:transition-colors duration-150',
-                      isCurrent
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
-                    )}
-                  >
-                    <span>{option.timeLabel}</span>
-                    <span
-                      className={cn(
-                        'text-xs',
-                        isCurrent
-                          ? 'text-primary-foreground/85'
-                          : 'text-muted-foreground',
-                      )}
-                    >
-                      {option.roomName}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </section>
 
         {salesClosed && (
@@ -675,6 +658,7 @@ export default function SeatSelectionPage() {
             <Button
               type="button"
               size="sm"
+              disabled={availabilityStale}
               onClick={() => proceedToCheckout(data, holdSession)}
               className="min-h-11 shrink-0 sm:min-h-9"
             >
@@ -691,7 +675,7 @@ export default function SeatSelectionPage() {
               seats={activeSeats}
               selectedIds={selectedIds}
               heldIds={holdSession?.seatIds ?? []}
-              disabled={salesClosed}
+              disabled={salesClosed || availabilityStale}
               conflictMessage={conflictMessage}
               onToggleSeat={handleToggleSeat}
               onRefreshMap={() => void handleRefreshMap()}
@@ -705,6 +689,7 @@ export default function SeatSelectionPage() {
             remainingSeconds={remainingSeconds}
             isSubmitting={isSubmitting}
             isSalesClosed={salesClosed}
+            availabilityStale={availabilityStale}
             selectionError={selectionError}
             onRemoveSeat={handleToggleSeat}
             onHoldAndContinue={() => void handleHoldAndContinue()}
@@ -804,25 +789,55 @@ export default function SeatSelectionPage() {
             )}
             {!pendingSwitchShowtimeId && (
               <div className="flex flex-col gap-2">
-                {SHOWTIME_SWITCH_OPTIONS.map((option) => (
+                {switchShowtimesQuery.isPending && (
+                  <p className="py-4 text-center text-sm text-muted-foreground">
+                    Đang tải danh sách suất chiếu thực tế…
+                  </p>
+                )}
+                {switchShowtimesQuery.isError && (
+                  <div className="space-y-3 rounded-control bg-destructive-soft p-3 text-sm text-destructive">
+                    <p className="font-semibold">
+                      {switchShowtimesQuery.error instanceof Error
+                        ? switchShowtimesQuery.error.message
+                        : 'Không thể tải danh sách suất chiếu.'}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void switchShowtimesQuery.refetch()}
+                    >
+                      Thử lại
+                    </Button>
+                  </div>
+                )}
+                {switchShowtimesQuery.data &&
+                  switchShowtimesQuery.data.length === 0 && (
+                    <p className="py-4 text-center text-sm text-muted-foreground">
+                      Hiện chưa có suất chiếu khác đang mở bán.
+                    </p>
+                  )}
+                {switchShowtimesQuery.data?.map((option) => (
                   <button
-                    key={option.showtimeId}
+                    key={option.id}
                     type="button"
-                    onClick={() =>
-                      void handleConfirmSwitchShowtime(option.showtimeId)
-                    }
+                    onClick={() => requestSwitchShowtime(option.id)}
                     className={cn(
                       'flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-control border px-4 py-3 text-left motion-safe:transition-colors duration-150',
-                      option.showtimeId === showtimeId
+                      option.id === showtimeId
                         ? 'border-primary bg-accent font-semibold text-accent-foreground'
                         : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent',
                     )}
                   >
                     <span>
-                      {option.label} · {option.roomName}
+                      {option.movieTitle} · {option.cinemaName} ·{' '}
+                      {option.roomName}
+                      {option.format ? ` · ${option.format}` : ''}
                     </span>
                     <span className="text-sm text-muted-foreground tabular-nums">
-                      {option.timeLabel}
+                      {option.startsAtIso
+                        ? `${formatDate(option.startsAtIso)} · ${formatTime(option.startsAtIso)}`
+                        : 'Đang mở bán'}
                     </span>
                   </button>
                 ))}

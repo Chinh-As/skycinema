@@ -69,6 +69,18 @@ export class SeatConflictError extends Error {
   }
 }
 
+export class SeatUnavailableError extends Error {
+  readonly code = 'SEAT_UNAVAILABLE';
+
+  constructor(message?: string) {
+    super(
+      message ??
+        'Một hoặc nhiều ghế đã chọn hiện không khả dụng (đang bảo trì hoặc tạm khóa).',
+    );
+    this.name = 'SeatUnavailableError';
+  }
+}
+
 export class BookingApiError extends Error {
   readonly code: string;
   readonly status: number;
@@ -112,6 +124,9 @@ async function parseApiError(
   if (code === 'ONLINE_SALES_CLOSED') {
     return new OnlineSalesClosedError(message);
   }
+  if (code === 'SEAT_UNAVAILABLE') {
+    return new SeatUnavailableError(message);
+  }
   if (code === 'SEAT_CONFLICT') {
     const conflictDetails = seatConflictDetailsSchema.safeParse(details);
     return new SeatConflictError(
@@ -122,6 +137,64 @@ async function parseApiError(
   }
 
   return new BookingApiError(response.status, code, message);
+}
+
+export interface PublicShowtimeSwitchItem {
+  id: string;
+  movieTitle: string;
+  cinemaName: string;
+  roomName: string;
+  startsAtIso: string;
+  format: string;
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function fetchOnSaleShowtimes(options?: {
+  movieId?: string;
+  signal?: AbortSignal;
+}): Promise<PublicShowtimeSwitchItem[]> {
+  const params = new URLSearchParams({
+    status: 'on_sale',
+    limit: '20',
+  });
+  if (options?.movieId && UUID_RE.test(options.movieId)) {
+    params.set('movieId', options.movieId);
+  }
+
+  const response = await fetch(`${API_BASE}/showtimes?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: buildAuthHeaders(),
+    signal: options?.signal,
+  });
+
+  if (!response.ok) {
+    throw await parseApiError(response);
+  }
+
+  const json: unknown = await response.json();
+  const rows =
+    typeof json === 'object' &&
+    json !== null &&
+    'data' in json &&
+    Array.isArray((json as { data: unknown }).data)
+      ? (json as { data: Array<Record<string, unknown>> }).data
+      : [];
+
+  return rows
+    .filter((row) => typeof row.id === 'string' && row.id.length > 0)
+    .map((row) => ({
+      id: String(row.id),
+      movieTitle: String(row.movieTitle ?? row.movie_title ?? ''),
+      cinemaName: String(row.cinemaName ?? row.cinema_name ?? ''),
+      roomName: String(row.roomName ?? row.room_name ?? ''),
+      startsAtIso: String(
+        row.startsAtIso ?? row.startsAt ?? row.starts_at ?? '',
+      ),
+      format: String(row.format ?? row.formatLabel ?? ''),
+    }));
 }
 
 export async function fetchShowtimeSeatMap(

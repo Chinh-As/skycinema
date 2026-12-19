@@ -429,4 +429,32 @@ describe('bookings business logic', () => {
       ).toBe(true);
     });
   });
+
+  describe('SeatMap unavailable seat guard (Spec 007)', () => {
+    it('blocks selecting an unavailable maintenance seat and returns Vietnamese label', async () => {
+      const { toggleSeatSelection, seatStatusLabel } =
+        await import('../apps/web/src/features/bookings/seat-map-logic');
+
+      expect(seatStatusLabel('unavailable', false)).toBe('Không khả dụng');
+
+      const result = toggleSeatSelection(
+        [
+          {
+            id: 'seat-A1',
+            code: 'A1',
+            row: 'A',
+            col: 1,
+            type: 'standard',
+            status: 'unavailable',
+            priceVnd: 75_000,
+            seatCount: 1,
+          },
+        ],
+        [],
+        'seat-A1',
+      );
+      expect(result.nextSelectedIds).toEqual([]);
+      expect(result.error).toContain('không khả dụng');
+    });
+  });
 });

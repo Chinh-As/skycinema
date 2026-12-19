@@ -69,7 +69,7 @@ export class InMemoryBookingsRepository implements BookingsRepository {
     {
       bookingId: string | null;
       bookingCode: string;
-      callbackStatus: 'succeeded' | 'failed';
+      callbackStatus: 'succeeded' | 'failed' | 'expired';
       outcome: PaymentCallbackAck['data']['outcome'];
     }
   >();
@@ -844,7 +844,10 @@ export class InMemoryBookingsRepository implements BookingsRepository {
   async countFailedPaymentEvents(bookingId: string): Promise<number> {
     let count = 0;
     for (const evt of this.paymentEvents.values()) {
-      if (evt.bookingId === bookingId && evt.callbackStatus === 'failed') {
+      if (
+        evt.bookingId === bookingId &&
+        (evt.callbackStatus === 'failed' || evt.callbackStatus === 'expired')
+      ) {
         count += 1;
       }
     }
@@ -935,11 +938,11 @@ export class InMemoryBookingsRepository implements BookingsRepository {
         }
       }
 
-      if (payload.status === 'failed') {
+      if (payload.status === 'failed' || payload.status === 'expired') {
         this.paymentEvents.set(payload.paymentEventId, {
           bookingId: booking.id,
           bookingCode: booking.bookingCode,
-          callbackStatus: 'failed',
+          callbackStatus: payload.status,
           outcome: 'failed_expired_or_cancelled',
         });
         return {

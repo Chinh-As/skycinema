@@ -4,7 +4,8 @@ export const ONLINE_SALES_CUTOFF_MINUTES = 15;
 export const URGENT_HOLD_THRESHOLD_SECONDS = 60;
 
 export type SeatType = 'standard' | 'vip' | 'couple';
-export type SeatStatus = 'available' | 'held_by_me' | 'held_by_other' | 'sold';
+export type SeatStatus =
+  'available' | 'held_by_me' | 'held_by_other' | 'sold' | 'unavailable';
 
 export interface SeatItem {
   id: string;
@@ -99,6 +100,13 @@ export function toggleSeatSelection(
     return {
       nextSelectedIds: [...selectedIds],
       error: 'Ghế này đã được bán, vui lòng chọn ghế khác.',
+    };
+  }
+
+  if (groupSeats.some((seat) => seat.status === 'unavailable')) {
+    return {
+      nextSelectedIds: [...selectedIds],
+      error: 'Ghế này hiện không khả dụng (đang bảo trì hoặc tạm khóa).',
     };
   }
 
@@ -223,5 +231,7 @@ export function seatStatusLabel(
       return 'Đang được giữ';
     case 'sold':
       return 'Đã bán';
+    case 'unavailable':
+      return 'Không khả dụng';
   }
 }

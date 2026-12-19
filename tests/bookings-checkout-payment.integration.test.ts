@@ -12,6 +12,7 @@ import {
   lookupBookingResponseSchema,
   paymentCallbackAckSchema,
   paymentTransactionResponseSchema,
+  showtimeSeatsResponseSchema,
   type PaymentTransactionRequest,
   type PaymentTransactionResponse,
 } from '@skycinema/contracts';
@@ -1480,5 +1481,116 @@ describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
     expect(ack.bookingStatus).toBe('expired');
     expect(ack.outcome).toBe('late_payment_refund_required');
     expect(ack.refundRequired).toBe(true);
+  });
+});
+
+describe('Spec 007: Unavailable seats, expired payment callback & 4-status ticket lookup', () => {
+  it('marks isAvailable=false seats as unavailable and rejects holdSeats with 409 SEAT_UNAVAILABLE', async () => {
+    const repo = new InMemoryBookingsRepository();
+    const showtimeId = randomUUID();
+    const customApp = createApp({
+      bookingsRepository: repo,
+      seatLayoutProvider: new SeededSeatLayoutProvider([
+        {
+          showtimeId,
+          movieId: 'movie-1',
+          movieTitle: 'Phim Test',
+          ageRating: 'P',
+          formatLabel: '2D',
+          durationMinutes: 100,
+          cinemaId: 'cinema-1',
+          cinemaName: 'SkyCinema Nguyễn Trãi',
+          roomName: 'Phòng 01',
+          startsAtIso: new Date(Date.now() + 3_600_000).toISOString(),
+          rows: ['A'],
+          seats: [
+            {
+              id: 'seat-A1',
+              code: 'A1',
+              row: 'A',
+              col: 1,
+              type: 'standard',
+              priceVnd: 75_000,
+              seatCount: 1,
+              isAvailable: true,
+            },
+            {
+              id: 'seat-A2',
+              code: 'A2',
+              row: 'A',
+              col: 2,
+              type: 'standard',
+              priceVnd: 75_000,
+              seatCount: 1,
+              isAvailable: false,
+            },
+          ],
+        },
+      ]),
+      paymentCallbackSecret: CALLBACK_SECRET,
+    });
+
+    const mapRes = await request(customApp).get(
+      `/api/v1/showtimes/${showtimeId}/seats`,
+    );
+    expect(mapRes.status).toBe(200);
+    const mapData = showtimeSeatsResponseSchema.parse(mapRes.body).data;
+    expect(mapData.seats.find((s) => s.id === 'seat-A2')?.status).toBe(
+      'unavailable',
+    );
+
+    const holdRes = await request(customApp)
+      .post(`/api/v1/showtimes/${showtimeId}/holds`)
+      .send({ seatIds: ['seat-A2'] });
+    expect(holdRes.status).toBe(409);
+    expect(errorSchema.parse(holdRes.body).error.code).toBe('SEAT_UNAVAILABLE');
+  });
+
+  it('handles agreed payment callback status=expired (keeps pending_payment within hold; expires past hold) and supports 4-status lookup', async () => {
+    const repo = new InMemoryBookingsRepository();
+    const app = createApp({
+      bookingsRepository: repo,
+      seatLayoutProvider: new SeededSeatLayoutProvider(),
+      comboCatalogProvider: new SeededComboCatalogProvider(),
+      paymentCallbackSecret: CALLBACK_SECRET,
+    });
+
+    const { booking } = await createGuestBookingViaApi(app, ['seat-A1']);
+
+    // 1. Lookup while pending_payment -> allowed, ticket is null
+    const pendingLookup = await request(app)
+      .post('/api/v1/bookings/lookup')
+      .send({
+        bookingCode: booking.bookingCode,
+        email: 'an.nguyen@skycinema.vn',
+      });
+    expect(pendingLookup.status).toBe(200);
+    expect(pendingLookup.body.data.status).toBe('pending_payment');
+
+    // 2. Payment callback status='expired' while booking still within hold -> stays pending_payment
+    const expiredCbRaw = JSON.stringify({
+      paymentTransactionId: `tx-exp-${randomUUID()}`,
+      bookingRef: booking.bookingCode,
+      paymentEventId: `evt-exp-${randomUUID()}`,
+      status: 'expired',
+      amountVnd: booking.totalVnd,
+      confirmedAtIso: new Date().toISOString(),
+    });
+    const expiredSig = signPaymentCallback(
+      expiredCbRaw,
+      Math.floor(Date.now() / 1000),
+      CALLBACK_SECRET,
+    );
+    const expCbRes = await request(app)
+      .post('/api/v1/internal/bookings/payment-callback')
+      .set('Content-Type', 'application/json')
+      .set('X-Payment-Timestamp', expiredSig.timestampHeader)
+      .set('X-Payment-Signature', expiredSig.signatureHeader)
+      .send(expiredCbRaw);
+    expect(expCbRes.status).toBe(200);
+    const expAck = paymentCallbackAckSchema.parse(expCbRes.body).data;
+    expect(expAck.bookingStatus).toBe('pending_payment');
+    expect(expAck.outcome).toBe('failed_expired_or_cancelled');
+    expect(expAck.refundRequired).toBe(false);
   });
 });

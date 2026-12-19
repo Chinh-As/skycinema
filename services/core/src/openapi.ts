@@ -167,7 +167,8 @@ registry.registerPath({
       content: { 'application/json': { schema: errorSchema } },
     },
     409: {
-      description: 'Xung đột giữ trùng ghế hoặc suất chiếu đã ngừng bán online',
+      description:
+        'Xung đột giữ trùng ghế (SEAT_CONFLICT), ghế bảo trì/không khả dụng (SEAT_UNAVAILABLE) hoặc suất chiếu đã ngừng bán online (ONLINE_SALES_CLOSED)',
       content: { 'application/json': { schema: errorSchema } },
     },
   },
@@ -303,7 +304,8 @@ registry.registerPath({
   },
   responses: {
     200: {
-      description: 'Tóm tắt đơn đặt chỗ đã che thông tin cá nhân',
+      description:
+        'Tóm tắt đơn đặt chỗ (hỗ trợ cả 4 trạng thái: pending_payment, confirmed, cancelled, expired) đã che thông tin cá nhân',
       content: {
         'application/json': { schema: lookupBookingResponseSchema },
       },
@@ -444,7 +446,7 @@ registry.registerPath({
   method: 'post',
   path: '/api/v1/internal/bookings/payment-callback',
   summary:
-    'Nhận callback kết quả thanh toán từ Payment Service (xác minh HMAC-SHA256, chống trùng, phát hành vé)',
+    'Nhận callback kết quả thanh toán (succeeded, failed, expired) từ Payment Service (xác minh HMAC-SHA256, chống trùng, phát hành vé)',
   security: [{ paymentHmac: [] }],
   request: {
     headers: z.object({
