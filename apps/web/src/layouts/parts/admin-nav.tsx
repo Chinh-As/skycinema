@@ -12,7 +12,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Logo } from '../../components/brand/logo';
 import { useAuth } from '../../features/auth/auth-context';
 import { cn } from '../../lib/utils';
@@ -73,7 +73,18 @@ type AdminNavProps = {
   onNavigate?: () => void;
 };
 
+const schedulingPaths = ['/admin/showtimes', '/admin/pricing', '/admin/combos'];
+
 export function AdminNav({ tone, onNavigate }: AdminNavProps) {
+  const { pathname, search } = useLocation();
+  const filters = new URLSearchParams();
+  if (schedulingPaths.includes(pathname.toLowerCase().replace(/\/+$/, ''))) {
+    const current = new URLSearchParams(search);
+    for (const key of ['cinemaId', 'date', 'status']) {
+      const value = current.get(key);
+      if (value) filters.set(key, value);
+    }
+  }
   const dark = tone === 'dark';
   const { user } = useAuth();
 
@@ -109,7 +120,11 @@ export function AdminNav({ tone, onNavigate }: AdminNavProps) {
                 .map((item) => (
                   <li key={item.to}>
                     <NavLink
-                      to={item.to}
+                      to={
+                        schedulingPaths.includes(item.to) && filters.size
+                          ? item.to + '?' + filters
+                          : item.to
+                      }
                       onClick={onNavigate}
                       className={({ isActive }) =>
                         cn(
