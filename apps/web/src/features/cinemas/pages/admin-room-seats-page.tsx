@@ -3,7 +3,9 @@ import {
   type CinemaRoomSeats,
   type PhysicalSeat,
 } from '@skycinema/contracts';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { SeatEditor } from '../admin/seat-editor';
 import { ArrowLeft } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { AdminPageHeader } from '../../../components/admin/admin-page-header';
@@ -99,11 +101,16 @@ function PhysicalSeatMap({ data }: { data: CinemaRoomSeats }) {
 export default function AdminRoomSeatsPage() {
   const { roomId } = useParams();
   const [params] = useSearchParams();
-  const { api, queryKey } = useCinemaAdmin();
+  const { api, queryKey, isAdmin } = useCinemaAdmin();
+  const [draft, edit] = useState<CinemaRoomSeats>();
+  const client = useQueryClient();
   const cinemaId = params.get('cinemaId');
   const ids = cinemaRoomParamsSchema.safeParse({ cinemaId, roomId });
+  const key = [...queryKey, 'room-seats', cinemaId, roomId];
+  const editing = draft?.roomId === roomId && draft?.cinemaId === cinemaId;
   const query = useQuery({
-    queryKey: [...queryKey, 'room-seats', cinemaId, roomId],
+    queryKey: key,
+    refetchOnWindowFocus: !editing,
     queryFn: async () => {
       if (!ids.success)
         throw new CinemaAdminError('Không tìm thấy phòng chiếu', 404);
@@ -138,9 +145,40 @@ export default function AdminRoomSeatsPage() {
           </Link>
         </Button>
       </div>
-      <AdminPageHeader title={heading} sampleData={false} />
+      <AdminPageHeader
+        title={heading}
+        sampleData={false}
+        actions={
+          isAdmin &&
+          query.data &&
+          !editing &&
+          !query.data.layout.locked && (
+            <Button onClick={() => edit(query.data.layout)}>
+              {query.data.layout.seats.length
+                ? 'Chỉnh sửa sơ đồ'
+                : 'Tạo sơ đồ ghế'}
+            </Button>
+          )
+        }
+      />
+      {isAdmin && !editing && query.data?.layout.locked && (
+        <p className="text-sm text-muted-foreground">
+          Sơ đồ đã khóa vì phòng có suất đang bán, đang chiếu hoặc có đặt chỗ.
+        </p>
+      )}
       <div className="min-w-0 rounded-panel border border-border bg-card shadow-panel">
-        {missing ? (
+        {isAdmin && editing && draft ? (
+          <SeatEditor
+            key={draft.roomId}
+            layout={draft}
+            close={(saved) => {
+              if (saved && query.data)
+                client.setQueryData(key, { ...query.data, layout: saved });
+              else void query.refetch();
+              edit(undefined);
+            }}
+          />
+        ) : missing ? (
           <EmptyState
             variant="not-found"
             title="Không tìm thấy phòng chiếu"

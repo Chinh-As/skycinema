@@ -60,6 +60,38 @@ test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => 
     page.getByRole('heading', { name: 'Phòng chưa có ghế' }),
   ).toBeVisible();
 
+  await page.getByRole('button', { name: 'Tạo sơ đồ ghế' }).click();
+  await page.getByLabel('Số ô mỗi hàng').fill('4');
+  await page.getByRole('button', { name: 'Thêm hàng' }).click();
+  const setSeat = async (name: string, col: number) => {
+    await page.getByRole('button', { name, exact: true }).click();
+    await page
+      .getByRole('button', { name: new RegExp('Hàng A, ô ' + col + ',') })
+      .click();
+  };
+  await setSeat('VIP', 2);
+  await setSeat('Lối đi', 3);
+  await setSeat('Đôi', 4);
+  await expect(page.getByText('1 hàng · 4 chỗ')).toBeVisible();
+  for (const width of [360, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+  async function saveLayout() {
+    await page.getByRole('button', { name: 'Lưu sơ đồ', exact: true }).click();
+    await page.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: 'Chỉnh sửa sơ đồ' }),
+    ).toBeVisible();
+  }
+  await saveLayout();
+  await expect(page.getByText('A3-A4')).toBeVisible();
+  await page.getByRole('button', { name: 'Chỉnh sửa sơ đồ' }).click();
+  await setSeat('Thường', 3);
+  await saveLayout();
+  await expect(page.getByText('Sức chứa 5 chỗ')).toBeVisible();
   await page.getByRole('link', { name: 'Danh sách phòng' }).click();
   await page.getByRole('link', { name: 'Danh sách rạp' }).click();
   await page
@@ -67,6 +99,10 @@ test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => 
     .click();
   await page.getByRole('link', { name: 'Sơ đồ ghế Phòng 01' }).click();
   await expect(page.getByText('Sức chứa 10 chỗ')).toBeVisible();
+  await expect(page.getByText(/Sơ đồ đã khóa/)).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Chỉnh sửa sơ đồ' }),
+  ).toHaveCount(0);
   const map = page.getByRole('region', { name: 'Sơ đồ vị trí ghế' });
   await expect(map.getByText('C1-C2')).toBeVisible();
   await expect(map.getByText('Ghế đôi')).toHaveCount(2);

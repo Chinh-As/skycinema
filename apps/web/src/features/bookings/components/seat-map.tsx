@@ -113,7 +113,7 @@ export function SeatMap({
                 <div
                   role="group"
                   aria-label={`Hàng ${row}`}
-                  className="flex items-center justify-center gap-1.5 sm:gap-2"
+                  className="grid auto-cols-[minmax(50px,max-content)] grid-rows-1 items-center gap-1.5 sm:gap-2"
                 >
                   {rowSeats.map((seat) => {
                     const isSelected =
@@ -123,8 +123,6 @@ export function SeatMap({
                     const isUnavailable = isSold || isHeldByOther;
                     const isCouple = seat.type === 'couple';
                     const isVip = seat.type === 'vip';
-                    const aisleGapClass =
-                      !isCouple && seat.col === 5 ? 'mr-3 sm:mr-5' : '';
 
                     const stateClasses = isSelected
                       ? 'border-primary bg-primary text-primary-foreground'
@@ -137,8 +135,8 @@ export function SeatMap({
                             : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
 
                     const sizeClasses = isCouple
-                      ? 'min-h-11 w-[112px] px-2'
-                      : 'min-h-11 w-[50px] px-1';
+                      ? 'min-h-11 min-w-[112px] px-2'
+                      : 'min-h-11 min-w-[50px] px-1';
 
                     const accessibleLabel = `Ghế ${seat.code}, ${seatTypeLabel(
                       seat.type,
@@ -150,6 +148,7 @@ export function SeatMap({
                     return (
                       <button
                         key={seat.id}
+                        style={{ gridColumnStart: seat.col, gridRow: 1 }}
                         type="button"
                         disabled={disabled || isUnavailable}
                         aria-pressed={isSelected}
@@ -158,7 +157,6 @@ export function SeatMap({
                         className={cn(
                           'inline-flex shrink-0 items-center justify-center gap-1 rounded-t-xl rounded-b-control border text-sm font-semibold tabular-nums motion-safe:transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] disabled:opacity-95',
                           sizeClasses,
-                          aisleGapClass,
                           stateClasses,
                         )}
                       >

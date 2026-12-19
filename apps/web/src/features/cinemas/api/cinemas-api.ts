@@ -8,6 +8,7 @@ import {
   type Cinema,
   type CinemaRoom,
   type CinemaRoomSeats,
+  type SaveRoomSeats,
   type CreateCinema,
   type CreateCinemaRoom,
 } from '@skycinema/contracts';
@@ -30,6 +31,11 @@ export type CinemaAdminApi = {
     roomId?: string,
   ): Promise<CinemaRoom>;
   getSeats(cinemaId: string, roomId: string): Promise<CinemaRoomSeats>;
+  saveSeats(
+    cinemaId: string,
+    roomId: string,
+    input: SaveRoomSeats,
+  ): Promise<CinemaRoomSeats>;
 };
 
 export class CinemaAdminError extends Error {
@@ -118,6 +124,15 @@ export function createCoreCinemaApi(token: string): CinemaAdminApi {
           roomPath(cinemaId, id),
           cinemaRoomResponseSchema,
           id ? 'PATCH' : 'POST',
+          input,
+        )
+      ).data,
+    saveSeats: async (cinemaId, id, input) =>
+      (
+        await request(
+          roomPath(cinemaId, id) + '/seats',
+          cinemaRoomSeatsResponseSchema,
+          'PUT',
           input,
         )
       ).data,
