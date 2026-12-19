@@ -12,6 +12,7 @@ import {
   type MovieListQuery,
   type MovieUpdate,
 } from '@skycinema/contracts';
+import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
 import {
   escapeLike,
   MovieError,
@@ -118,7 +119,9 @@ function whereShowing(
       'r.is_active': true,
       'c.is_active': true,
     })
-    .andWhere('s.starts_at', '>', db.fn.now())
+    .whereRaw("s.starts_at > now() + ? * interval '1 millisecond'", [
+      ONLINE_SALES_CUTOFF_MS,
+    ])
     .whereNotExists(unpricedSeats(db));
   if (cinemaId) showtimes.andWhere('r.cinema_id', cinemaId);
   if (date) showtimes.andWhereRaw(`${local}::date = ?::date`, [date]);

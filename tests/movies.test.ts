@@ -350,10 +350,11 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
       roomId: string,
       movieId: string,
       format: string,
-      startsAt: string,
+      startsAt: string | Date,
     ) {
       const id = randomUUID();
-      const start = new Date(`${startsAt}:00+07:00`);
+      const start =
+        startsAt instanceof Date ? startsAt : new Date(`${startsAt}:00+07:00`);
       await database('showtimes').insert({
         id,
         room_id: roomId,
@@ -505,6 +506,63 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
       } finally {
         await database('price_rules').insert(removed);
       }
+    });
+
+    it('keeps only movies that can still be booked online', async () => {
+      const soonCinemaId = randomUUID();
+      await database('cinemas').insert({
+        id: soonCinemaId,
+        code: 'SOON-CINEMA',
+        name: 'Rạp sắp chiếu',
+        address: 'Địa chỉ kiểm thử',
+      });
+      const now = Date.now();
+      for (const [minutes, movieId] of [
+        [16, movie(2)],
+        [15, movie(3)],
+        [14, movie(4)],
+      ] as const) {
+        const roomId = randomUUID();
+        await database('rooms').insert({
+          id: roomId,
+          cinema_id: soonCinemaId,
+          code: `SOON-${minutes}`,
+          name: `Phòng ${minutes}`,
+        });
+        await database('seats').insert({
+          room_id: roomId,
+          code: 'A1',
+          row_label: 'A',
+          column_number: 1,
+          seat_type: 'standard',
+        });
+        await addShowtime(
+          roomId,
+          movieId,
+          '2D',
+          new Date(now + minutes * 60_000),
+        );
+      }
+
+      expect(await movieIds({ cinemaId: soonCinemaId })).toEqual([movie(2)]);
+      const schedule = scheduleListSchema.parse(
+        (
+          await request(app)
+            .get('/api/v1/showtimes')
+            .query({ cinemaId: soonCinemaId })
+            .expect(200)
+        ).body,
+      );
+      expect(
+        schedule.data.map(({ movieId, onlineBookingClosed }) => [
+          movieId,
+          onlineBookingClosed,
+        ]),
+      ).toEqual([
+        [movie(4), true],
+        [movie(3), true],
+        [movie(2), false],
+      ]);
     });
   });
 });
