@@ -88,7 +88,15 @@ Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoản
 
 ## Dữ liệu và kiểm thử
 
-- Seed `008_cinema_network.cjs` thêm Hải Châu và Cầu Giấy, mỗi rạp 2 phòng, mỗi phòng 48 chỗ. Seed tạo tối đa 24 suất cho ba ngày tiếp theo tính theo giờ Việt Nam. Chạy lại để bổ sung ngày mới. Các suất trùng lịch được bỏ qua, giữ nguyên giá đã sửa và UUID của suất đã tạo.
+- Seed `008_cinema_network.cjs` của Việt tạo rạp, phòng, ghế và combo. Mỗi phòng có 44 mục ghế, tương ứng 48 chỗ. Lịch mẫu của seed này có 2 suất lúc 10:00 và 19:30 mỗi ngày trong 3 ngày tới.
+- Khi tích hợp mô-đun phim, seed `009_shared_showtimes_demo.cjs` của An chạy sau `008`, chỉ thêm suất và giá vào các phòng có sẵn. Bốn khung giờ bổ sung là 08:00, 14:00, 17:15 và 22:15. Phòng 501 thuộc rạp Nguyễn Trãi do seed `004` tạo.
+- Chạy `npm run db:seed -w @skycinema/core` ở thư mục gốc. Nếu UUID hoặc mã đã thuộc rạp hay phòng khác, `008` báo lỗi và hoàn tác giao dịch của chính nó. Với CSDL đã chạy seed Thủ Đức cũ, dùng CSDL thử nghiệm mới hoặc đối chiếu dữ liệu trước khi chuyển đổi. Không đổi UUID của các bản ghi đã có đặt chỗ.
+
+| Đuôi UUID rạp | Mã rạp | Tên rạp            | Phòng 01 / 02 | SOLO / DUO (đ)  |
+| ------------- | ------ | ------------------ | ------------- | --------------- |
+| 402           | SKY-DN | SkyCinema Hải Châu | 502 / 503     | 60.000 / 90.000 |
+| 403           | SKY-HN | SkyCinema Cầu Giấy | 504 / 505     | 65.000 / 95.000 |
+
 - [Kết quả đo HTTP và EXPLAIN ANALYZE](../../../../../docs/cinemas-performance.md).
 
 - Migration `202612160001_cinema_combos.cjs` tạo bảng combos. Seed `007_combos.cjs` cung cấp SOLO và DUO của rạp mẫu, giữ nguyên chỉnh sửa khi chạy lại.

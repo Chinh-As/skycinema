@@ -4,12 +4,18 @@ const venues = [
   {
     id: uuid(402),
     code: 'SKY-DN',
+    rooms: [502, 503],
+    solo: 60000,
+    duo: 90000,
     name: 'SkyCinema Hải Châu',
     address: 'Hải Châu, Đà Nẵng',
   },
   {
     id: uuid(403),
     code: 'SKY-HN',
+    rooms: [504, 505],
+    solo: 65000,
+    duo: 95000,
     name: 'SkyCinema Cầu Giấy',
     address: 'Cầu Giấy, Hà Nội',
   },
@@ -35,16 +41,32 @@ function layout(room_id) {
 exports.seed = async function (knex) {
   const localNow = Date.now() + 7 * 3600000;
   await knex.transaction(async (trx) => {
-    await trx('cinemas').insert(venues).onConflict().ignore();
+    await trx('cinemas')
+      .insert(
+        venues.map(({ id, code, name, address }) => ({
+          id,
+          code,
+          name,
+          address,
+        })),
+      )
+      .onConflict()
+      .ignore();
     const films = await trx('movies')
       .whereIn('id', [uuid(301), uuid(302), uuid(303)])
       .where({ status: 'active' })
       .orderBy('id');
     for (const [i, venue] of venues.entries()) {
-      if (
-        !(await trx('cinemas').where({ id: venue.id, is_active: true }).first())
-      )
-        continue;
+      // A reused UUID alone must never bind a combo or screening to another cinema.
+      const cinema = await trx('cinemas')
+        .where({ id: venue.id, code: venue.code })
+        .forShare()
+        .first('is_active');
+      if (!cinema)
+        throw new Error(
+          `Cinema seed conflict: expected ${venue.code} at ${venue.id}`,
+        );
+      if (!cinema.is_active) continue;
       await trx('combos')
         .insert([
           {
@@ -52,38 +74,42 @@ exports.seed = async function (knex) {
             code: 'SOLO',
             name: 'Combo một người',
             description: '1 bắp và 1 nước',
-            price_vnd: 60000 + i * 5000,
+            price_vnd: venue.solo,
           },
           {
             cinema_id: venue.id,
             code: 'DUO',
             name: 'Combo hai người',
             description: '1 bắp lớn và 2 nước',
-            price_vnd: 90000 + i * 5000,
+            price_vnd: venue.duo,
           },
         ])
         .onConflict()
         .ignore();
-      for (const j of [0, 1]) {
-        const number = 502 + 2 * i + j;
+      for (const [j, number] of venue.rooms.entries()) {
         const room_id = uuid(number);
+        const code = 'ROOM-0' + (j + 1);
         const inserted = await trx('rooms')
           .insert({
             id: room_id,
             cinema_id: venue.id,
-            code: 'ROOM-0' + (j + 1),
+            code,
             name: 'Phòng 0' + (j + 1),
           })
           .onConflict()
           .ignore()
           .returning('id');
-        if (inserted.length) await trx('seats').insert(layout(room_id));
         const room = await trx('rooms')
-          .where({ id: room_id, cinema_id: venue.id, is_active: true })
+          .where({ id: room_id, cinema_id: venue.id, code })
           .forUpdate()
-          .first();
+          .first('is_active');
+        if (!room)
+          throw new Error(
+            `Room seed conflict: expected ${venue.code}/${code} at ${room_id}`,
+          );
+        if (inserted.length) await trx('seats').insert(layout(room_id));
         if (
-          !room ||
+          !room.is_active ||
           !films.length ||
           !(await trx('seats').where({ room_id }).first())
         )
