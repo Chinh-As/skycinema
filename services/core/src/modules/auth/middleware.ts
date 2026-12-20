@@ -2,7 +2,6 @@ import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import type { UserRole } from '@skycinema/contracts';
 import { env } from '../../config';
 import { verifyAccessToken } from './jwt';
-import './types';
 
 function sendAuthError(
   req: Request,
@@ -22,7 +21,33 @@ function extractBearerToken(headerValue: string | undefined): string | null {
     return null;
   }
   const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
-  return match ? match[1].trim() : null;
+  return match?.[1] ? match[1].trim() : null;
+}
+
+/**
+ * Verifies the access token and attaches its claims to the request.
+ */
+async function resolveLiveAuth(
+  req: Request,
+  res: Response,
+  token: string,
+): Promise<boolean> {
+  let claims;
+  try {
+    claims = await verifyAccessToken(token);
+  } catch {
+    sendAuthError(
+      req,
+      res,
+      401,
+      'UNAUTHORIZED',
+      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
+    );
+    return false;
+  }
+
+  req.auth = claims;
+  return true;
 }
 
 /**
@@ -40,16 +65,11 @@ export const requireAuth: RequestHandler = async (
   }
 
   try {
-    req.auth = await verifyAccessToken(token);
-    next();
-  } catch {
-    sendAuthError(
-      req,
-      res,
-      401,
-      'UNAUTHORIZED',
-      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
-    );
+    if (await resolveLiveAuth(req, res, token)) {
+      next();
+    }
+  } catch (err) {
+    next(err);
   }
 };
 
@@ -80,16 +100,11 @@ export const optionalAuth: RequestHandler = async (
   }
 
   try {
-    req.auth = await verifyAccessToken(token);
-    next();
-  } catch {
-    sendAuthError(
-      req,
-      res,
-      401,
-      'UNAUTHORIZED',
-      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
-    );
+    if (await resolveLiveAuth(req, res, token)) {
+      next();
+    }
+  } catch (err) {
+    next(err);
   }
 };
 

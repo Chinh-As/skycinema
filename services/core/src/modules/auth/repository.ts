@@ -328,6 +328,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
             email_verified_at: input.emailVerifiedAt ?? null,
           })
           .returning('*');
+        if (!inserted) throw new Error('User insert returned no row');
         return mapRowToRecord(inserted, []);
       } catch (error) {
         if (isPgUniqueViolation(error)) {
@@ -363,6 +364,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
           ip_address: input.ipAddress,
         })
         .returning('*');
+      if (!inserted) throw new Error('Refresh token insert returned no row');
       return mapRefreshTokenRow(inserted);
     },
 
@@ -388,6 +390,8 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
               ip_address: newToken.ipAddress,
             })
             .returning('*');
+          if (!inserted)
+            throw new Error('Refresh token insert returned no row');
 
           const updatedCount = await trx('refresh_tokens')
             .where({ id: oldTokenId })
@@ -451,6 +455,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
           expires_at: input.expiresAt,
         })
         .returning('*');
+      if (!inserted) throw new Error('Action token insert returned no row');
       return mapActionTokenRow(inserted);
     },
 
@@ -677,6 +682,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
               email_verified_at: input.emailVerifiedAt ?? null,
             })
             .returning('*');
+          if (!inserted) throw new Error('User insert returned no row');
 
           const uniqueCinemaIds = [...new Set(input.cinemaIds)];
           if (uniqueCinemaIds.length > 0) {
