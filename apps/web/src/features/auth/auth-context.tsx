@@ -9,7 +9,12 @@ import {
   type ReactNode,
 } from 'react';
 import type { AuthSessionResponse, AuthUser } from '@skycinema/contracts';
-import { ApiError, apiRequest } from '../../lib/api';
+import {
+  ApiError,
+  apiRequest,
+  setAuthRefreshHandler,
+  setAuthTokenProvider,
+} from '../../lib/api';
 import { logoutSession, refreshSession } from './api';
 
 type AuthSession = {
@@ -22,6 +27,7 @@ type AuthContextValue = {
   accessToken: string | null;
   isAuthenticated: boolean;
   isBootstrapping: boolean;
+  isLoading: boolean;
   setSession: (session: AuthSessionResponse['data']) => void;
   updateUser: (user: AuthUser) => void;
   refreshAccessToken: () => Promise<string | null>;
@@ -101,6 +107,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    setAuthTokenProvider(() => sessionRef.current?.accessToken ?? null);
+    setAuthRefreshHandler(refreshAccessToken);
+    return () => {
+      setAuthRefreshHandler(null);
+      setAuthTokenProvider(() => null);
+    };
+  }, [refreshAccessToken]);
+
+  useEffect(() => {
     let active = true;
     void runSingleRefresh().then((data) => {
       if (!active) {
@@ -167,6 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accessToken: session?.accessToken ?? null,
       isAuthenticated: Boolean(session),
       isBootstrapping,
+      isLoading: isBootstrapping,
       setSession,
       updateUser,
       refreshAccessToken,
