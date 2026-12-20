@@ -34,6 +34,7 @@ test('critical journeys pass WCAG 2.1 AA across 360px, 768px, and 1280px viewpor
   page,
 }) => {
   test.setTimeout(90_000);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const res = await page.request.get('/api/v1/showtimes?page=1&pageSize=20');
   expect(res.status()).toBe(200);
   const firstShowtime = scheduleListSchema
@@ -52,7 +53,7 @@ test('critical journeys pass WCAG 2.1 AA across 360px, 768px, and 1280px viewpor
     { path: '/', label: 'home' },
     { path: `/movies/${firstShowtime!.movieId}`, label: 'movie-detail' },
     { path: `/showtimes/${firstShowtime!.id}/seats`, label: 'seat-map' },
-    { path: '/checkout', label: 'checkout' },
+    { path: '/checkout/demo-booking-02', label: 'checkout' },
     { path: '/admin', label: 'admin-dashboard' },
   ];
 
