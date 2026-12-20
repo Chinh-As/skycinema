@@ -176,6 +176,7 @@ export const bookingDetailDataSchema = z.object({
   expiredAtIso: z.string().datetime({ offset: true }).nullable(),
   serverNowIso: z.string().datetime({ offset: true }),
   createdAtIso: z.string().datetime({ offset: true }),
+  canSimulatePayment: z.boolean().optional(),
   paymentTransactionRef: z.string().nullable(),
   customer: z.object({
     name: z.string().nullable(),

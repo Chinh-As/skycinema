@@ -1,3 +1,4 @@
+import { BoardingPassQrGraphic } from './boarding-pass-qr';
 import { Plane, ShieldAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -55,61 +56,6 @@ function normalizeAgeRating(rating: string): AgeRating {
   return (AGE_RATINGS as readonly string[]).includes(rating)
     ? (rating as AgeRating)
     : 'P';
-}
-
-function BoardingPassQrGraphic({ payload }: { payload: string }) {
-  return (
-    <div className="mx-auto flex w-fit flex-col items-center rounded-panel border border-border bg-card p-3.5 shadow-panel">
-      <svg
-        width="160"
-        height="160"
-        viewBox="0 0 160 160"
-        role="img"
-        aria-label={`Mã QR vé điện tử ${payload}`}
-        className="text-foreground"
-      >
-        <rect width="160" height="160" fill="var(--card)" />
-        <rect x="12" y="12" width="40" height="40" fill="currentColor" />
-        <rect x="18" y="18" width="28" height="28" fill="var(--card)" />
-        <rect x="24" y="24" width="16" height="16" fill="currentColor" />
-
-        <rect x="108" y="12" width="40" height="40" fill="currentColor" />
-        <rect x="114" y="18" width="28" height="28" fill="var(--card)" />
-        <rect x="120" y="24" width="16" height="16" fill="currentColor" />
-
-        <rect x="12" y="108" width="40" height="40" fill="currentColor" />
-        <rect x="18" y="114" width="28" height="28" fill="var(--card)" />
-        <rect x="24" y="120" width="16" height="16" fill="currentColor" />
-
-        <rect x="64" y="16" width="8" height="8" fill="currentColor" />
-        <rect x="80" y="16" width="16" height="8" fill="currentColor" />
-        <rect x="64" y="32" width="16" height="8" fill="currentColor" />
-        <rect x="88" y="32" width="8" height="8" fill="currentColor" />
-        <rect x="64" y="48" width="8" height="16" fill="currentColor" />
-        <rect x="80" y="48" width="16" height="8" fill="currentColor" />
-
-        <rect x="16" y="64" width="16" height="8" fill="currentColor" />
-        <rect x="40" y="64" width="8" height="16" fill="currentColor" />
-        <rect x="64" y="64" width="24" height="24" fill="var(--highlight)" />
-        <rect x="70" y="70" width="12" height="12" fill="var(--card)" />
-        <rect x="96" y="64" width="16" height="8" fill="currentColor" />
-        <rect x="128" y="64" width="16" height="16" fill="currentColor" />
-
-        <rect x="16" y="88" width="16" height="8" fill="currentColor" />
-        <rect x="56" y="96" width="8" height="16" fill="currentColor" />
-        <rect x="72" y="96" width="16" height="8" fill="currentColor" />
-        <rect x="104" y="88" width="16" height="16" fill="currentColor" />
-        <rect x="132" y="96" width="12" height="12" fill="currentColor" />
-
-        <rect x="64" y="120" width="16" height="8" fill="currentColor" />
-        <rect x="88" y="112" width="8" height="24" fill="currentColor" />
-        <rect x="108" y="120" width="24" height="8" fill="currentColor" />
-        <rect x="64" y="136" width="16" height="12" fill="currentColor" />
-        <rect x="104" y="136" width="16" height="12" fill="currentColor" />
-        <rect x="132" y="132" width="16" height="16" fill="currentColor" />
-      </svg>
-    </div>
-  );
 }
 
 export function BoardingPassTicket({

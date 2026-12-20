@@ -110,6 +110,9 @@ describe('Payment PostgreSQL integration', () => {
     ).toBe('expired');
     expect((await service.create(input)).response.data.status).toBe('expired');
     expect(
+      await database('payment_webhook_events').select('event_type'),
+    ).toEqual([{ event_type: 'payment.expired' }]);
+    expect(
       (await database('payment_transactions').first()).completed_at,
     ).toBeTruthy();
   });

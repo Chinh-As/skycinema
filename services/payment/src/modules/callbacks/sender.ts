@@ -100,7 +100,7 @@ export async function sendPaymentCallback(options: {
     if (ack.data.data.bookingRef !== options.bookingRef)
       return fail('dead', 'ACK_BOOKING_MISMATCH', response.status);
     if (
-      (parsed.data.status === 'failed' && ack.data.data.refundRequired) ||
+      (parsed.data.status !== 'succeeded' && ack.data.data.refundRequired) ||
       (ack.data.data.outcome === 'confirmed' &&
         (ack.data.data.refundRequired ||
           ack.data.data.bookingStatus !== 'confirmed'))
@@ -108,7 +108,7 @@ export async function sendPaymentCallback(options: {
       return fail('dead', 'ACK_INCONSISTENT', response.status);
     const outcome = ack.data.data.outcome;
     if (
-      (parsed.data.status === 'failed' && outcome === 'confirmed') ||
+      (parsed.data.status !== 'succeeded' && outcome === 'confirmed') ||
       (['late_payment_refund_required', 'amount_mismatch'].includes(outcome) &&
         !ack.data.data.refundRequired)
     )

@@ -64,13 +64,13 @@ curl.exe http://localhost:3002/api/v1/payments/transactions/THAY_TRANSACTION_UUI
 - Tiền là integer VND từ 1 tới 2.147.483.647. Core là nguồn tiền, hạn và bookingRef tin cậy sau khi xác thực; không để browser tự tạo giao dịch.
 - checkoutUrl dùng /payments?bookingRef=<bookingCode>, chỉ là URL điều hướng, không cấp quyền đọc/thay đổi giao dịch. Trang tuần 1 là preview với mã SKY-DEMO-0001, chưa đọc booking thật từ Core.
 - Duplicate cùng request sau hạn trả giao dịch cũ với status expired, không tự tạo mới/gia hạn. Đổi hạn/số tiền/description với cùng key trả 409. Một giao dịch mới cho cùng booking cần Core quyết định key mới và quy tắc retry.
-- GET hoặc replay cập nhật pending hết hạn thành expired. Chưa có background expiry worker; hàng không được đọc có thể còn pending trong CSDL tới lần kiểm tra tiếp theo. Không dùng hàng này làm bằng chứng ghế còn giữ bên Core.
+- GET hoặc replay cập nhật pending hết hạn thành expired. Khi PAYMENT_CALLBACK_ENABLED=true, worker xử lý cả giao dịch quá hạn dù khách đóng trang. Không dùng hàng này làm bằng chứng ghế còn giữ bên Core.
 
 ## Migration, seed, kiểm thử
 
 Migration/seed tự chạy lúc khởi động container. Khi chạy Node, tạo .env của Payment từ mẫu, dùng DB localhost:5542 và lệnh db:migrate/db:seed trong workspace @skycinema/payment.
 
-Seed không gửi callback, không hoàn tiền, không gọi Core. Dữ liệu đã có được giữ nguyên. Bảng refund chỉ chuẩn bị cấu trúc; event được tạo atomic khi simulation ghi succeeded/failed. Chưa tạo event khi giao dịch hết hạn vì callback Thái hiện chỉ nhận succeeded/failed.
+Seed không gửi callback, không hoàn tiền, không gọi Core. Dữ liệu đã có được giữ nguyên. Bảng refund chỉ chuẩn bị cấu trúc; event được tạo atomic khi simulation ghi succeeded/failed. Khi quá hạn, worker, thao tác đọc hoặc mô phỏng muộn chuyển giao dịch sang expired và tạo một sự kiện payment.expired trong cùng transaction. Worker gửi lại cùng mã sự kiện nếu cần.
 
 ```cmd
 npm test
@@ -95,3 +95,9 @@ Test bao gồm schema/auth, concurrent duplicate, key conflict, deadline, ràng 
 - Service token Ed25519 theo đề vẫn thuộc bước bảo mật tích hợp; shared secret + callback HMAC hiện chưa thay thế đầy đủ yêu cầu đó.
 
 Xem [bàn giao và demo tuần 1](../../docs/week-1-chinh.md), [giao diện mẫu](../../apps/web/src/features/payments/README.md) và [callback demo](CALLBACK_DEMO.md).
+
+## Thử thanh toán từ trang đặt vé
+
+Trong môi trường demo, cấu hình PAYMENT_SIMULATION_ENABLED=true và PAYMENT_CALLBACK_ENABLED=true cho cả Core và Payment. Dùng cùng PAYMENT_SERVICE_SECRET giữa hai dịch vụ và một PAYMENT_CALLBACK_SECRET riêng cho HMAC. Khởi động lại hai dịch vụ sau khi đổi cấu hình. Tắt mô phỏng khi dùng cổng thanh toán thực.
+
+Chủ đơn chọn kết quả trên trang thanh toán. Core nhận POST /api/v1/bookings/:bookingId/payments/:paymentTransactionId/simulate với JSON {"status":"succeeded"} hoặc {"status":"failed"}. Phản hồi 202 cho biết Payment đã ghi nhận yêu cầu. Chỉ khi Core xác nhận đơn qua callback, web mới hiển thị vé. Khi giao dịch thất bại, quay lại chi tiết đơn để thử lại trong hạn giữ ghế.

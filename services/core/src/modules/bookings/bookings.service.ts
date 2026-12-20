@@ -500,7 +500,14 @@ export class BookingsService {
       showtime.cinemaId,
       context,
     );
-    return toBookingDetailData(record, showtime, visibility);
+    return {
+      ...toBookingDetailData(record, showtime, visibility),
+      canSimulatePayment:
+        this.simulationEnabled() &&
+        this.isDirectBookingOwner(record, context) &&
+        record.status === 'pending_payment' &&
+        !!record.paymentTransactionRef,
+    };
   }
 
   async lookupGuestBooking(
@@ -542,10 +549,40 @@ export class BookingsService {
     };
   }
 
-  async createPaymentTransaction(
+  private simulationEnabled() {
+    return (
+      env.PAYMENT_SIMULATION_ENABLED === 'true' &&
+      env.PAYMENT_CALLBACK_ENABLED === 'true'
+    );
+  }
+  async simulatePayment(
+    id: string,
+    txId: string,
+    status: 'succeeded' | 'failed',
+    context: BookingRequestContext,
+  ) {
+    if (
+      !this.simulationEnabled() ||
+      !this.paymentServiceClient.simulateTransaction
+    )
+      throw new BookingsError(
+        404,
+        'PAYMENT_NOT_FOUND',
+        'Chức năng mô phỏng đang tắt.',
+      );
+    const record = await this.requirePayableBooking(id, context);
+    if (record.paymentTransactionRef !== txId)
+      throw new BookingsError(
+        404,
+        'PAYMENT_NOT_FOUND',
+        'Không tìm thấy giao dịch hiện tại.',
+      );
+    await this.paymentServiceClient.simulateTransaction(txId, status);
+  }
+  private async requirePayableBooking(
     idOrCode: string,
     context: BookingRequestContext,
-  ): Promise<{ fresh: boolean; response: PaymentTransactionResponse }> {
+  ) {
     if (!context.auth && !context.guestSessionHash) {
       throw new BookingsError(
         401,
@@ -587,6 +624,13 @@ export class BookingsService {
       );
     }
 
+    return record;
+  }
+  async createPaymentTransaction(
+    idOrCode: string,
+    context: BookingRequestContext,
+  ): Promise<{ fresh: boolean; response: PaymentTransactionResponse }> {
+    const record = await this.requirePayableBooking(idOrCode, context);
     let existingStatus: string | null = null;
     if (record.paymentTransactionRef) {
       const existingTx = await this.paymentServiceClient.getTransaction(

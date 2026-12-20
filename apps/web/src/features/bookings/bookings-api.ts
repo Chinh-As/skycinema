@@ -441,3 +441,28 @@ export async function fetchShowtimeAudience(
     .filter((b) => b.showtimeId === showtimeId && b.status === 'confirmed')
     .map(cloneBooking);
 }
+
+export async function simulateBookingPayment(
+  bookingId: string,
+  transactionId: string,
+  status: 'succeeded' | 'failed',
+  accessToken: string | null,
+) {
+  const response = await fetch(
+    API_BASE +
+      '/bookings/' +
+      encodeURIComponent(bookingId) +
+      '/payments/' +
+      encodeURIComponent(transactionId) +
+      '/simulate',
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildHeaders(accessToken, {
+        'Content-Type': 'application/json',
+      }),
+      body: JSON.stringify({ status }),
+    },
+  );
+  if (!response.ok) throw await parseBookingsHttpError(response);
+}
