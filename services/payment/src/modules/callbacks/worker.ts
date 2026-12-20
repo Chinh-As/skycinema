@@ -1,3 +1,4 @@
+import { expirePending } from './outcome';
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { sendPaymentCallback, type DeliveryResult } from './sender';
@@ -10,6 +11,7 @@ export function createCallbackWorker(options: {
   url: string;
   secret: string;
   timeoutMs: number;
+  maxAttempts?: number;
   now?: () => Date;
   fetchImpl?: typeof fetch;
 }) {
@@ -20,8 +22,13 @@ export function createCallbackWorker(options: {
     async processNext() {
       const at = now();
       const event = await database.transaction(async (trx) => {
+        await expirePending(trx, at, options.maxAttempts ?? 5);
         const row = await trx('payment_webhook_events')
-          .whereIn('event_type', ['payment.succeeded', 'payment.failed'])
+          .whereIn('event_type', [
+            'payment.succeeded',
+            'payment.failed',
+            'payment.expired',
+          ])
           .andWhere((q) => {
             q.where((sub) =>
               sub

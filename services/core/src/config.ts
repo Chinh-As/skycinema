@@ -23,6 +23,8 @@ const rawEnv = z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
     CINEMAS_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_SIMULATION_ENABLED: z.enum(['true', 'false']).default('false'),
+    PAYMENT_CALLBACK_ENABLED: z.enum(['true', 'false']).default('false'),
     PAYMENT_API_BASE_URL: optionalNonEmptyUrl,
     PAYMENT_SERVICE_SECRET: z
       .string()

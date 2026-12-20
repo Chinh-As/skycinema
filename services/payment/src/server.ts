@@ -15,6 +15,7 @@ const worker =
           url: env.PAYMENT_CALLBACK_URL,
           secret: env.PAYMENT_CALLBACK_SECRET,
           timeoutMs: env.PAYMENT_CALLBACK_TIMEOUT_MS,
+          maxAttempts: env.PAYMENT_CALLBACK_MAX_ATTEMPTS,
         }),
         env.PAYMENT_CALLBACK_POLL_MS,
         () =>
