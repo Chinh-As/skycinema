@@ -137,6 +137,14 @@ export class BookingPaymentService {
       );
     }
 
+    if (!context.auth && !context.guestSessionHash) {
+      throw new BookingsError(
+        401,
+        'UNAUTHORIZED',
+        'Vui lòng đăng nhập hoặc dùng phiên đặt chỗ gốc để thanh toán.',
+      );
+    }
+
     const record = await this.repository.findBookingByIdOrCode(idOrCode);
     if (!record) {
       throw new BookingsError(

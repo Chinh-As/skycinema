@@ -1,5 +1,4 @@
 import type { Knex } from 'knex';
-import swaggerUi from 'swagger-ui-express';
 import {
   createBaseApp,
   createRedisRateLimitStore,
@@ -133,10 +132,6 @@ export function createAppWithLifecycle({
       });
     }
   });
-  app.get('/openapi.json', (_req, res) => {
-    res.json(openapi);
-  });
-  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
   const resolvedEmailDispatcher =
     authEmailDispatcher ?? createAuthEmailDispatcher();
