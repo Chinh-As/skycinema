@@ -1,0 +1,444 @@
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  cinemaRoomSeatsResponseSchema,
+  cinemaShowtimeLayoutResponseSchema,
+  errorSchema,
+} from '@skycinema/contracts';
+import {
+  databaseUrl,
+  demoCinemaId,
+  demoRoomId,
+  demoRoomPath,
+  layoutPath,
+  setupCinemasTestEnv,
+} from './cinemas-test-env';
+
+describe.skipIf(!databaseUrl)(
+  'Cinemas booking layouts & network seed with PostgreSQL',
+  () => {
+    let env: Awaited<ReturnType<typeof setupCinemasTestEnv>>;
+    let database: typeof env.database;
+    let app: typeof env.app;
+    let call: typeof env.call;
+    let createCinema: typeof env.createCinema;
+
+    beforeAll(async () => {
+      env = await setupCinemasTestEnv();
+      ({ database, app, call, createCinema } = env);
+    }, 20_000);
+
+    afterAll(async () => {
+      await env?.teardown();
+    });
+
+    describe('canonical showtime seat layout for bookings', () => {
+      const seededShowtime = '00000000-0000-4000-8000-000000000704';
+      const movieId = '00000000-0000-4000-8000-000000000301';
+
+      beforeAll(async () => {
+        await database.seed.run({ specific: '006_showtimes_booking_demo.cjs' });
+      });
+
+      async function getLayout() {
+        const response = await request(app)
+          .get(layoutPath(seededShowtime))
+          .expect(200);
+        return cinemaShowtimeLayoutResponseSchema.parse(response.body).data;
+      }
+
+      async function expectNoLayout(showtimeId: string) {
+        const response = await request(app)
+          .get(layoutPath(showtimeId))
+          .expect(404);
+        expect(errorSchema.parse(response.body).error.code).toBe(
+          'SHOWTIME_NOT_FOUND',
+        );
+      }
+
+      it('returns the booking payload without an admin token, using the physical seat UUIDs', async () => {
+        const data = await getLayout();
+        expect(data).toMatchObject({
+          showtimeId: seededShowtime,
+          movieId,
+          movieTitle: 'Mùa Hoa Đá',
+          cinemaId: demoCinemaId,
+          formatLabel: '2D',
+          rows: ['A', 'B', 'C'],
+        });
+        expect(Date.parse(data.startsAtIso)).toBeGreaterThan(Date.now());
+
+        const { data: room } = cinemaRoomSeatsResponseSchema.parse(
+          (await call('get', `${demoRoomPath}/seats`).expect(200)).body,
+        );
+        expect(data.seats).toMatchObject(room.seats);
+        const couple = room.seats.find((seat) => seat.type === 'couple');
+        expect(couple).toBeDefined();
+        expect(data.seats.find((seat) => seat.id === couple?.id)).toMatchObject(
+          {
+            pairId: couple?.id,
+            seatCount: 2,
+            priceVnd: 210_000,
+          },
+        );
+      });
+
+      it('prices only active combos at the booked cinema and snapshots the price', async () => {
+        const guest = request.agent(app);
+        const { seats } = await getLayout();
+        const held = await guest
+          .post('/api/v1/showtimes/' + seededShowtime + '/holds')
+          .send({ seatIds: [seats[0].id] })
+          .expect(201);
+        const other = await createCinema('OTHER-COMBO');
+        const [foreign, disabled, local] = await database('combos')
+          .insert(
+            [other.id, demoCinemaId, demoCinemaId].map((cinema_id, i) => ({
+              cinema_id,
+              code: 'ORDER-' + i,
+              name: 'Combo ' + i,
+              price_vnd: 60000,
+              is_active: i !== 1,
+            })),
+          )
+          .returning('id');
+        function order(comboId: string, quantity = 1) {
+          return guest.post('/api/v1/bookings').send({
+            holdId: held.body.data.holdId,
+            customerName: 'Nguyễn An',
+            customerEmail: 'an@example.com',
+            customerPhone: '0901234567',
+            combos: [
+              { comboId, quantity },
+              { comboId, quantity: 1 },
+            ],
+          });
+        }
+        for (const id of ['combo-solo', foreign.id, disabled.id, randomUUID()])
+          await order(id).expect(400);
+        await order(local.id, 10).expect(400);
+        await database('combos')
+          .where({ id: local.id })
+          .update({ price_vnd: 65000 });
+        const created = await order(local.id).expect(201);
+        expect(created.body.data).toMatchObject({
+          totalVnd: seats[0].priceVnd + 130000,
+          combos: [{ quantity: 2, unitPriceVnd: 65000 }],
+        });
+        await database('combos')
+          .where({ id: local.id })
+          .update({ price_vnd: 90000 });
+        const saved = await guest
+          .get('/api/v1/bookings/' + created.body.data.id)
+          .expect(200);
+        expect(saved.body.data.combosSubtotalVnd).toBe(130000);
+      });
+
+      it('preserves edited showtime prices on repeated seed runs', async () => {
+        const price = { showtime_id: seededShowtime, seat_type: 'vip' };
+        await database('price_rules')
+          .where(price)
+          .update({ price_vnd: 97_000 });
+        await database.seed.run({ specific: '006_showtimes_booking_demo.cjs' });
+        const data = await getLayout();
+        expect(data.seats.find((seat) => seat.type === 'vip')?.priceVnd).toBe(
+          97_000,
+        );
+      });
+
+      it('keeps completed, past and unknown showtimes out of the booking feed', async () => {
+        const [pastShowtime] = await database('showtimes')
+          .insert({
+            room_id: demoRoomId,
+            movie_id: movieId,
+            format: '2D',
+            status: 'on_sale',
+            starts_at: '2026-11-05T10:00:00+07:00',
+            ends_at: '2026-11-05T12:00:00+07:00',
+          })
+          .returning('id');
+        const prices = await database('price_rules')
+          .where({ showtime_id: seededShowtime })
+          .select('seat_type', 'price_vnd');
+        await database('price_rules').insert(
+          prices.map((price) => ({ ...price, showtime_id: pastShowtime.id })),
+        );
+        await expectNoLayout('00000000-0000-4000-8000-000000000701');
+        await expectNoLayout(pastShowtime.id);
+        await expectNoLayout(randomUUID());
+      });
+
+      it('hides an inactive cinema and shows the layout when it reopens', async () => {
+        const cinema = database('cinemas').where({ id: demoCinemaId });
+        await cinema.clone().update({ is_active: false });
+        try {
+          await expectNoLayout(seededShowtime);
+        } finally {
+          await cinema.update({ is_active: true });
+        }
+        await getLayout();
+      });
+
+      it('requires configured prices for all offered seat types', async () => {
+        await database('price_rules')
+          .where({ showtime_id: seededShowtime, seat_type: 'couple' })
+          .del();
+        await expectNoLayout(seededShowtime);
+      });
+    });
+
+    const networkSeed = '008_cinema_network.cjs';
+    const networkId = (n: number) =>
+      '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+
+    it('rejects a reused cinema UUID before adding combos or screenings', async () => {
+      const trx = await database.transaction();
+      try {
+        await trx('cinemas').insert({
+          id: networkId(402),
+          code: 'DEMO-THU-DUC',
+          name: 'Other cinema',
+          address: 'Test',
+        });
+        await expect(trx.seed.run({ specific: networkSeed })).rejects.toThrow(
+          /Cinema seed conflict.*SKY-DN/,
+        );
+        expect(
+          await trx('combos').where({ cinema_id: networkId(402) }),
+        ).toHaveLength(0);
+        expect(
+          await trx('rooms').where({ cinema_id: networkId(402) }),
+        ).toHaveLength(0);
+      } finally {
+        await trx.rollback();
+      }
+    });
+
+    it('rolls back the network seed when a room belongs to a different cinema', async () => {
+      const trx = await database.transaction();
+      try {
+        await trx('rooms').insert({
+          id: networkId(504),
+          cinema_id: demoCinemaId,
+          code: 'OTHER-504',
+          name: 'Other room',
+        });
+        await expect(trx.seed.run({ specific: networkSeed })).rejects.toThrow(
+          /Room seed conflict.*SKY-HN/,
+        );
+        expect(
+          await trx('cinemas').whereIn('id', [networkId(402), networkId(403)]),
+        ).toHaveLength(0);
+        expect(
+          await trx('showtimes').whereIn('room_id', [
+            networkId(502),
+            networkId(504),
+          ]),
+        ).toHaveLength(0);
+      } finally {
+        await trx.rollback();
+      }
+    });
+
+    it('seeds three upcoming days across two additional cinemas without replacing edited prices', async () => {
+      const run = () => database.seed.run({ specific: networkSeed });
+      const rooms = database('rooms')
+        .whereIn('cinema_id', [
+          '00000000-0000-4000-8000-000000000402',
+          '00000000-0000-4000-8000-000000000403',
+        ])
+        .select('id');
+      const schedule = database('showtimes')
+        .whereIn('room_id', rooms)
+        .orderBy('id');
+      await run();
+      const first = await schedule.clone();
+      expect(first).toHaveLength(24);
+      for (const [cinema, code, roomIds, solo, duo] of [
+        [402, 'SKY-DN', [502, 503], 60000, 90000],
+        [403, 'SKY-HN', [504, 505], 65000, 95000],
+      ] as const) {
+        const cinema_id = networkId(cinema);
+        expect(
+          await database('cinemas').where({ id: cinema_id }).first('code'),
+        ).toEqual({ code });
+        expect(
+          await database('rooms')
+            .where({ cinema_id })
+            .orderBy('id')
+            .pluck('id'),
+        ).toEqual(roomIds.map(networkId));
+        expect(
+          await database('combos')
+            .where({ cinema_id })
+            .orderBy('code')
+            .select('code', 'price_vnd'),
+        ).toEqual([
+          { code: 'DUO', price_vnd: duo },
+          { code: 'SOLO', price_vnd: solo },
+        ]);
+        for (const room of roomIds)
+          expect(
+            first.filter((s) => s.room_id === networkId(room)),
+          ).toHaveLength(6);
+      }
+      expect(new Set(first.map((s) => s.room_id)).size).toBe(4);
+      expect(new Set(first.map((s) => s.format)).size).toBe(3);
+      expect(
+        first.every(
+          (s) => s.capacity_at_sale === 48 && s.starts_at > new Date(),
+        ),
+      ).toBe(true);
+      const price = database('price_rules').where({
+        showtime_id: first[0].id,
+        seat_type: 'vip',
+      });
+      await price.clone().update({ price_vnd: 123000 });
+      await run();
+      expect(await schedule.clone()).toEqual(first);
+      expect((await price.first()).price_vnd).toBe(123000);
+      const result = await request(app)
+        .get(layoutPath(first[0].id))
+        .expect(200);
+      expect(result.body.data.seats).toHaveLength(44);
+      expect(result.body.data.seats[4]).toMatchObject({ code: 'A5', col: 6 });
+    });
+
+    it('keeps each screening, price sheet and combo at the right cinema across full seed runs', async () => {
+      const trx = await database.transaction();
+      try {
+        const [files] = await trx.seed.run();
+        // The movie seed is supplied by the movies PR and runs after the cinema network.
+        const shared = files.some((file) =>
+          file.endsWith('009_shared_showtimes_demo.cjs'),
+        );
+        const tomorrow = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+        }).format(Date.now() + 86400000);
+        const start = new Date(tomorrow + 'T00:00:00+07:00');
+        const schedule = () =>
+          trx('showtimes as s')
+            .join('rooms as r', 'r.id', 's.room_id')
+            .whereIn('r.id', [502, 503, 504, 505].map(networkId))
+            .where('s.starts_at', '>=', start)
+            .where('s.starts_at', '<', new Date(start.getTime() + 86400000))
+            .orderBy(['r.id', 's.starts_at'])
+            .select(
+              's.id',
+              's.room_id',
+              'r.cinema_id',
+              trx.raw(
+                "to_char(s.starts_at at time zone 'Asia/Ho_Chi_Minh', 'HH24:MI') as slot",
+              ),
+            );
+        const rows = await schedule();
+        for (const room of [502, 503, 504, 505]) {
+          const screenings = rows.filter(
+            (row) => row.room_id === networkId(room),
+          );
+          expect(screenings.map((row) => row.slot)).toEqual(
+            shared
+              ? ['08:00', '10:00', '14:00', '17:15', '19:30', '22:15']
+              : ['10:00', '19:30'],
+          );
+          expect(
+            screenings.every(
+              (row) => row.cinema_id === networkId(room < 504 ? 402 : 403),
+            ),
+          ).toBe(true);
+        }
+        const prices = await trx('price_rules').whereIn(
+          'showtime_id',
+          rows.map((row) => row.id),
+        );
+        expect(prices).toHaveLength(rows.length * 3);
+        const combos = () =>
+          trx('combos')
+            .whereIn('cinema_id', [networkId(402), networkId(403)])
+            .orderBy('id')
+            .select('id', 'cinema_id', 'code', 'price_vnd');
+        const solo = { cinema_id: networkId(402), code: 'SOLO' };
+        await trx('combos').where(solo).update({ price_vnd: 62000 });
+        const before = await combos();
+        expect(before).toHaveLength(4);
+        await trx.seed.run();
+        expect(await schedule()).toEqual(rows);
+        expect(await combos()).toEqual(before);
+      } finally {
+        await trx.rollback();
+      }
+    });
+
+    it('books a seat and local combo from the filtered IMAX schedule', async () => {
+      await database.seed.run({ specific: networkSeed });
+      const date = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+      }).format(Date.now() + 86400000);
+      const guest = request.agent(app);
+      const shows = await guest
+        .get('/api/v1/showtimes')
+        .query({
+          date,
+          format: 'IMAX',
+          fromTime: '19:30',
+          toTime: '20:00',
+        })
+        .expect(200);
+      expect(shows.body.data.length).toBeGreaterThan(0);
+      const [show] = shows.body.data;
+      const haiChau = networkId(402);
+      const cauGiay = networkId(403);
+      const { cinemaId } = show;
+      expect([haiChau, cauGiay]).toContain(cinemaId);
+      const soloPrice = cinemaId === haiChau ? 60000 : 65000;
+      expect(new Date(show.startsAtIso)).toEqual(
+        new Date(date + 'T19:30:00+07:00'),
+      );
+      const layout = await guest.get(layoutPath(show.id)).expect(200);
+      expect(layout.body.data.cinemaId).toBe(cinemaId);
+      expect(layout.body.data.seats).toHaveLength(44);
+      const seat = layout.body.data.seats[0];
+      expect(seat).toMatchObject({ code: 'A1', priceVnd: 110000 });
+      const seats = await guest
+        .get('/api/v1/showtimes/' + show.id + '/seats')
+        .expect(200);
+      expect(seats.body.data.seats).toContainEqual(
+        expect.objectContaining({ id: seat.id, priceVnd: 110000 }),
+      );
+      const feed = await guest
+        .get('/api/v1/combos')
+        .query({ cinemaId })
+        .expect(200);
+      expect(feed.body.data).toHaveLength(2);
+      const solo = feed.body.data.find(
+        (item: { code: string }) => item.code === 'SOLO',
+      );
+      expect(solo).toMatchObject({ cinemaId, priceVnd: soloPrice });
+      const held = await guest
+        .post('/api/v1/showtimes/' + show.id + '/holds')
+        .send({ seatIds: [seat.id] })
+        .expect(201);
+      const foreign = await database('combos')
+        .where({
+          cinema_id: cinemaId === haiChau ? cauGiay : haiChau,
+          code: 'SOLO',
+        })
+        .first('id');
+      const order = (comboId: string) =>
+        guest.post('/api/v1/bookings').send({
+          holdId: held.body.data.holdId,
+          customerName: 'Nguyễn An',
+          customerEmail: 'an@example.com',
+          customerPhone: '0901234567',
+          combos: [{ comboId, quantity: 1 }],
+        });
+      await order(foreign.id).expect(400);
+      const booking = await order(solo.id).expect(201);
+      expect(booking.body.data).toMatchObject({
+        totalVnd: 110000 + soloPrice,
+        combosSubtotalVnd: soloPrice,
+      });
+    });
+  },
+);
