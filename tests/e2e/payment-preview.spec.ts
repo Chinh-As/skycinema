@@ -5,8 +5,12 @@ test('payment preview confirms without API calls and persists a sample result', 
 }) => {
   const paymentRequests: string[] = [];
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname.startsWith('/api/'))
-      paymentRequests.push(request.url());
+    const { pathname } = new URL(request.url());
+    const isAllowedAuthRefresh =
+      request.method() === 'POST' && pathname === '/api/v1/auth/refresh';
+    if (pathname.startsWith('/api/') && !isAllowedAuthRefresh) {
+      paymentRequests.push(`${request.method()} ${request.url()}`);
+    }
   });
   await page.goto('/payments?bookingRef=SKY-DEMO-0001');
   await expect(page.getByText('Bản xem trước · Dữ liệu mẫu')).toBeVisible();

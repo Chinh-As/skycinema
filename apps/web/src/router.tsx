@@ -94,6 +94,39 @@ export const routes: RouteObject[] = [
         }),
       },
       {
+        path: 'verify-email',
+        handle: { title: 'Xác thực email' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/verify-email-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'forgot-password',
+        handle: { title: 'Quên mật khẩu' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/auth/pages/forgot-password-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'reset-password',
+        handle: { title: 'Đặt lại mật khẩu' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/reset-password-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'profile',
+        handle: { title: 'Hồ sơ cá nhân' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/profile-page'))
+            .default,
+        }),
+      },
+      {
         path: 'showtimes/:showtimeId/seats',
         handle: { title: 'Chọn ghế' } satisfies RouteHandle,
         lazy: async () => ({
@@ -183,6 +216,14 @@ export const routes: RouteObject[] = [
     }),
     errorElement: <ErrorPage />,
     children: [
+      {
+        path: 'users',
+        handle: { title: 'Người dùng' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/auth/pages/admin-users-page'))
+            .default,
+        }),
+      },
       {
         path: 'movies',
         handle: { title: 'Phim' } satisfies RouteHandle,
