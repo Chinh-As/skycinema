@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { reapExpiredHoldsAndBookings } from '../services/core/src/modules/bookings/hold-reaper-worker';
+import {
+  SeatEventBus,
+  type SeatDeltaEvent,
+} from '../services/core/src/modules/bookings/seat-stream';
 import request from 'supertest';
 import {
   afterAll,
@@ -871,6 +876,57 @@ describe.skipIf(!shouldRunPgSuite)(
         })
         .count<{ count: string }[]>('* as count');
       expect(Number(a2StillActive[0].count)).toBe(1);
+    });
+
+    it('T053: reaps overdue seat holds and emits seat_events deltas via SeatEventBus', async () => {
+      const bus = new SeatEventBus();
+      const received: SeatDeltaEvent[] = [];
+      const unsub = bus.subscribe(pgTestShowtimeId, (ev) => received.push(ev));
+      const holdId = randomUUID();
+      const createdAt = new Date(Date.now() - 10 * 60_000);
+      const expiresAt = new Date(Date.now() - 5 * 60_000);
+
+      try {
+        await pgDb('seat_holds').insert({
+          id: holdId,
+          showtime_id: pgTestShowtimeId,
+          holder_type: 'guest',
+          guest_session_hash: `reaper-${holdId}`,
+          status: 'active',
+          created_at: createdAt,
+          expires_at: expiresAt,
+        });
+        await pgDb('seat_hold_items').insert({
+          id: randomUUID(),
+          hold_id: holdId,
+          showtime_id: pgTestShowtimeId,
+          seat_id: 'seat-reap-1',
+          seat_code: 'R1',
+          seat_type: 'standard',
+          seat_count: 1,
+          unit_price_vnd: 75_000,
+          is_active: true,
+        });
+
+        const reaped = await reapExpiredHoldsAndBookings({
+          database: pgDb,
+          seatEventBus: bus,
+        });
+        expect(reaped.expiredHolds).toBeGreaterThanOrEqual(1);
+
+        const row = await pgDb('seat_holds').where({ id: holdId }).first();
+        expect(row.status).toBe('expired');
+        expect(
+          received.some((e) =>
+            e.changedSeats.some(
+              (s) => s.seatId === 'seat-reap-1' && s.status === 'available',
+            ),
+          ),
+        ).toBe(true);
+      } finally {
+        unsub();
+        await pgDb('seat_holds').where({ id: holdId }).del();
+      }
     });
   },
 );
