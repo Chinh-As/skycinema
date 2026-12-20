@@ -19,8 +19,10 @@ import { Select } from '@/components/ui/select';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { Table } from '@/components/ui/table';
 import { formatDate, formatTime } from '@/lib/format';
-import { DEMO_SHOWTIME_OPTIONS } from '@/mocks/bookings';
-import { fetchShowtimeAudience } from '../bookings-api';
+import {
+  fetchShowtimeAudience,
+  loadPreviewShowtimeOptions,
+} from '../bookings-api';
 import { buildAdminAudienceSummary } from '../bookings-logic';
 
 export default function AdminAudiencePage() {
@@ -36,6 +38,12 @@ export default function AdminAudiencePage() {
     queryKey: ['admin-showtime-audience', showtimeId],
     queryFn: () => fetchShowtimeAudience(showtimeId),
   });
+  const showtimeOptionsQuery = useQuery({
+    queryKey: ['preview-showtime-options'],
+    queryFn: loadPreviewShowtimeOptions,
+    staleTime: Infinity,
+  });
+  const showtimeOptions = showtimeOptionsQuery.data ?? [];
 
   const summary = useMemo(() => {
     if (!audienceQuery.data) return null;
@@ -101,7 +109,7 @@ export default function AdminAudiencePage() {
   }
 
   const isKnownShowtime =
-    DEMO_SHOWTIME_OPTIONS.some((opt) => opt.showtimeId === showtimeId) ||
+    showtimeOptions.some((opt) => opt.showtimeId === showtimeId) ||
     summary !== null;
 
   if (!isKnownShowtime) {
@@ -160,13 +168,13 @@ export default function AdminAudiencePage() {
                   navigate(`/admin/showtimes/${e.target.value}/audience`)
                 }
               >
-                {DEMO_SHOWTIME_OPTIONS.filter(
-                  (opt) => opt.showtimeId !== 'demo-showtime-closed',
-                ).map((opt) => (
-                  <option key={opt.showtimeId} value={opt.showtimeId}>
-                    {opt.label} · {opt.roomName}
-                  </option>
-                ))}
+                {showtimeOptions
+                  .filter((opt) => opt.showtimeId !== 'demo-showtime-closed')
+                  .map((opt) => (
+                    <option key={opt.showtimeId} value={opt.showtimeId}>
+                      {opt.label} · {opt.roomName}
+                    </option>
+                  ))}
               </Select>
             )}
           </Field>
