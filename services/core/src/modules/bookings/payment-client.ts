@@ -3,6 +3,7 @@ import {
   paymentTransactionResponseSchema,
   type PaymentRefundRequest,
   type PaymentRefundResponse,
+  paymentCompletionResponseSchema,
   type PaymentTransactionRequest,
   type PaymentTransactionResponse,
 } from '@skycinema/contracts';
@@ -14,6 +15,10 @@ export interface CreatePaymentTransactionResult {
 }
 
 export interface PaymentServiceClient {
+  simulateTransaction?(
+    id: string,
+    status: 'succeeded' | 'failed',
+  ): Promise<void>;
   createTransaction(
     input: PaymentTransactionRequest,
   ): Promise<CreatePaymentTransactionResult>;
@@ -168,6 +173,51 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
     };
   }
 
+  async simulateTransaction(id: string, status: 'succeeded' | 'failed') {
+    this.assertConfigured();
+    try {
+      const response = await this.fetchFn(
+        this.baseUrl +
+          '/api/v1/payments/transactions/' +
+          encodeURIComponent(id) +
+          '/simulate',
+        {
+          method: 'POST',
+          redirect: 'error',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Service-Secret': this.secret,
+          },
+          body: JSON.stringify({ status }),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        },
+      );
+      if (response.status === 409)
+        throw new BookingsError(
+          409,
+          'BOOKING_NOT_PAYABLE',
+          'Giao dịch đã kết thúc.',
+        );
+      if (response.ok) {
+        const result = paymentCompletionResponseSchema.safeParse(
+          await response.json(),
+        );
+        if (
+          result.success &&
+          result.data.data.paymentTransactionId === id &&
+          result.data.data.status === status
+        )
+          return;
+      }
+    } catch (error) {
+      if (error instanceof BookingsError) throw error;
+    }
+    throw new BookingsError(
+      502,
+      'PAYMENT_SERVICE_ERROR',
+      'Chưa nhận được kết quả từ Payment. Hãy kiểm tra lại trạng thái đơn.',
+    );
+  }
   async getTransaction(
     paymentTransactionId: string,
     requestId?: string,

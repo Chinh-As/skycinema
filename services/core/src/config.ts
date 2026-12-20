@@ -58,6 +58,8 @@ const envSchema = z
     METRICS_TOKEN: optionalSecret('METRICS_TOKEN'),
     CINEMAS_API_BASE_URL: optionalNonEmptyUrl,
     PAYMENT_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_SIMULATION_ENABLED: optionalBooleanFlag,
+    PAYMENT_CALLBACK_ENABLED: optionalBooleanFlag,
     PAYMENT_SERVICE_SECRET: optionalSecret('PAYMENT_SERVICE_SECRET'),
     NOTIFICATION_API_BASE_URL: optionalNonEmptyUrl,
     NOTIFICATION_SERVICE_SECRET: optionalSecret('NOTIFICATION_SERVICE_SECRET'),
@@ -80,6 +82,15 @@ const envSchema = z
       .default(7 * 24 * 60 * 60),
     EMAIL_VERIFICATION_REQUIRED: optionalBooleanFlag,
     APP_PUBLIC_URL: z.string().url().default('http://localhost:5173'),
+    EMAIL_VERIFY_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
+    PASSWORD_RESET_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(1800),
+    APP_BASE_URL: z.string().url().default('http://localhost:5173'),
+    NOTIFICATION_API_URL: optionalNonEmptyUrl,
+    NOTIFICATION_SERVICE_TOKEN: optionalSecret('NOTIFICATION_SERVICE_TOKEN'),
   })
   .superRefine((val, ctx) => {
     if (val.DB_POOL_MAX < val.DB_POOL_MIN) {

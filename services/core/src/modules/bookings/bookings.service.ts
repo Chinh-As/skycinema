@@ -134,6 +134,15 @@ export class BookingsService {
     return this.payments.createPaymentTransaction(idOrCode, context);
   }
 
+  simulatePayment(
+    id: string,
+    txId: string,
+    status: 'succeeded' | 'failed',
+    context: BookingRequestContext,
+  ): Promise<void> {
+    return this.payments.simulatePayment(id, txId, status, context);
+  }
+
   getPaymentTransaction(
     idOrCode: string,
     paymentTransactionId: string,

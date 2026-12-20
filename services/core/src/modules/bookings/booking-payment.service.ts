@@ -6,6 +6,7 @@ import {
   type PaymentRefundResponse,
   type PaymentTransactionResponse,
 } from '@skycinema/contracts';
+import { env } from '../../config';
 import { verifyPaymentCallbackSignature } from '@skycinema/contracts/payment-signature';
 import {
   isDirectBookingOwner,
@@ -116,6 +117,56 @@ export class BookingPaymentService {
       created.response.data.paymentTransactionId,
     );
     return created;
+  }
+
+  async simulatePayment(
+    idOrCode: string,
+    paymentTransactionId: string,
+    status: 'succeeded' | 'failed',
+    context: BookingRequestContext,
+  ): Promise<void> {
+    if (
+      env.PAYMENT_SIMULATION_ENABLED !== 'true' ||
+      env.PAYMENT_CALLBACK_ENABLED !== 'true' ||
+      !this.paymentServiceClient.simulateTransaction
+    ) {
+      throw new BookingsError(
+        404,
+        'PAYMENT_NOT_FOUND',
+        'Chức năng mô phỏng đang tắt.',
+      );
+    }
+
+    const record = await this.repository.findBookingByIdOrCode(idOrCode);
+    if (!record) {
+      throw new BookingsError(
+        404,
+        'BOOKING_NOT_FOUND',
+        `Không tìm thấy đơn đặt chỗ "${idOrCode}".`,
+      );
+    }
+    if (!isDirectBookingOwner(record, context)) {
+      throw new BookingsError(
+        403,
+        'FORBIDDEN',
+        'Bạn không có quyền khởi tạo giao dịch thanh toán cho đơn đặt chỗ này.',
+      );
+    }
+    if (
+      record.status !== 'pending_payment' ||
+      record.paymentTransactionRef !== paymentTransactionId
+    ) {
+      throw new BookingsError(
+        404,
+        'PAYMENT_NOT_FOUND',
+        'Không tìm thấy giao dịch hiện tại.',
+      );
+    }
+
+    await this.paymentServiceClient.simulateTransaction(
+      paymentTransactionId,
+      status,
+    );
   }
 
   async getPaymentTransaction(

@@ -6,6 +6,8 @@ import {
 import { z } from 'zod';
 import {
   healthSchema,
+  authEmailRequestSchema,
+  authEmailResponseSchema,
   demoEmailRequestSchema,
   demoEmailResponseSchema,
 } from '@skycinema/contracts';
@@ -35,6 +37,39 @@ registry.registerComponent('securitySchemes', 'DemoApiKey', {
   type: 'apiKey',
   in: 'header',
   name: 'X-API-Key',
+});
+registry.registerComponent('securitySchemes', 'ServiceToken', {
+  type: 'apiKey',
+  in: 'header',
+  name: 'X-Service-Token',
+});
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/internal/auth-emails',
+  summary:
+    'Send internal auth verification or password-reset email from Core service',
+  security: [{ ServiceToken: [] }],
+  request: {
+    headers: z.object({ 'Idempotency-Key': z.string().min(8).max(128) }),
+    body: {
+      content: { 'application/json': { schema: authEmailRequestSchema } },
+    },
+  },
+  responses: {
+    201: {
+      description: 'SMTP accepted auth email',
+      content: { 'application/json': { schema: authEmailResponseSchema } },
+    },
+    200: {
+      description: 'Idempotent replay for existing request',
+      content: { 'application/json': { schema: authEmailResponseSchema } },
+    },
+    400: { description: 'Invalid input or missing Idempotency-Key' },
+    401: { description: 'Missing or invalid X-Service-Token' },
+    409: { description: 'Idempotency key conflicts with another payload' },
+    502: { description: 'SMTP send failed; includes job status' },
+    503: { description: 'Internal auth email service not configured' },
+  },
 });
 registry.registerPath({
   method: 'post',

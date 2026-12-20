@@ -50,6 +50,7 @@ export function createAppWithLifecycle() {
       service: createPaymentService({
         database: db,
         frontendUrl: env.PAYMENT_FRONTEND_URL,
+        maxAttempts: env.PAYMENT_CALLBACK_MAX_ATTEMPTS,
       }),
     }),
   );

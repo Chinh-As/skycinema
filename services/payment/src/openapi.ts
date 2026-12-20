@@ -83,7 +83,8 @@ registry.registerPath({
   request: { params: z.object({ id: z.string().uuid() }) },
   responses: {
     200: {
-      description: 'Transaction state',
+      description:
+        'Transaction state. An overdue pending payment expires atomically with its payment.expired event.',
       content: {
         'application/json': { schema: paymentTransactionResponseSchema },
       },

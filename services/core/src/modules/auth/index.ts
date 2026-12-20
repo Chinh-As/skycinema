@@ -1,31 +1,42 @@
-export { createAuthRouter, REFRESH_COOKIE_NAME } from './router';
-export { type AuthServiceOptions } from './service';
+export {
+  createAdminUsersRouter,
+  createAuthRouter,
+  createUsersRouter,
+  REFRESH_COOKIE_NAME,
+} from './router';
+export {
+  createAuthEmailDispatcher,
+  EmailDeliveryError,
+  type AuthEmailDispatcher,
+  type AuthEmailDispatcherOptions,
+  type PasswordResetEmailPayload,
+  type VerificationEmailPayload,
+} from './email-dispatcher';
 export {
   createKnexAuthRepository,
   DuplicateEmailError,
   toAuthUser,
+  type AdminCreateUserInput,
+  type AdminListUsersFilter,
+  type AdminUpdateUserInput,
   type AuthRepository,
   type CreateActionTokenInput,
   type CreateRefreshTokenInput,
   type CreateUserInput,
-  type RotateRefreshTokenResult,
-  type UpdateProfileInput,
 } from './repository';
 export {
+  requireAllowedOrigin,
   requireAuth,
   optionalAuth,
   requireRole,
   requireCinemaScope,
 } from './middleware';
 export { signAccessToken, verifyAccessToken } from './jwt';
+export { generateOpaqueToken, hashOpaqueToken } from './tokens';
 export type {
+  ActionTokenPurpose,
+  ActionTokenRecord,
   AuthenticatedUser,
-  LiveAuthResolver,
-  LiveAuthState,
-  NotificationOutboxInsert,
-  OutboxTemplateKey,
   RefreshTokenRecord,
-  UserActionTokenPurpose,
-  UserActionTokenRecord,
   UserRecord,
 } from './types';

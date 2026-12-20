@@ -195,7 +195,7 @@ export default function AdminUsersPage() {
                           userId: u.id,
                           payload: {
                             status: u.status === 'locked' ? 'active' : 'locked',
-                            reason:
+                            lockedReason:
                               u.status === 'locked'
                                 ? null
                                 : 'Khóa bởi quản trị viên',

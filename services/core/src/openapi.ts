@@ -11,6 +11,7 @@ import {
   paymentCallbackPayloadSchema,
   paymentTransactionRequestSchema,
   paymentTransactionResponseSchema,
+  paymentSimulationRequestSchema,
 } from '@skycinema/contracts';
 import { registerAuthOpenApi } from './modules/auth/openapi';
 import { registerBookingsOpenApi } from './modules/bookings/bookings.openapi';
@@ -78,6 +79,33 @@ registry.registerComponent('securitySchemes', 'paymentHmac', {
     'Chữ ký HMAC-SHA256 trên rawBody kèm header X-Payment-Timestamp (±300s)',
 });
 
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/bookings/{bookingId}/payments/{paymentTransactionId}/simulate',
+  summary: 'Chủ đơn mô phỏng thanh toán khi bật chế độ thử nghiệm',
+  request: {
+    params: z.object({
+      bookingId: z.string(),
+      paymentTransactionId: z.string(),
+    }),
+    body: {
+      required: true,
+      content: {
+        'application/json': { schema: paymentSimulationRequestSchema },
+      },
+    },
+  },
+  responses: {
+    202: { description: 'Chờ callback xác nhận đơn' },
+    400: { description: 'Sai dữ liệu' },
+    401: { description: 'Thiếu phiên' },
+    403: { description: 'Không phải chủ đơn' },
+    404: { description: 'Đã tắt hoặc sai giao dịch' },
+    409: { description: 'Đơn không còn hiệu lực' },
+    502: { description: 'Lỗi Payment' },
+    503: { description: 'Thiếu cấu hình' },
+  },
+});
 registry.registerPath({
   method: 'get',
   path: '/api/v1/health',

@@ -112,15 +112,20 @@ export const resetPasswordRequestSchema = z.object({
 });
 export type ResetPasswordRequest = z.infer<typeof resetPasswordRequestSchema>;
 
-export const updateProfileRequestSchema = z
-  .object({
-    fullName: fullNameSchema.optional(),
-    phone: phoneSchema.nullable().optional(),
+export const resetPasswordFormSchema = resetPasswordRequestSchema
+  .extend({
+    confirmPassword: z.string().min(1, 'Vui lòng xác nhận mật khẩu mới'),
   })
-  .refine(
-    (value) => value.fullName !== undefined || value.phone !== undefined,
-    'Vui lòng nhập ít nhất một thông tin cần cập nhật',
-  );
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Mật khẩu xác nhận không khớp',
+  });
+export type ResetPasswordFormValues = z.infer<typeof resetPasswordFormSchema>;
+
+export const updateProfileRequestSchema = z.object({
+  fullName: fullNameSchema,
+  phone: phoneSchema.nullable().optional(),
+});
 export type UpdateProfileRequest = z.infer<typeof updateProfileRequestSchema>;
 
 export const changePasswordRequestSchema = z.object({
@@ -159,7 +164,7 @@ export type AdminUpdateUserRequest = z.infer<
 
 export const adminUpdateUserStatusRequestSchema = z.object({
   status: z.enum(['active', 'locked']),
-  reason: z
+  lockedReason: z
     .string()
     .trim()
     .max(255, 'Lý do khóa tối đa 255 ký tự')
@@ -170,21 +175,14 @@ export type AdminUpdateUserStatusRequest = z.infer<
   typeof adminUpdateUserStatusRequestSchema
 >;
 
-export const adminUsersQuerySchema = z
-  .object({
-    search: z.string().trim().max(120).optional(),
-    role: userRoleSchema.optional(),
-    status: userStatusSchema.optional(),
-    cinemaId: z.string().uuid().optional(),
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(100).optional(),
-    pageSize: z.coerce.number().int().min(1).max(100).optional(),
-  })
-  // `pageSize` is the documented query name; `limit` stays as an alias.
-  .transform((query) => {
-    const size = query.pageSize ?? query.limit ?? 20;
-    return { ...query, limit: size, pageSize: size };
-  });
+export const adminUsersQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  role: userRoleSchema.optional(),
+  status: userStatusSchema.optional(),
+  cinemaId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
 export type AdminUsersQuery = z.infer<typeof adminUsersQuerySchema>;
 
 export const registerResponseSchema = z.object({
@@ -225,6 +223,15 @@ export type AdminUsersListResponse = z.infer<
   typeof adminUsersListResponseSchema
 >;
 
+export const adminUserResponseSchema = z.object({
+  data: authUserSchema,
+});
+export type AdminUserResponse = z.infer<typeof adminUserResponseSchema>;
+
+export const uuidParamSchema = z.object({
+  id: z.string().uuid('Mã định danh không hợp lệ'),
+});
+
 /**
  * Ensures post-login redirects only target safe internal application paths.
  */
@@ -241,54 +248,3 @@ export function sanitizeReturnTo(value: string | null | undefined): string {
   }
   return trimmed;
 }
-
-// --- Auth lifecycle responses (contracts/api-contracts.md §2) ---
-export const refreshResponseSchema = authSessionResponseSchema;
-export type RefreshResponse = AuthSessionResponse;
-
-export const logoutResponseSchema = z.object({
-  data: z.object({ loggedOut: z.literal(true) }),
-});
-export type LogoutResponse = z.infer<typeof logoutResponseSchema>;
-
-export const logoutAllResponseSchema = z.object({
-  data: z.object({ revokedSessions: z.number().int().nonnegative() }),
-});
-export type LogoutAllResponse = z.infer<typeof logoutAllResponseSchema>;
-
-export const verifyEmailResponseSchema = z.object({
-  data: z.object({ verified: z.literal(true) }),
-});
-export type VerifyEmailResponse = z.infer<typeof verifyEmailResponseSchema>;
-
-/** Anti-enumeration acknowledgement for resend-verification / forgot-password. */
-export const acceptedResponseSchema = z.object({
-  data: z.object({ accepted: z.literal(true) }),
-});
-export type AcceptedResponse = z.infer<typeof acceptedResponseSchema>;
-export const resendVerificationResponseSchema = acceptedResponseSchema;
-export const forgotPasswordResponseSchema = acceptedResponseSchema;
-
-export const resetPasswordResponseSchema = z.object({
-  data: z.object({ reset: z.literal(true) }),
-});
-export type ResetPasswordResponse = z.infer<typeof resetPasswordResponseSchema>;
-
-export const updateProfileResponseSchema = z.object({
-  data: z.object({ user: authUserSchema }),
-});
-export type UpdateProfileResponse = z.infer<typeof updateProfileResponseSchema>;
-
-export const changePasswordResponseSchema = z.object({
-  data: z.object({ changed: z.literal(true) }),
-});
-export type ChangePasswordResponse = z.infer<
-  typeof changePasswordResponseSchema
->;
-
-// --- Admin user management (contracts §3.1) ---
-export const adminUserRoleRequestSchema = z.object({
-  role: userRoleSchema,
-  cinemaIds: z.array(z.string().uuid()).default([]),
-});
-export type AdminUserRoleRequest = z.infer<typeof adminUserRoleRequestSchema>;

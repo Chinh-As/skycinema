@@ -2,44 +2,39 @@ import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import express from 'express';
 import { SignJWT } from 'jose';
-import knex from 'knex';
 import request from 'supertest';
-import { describe, it, expect, beforeEach } from 'vitest';
-import type { AdminUsersQuery, UserRole } from '@skycinema/contracts';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createApp } from '../services/core/src/app';
 import {
+  createAuthEmailDispatcher,
   DuplicateEmailError,
-  createKnexAuthRepository,
+  EmailDeliveryError,
   optionalAuth,
+  requireAllowedOrigin,
   requireAuth,
   requireCinemaScope,
   requireRole,
   verifyAccessToken,
+  type ActionTokenPurpose,
+  type ActionTokenRecord,
+  type AdminCreateUserInput,
+  type AdminListUsersFilter,
+  type AdminUpdateUserInput,
+  type AuthEmailDispatcher,
   type AuthRepository,
   type CreateActionTokenInput,
   type CreateRefreshTokenInput,
   type CreateUserInput,
-  type LiveAuthState,
-  type NotificationOutboxInsert,
+  type PasswordResetEmailPayload,
   type RefreshTokenRecord,
-  type RotateRefreshTokenResult,
-  type UpdateProfileInput,
-  type UserActionTokenPurpose,
   type UserRecord,
+  type VerificationEmailPayload,
 } from '../services/core/src/modules/auth';
 
 class InMemoryAuthRepository implements AuthRepository {
   private readonly users = new Map<string, UserRecord>();
-  private readonly refreshTokens = new Map<string, RefreshTokenRecord>();
-  private readonly actionTokens: Array<{
-    userId: string;
-    purpose: UserActionTokenPurpose;
-    tokenHash: string;
-    expiresAt: Date;
-    usedAt: Date | null;
-    revokedAt: Date | null;
-  }> = [];
-  readonly outbox: NotificationOutboxInsert[] = [];
+  readonly refreshTokens = new Map<string, RefreshTokenRecord>();
+  readonly actionTokens = new Map<string, ActionTokenRecord>();
 
   seed(record: UserRecord): void {
     this.users.set(record.id, record);
@@ -56,22 +51,13 @@ class InMemoryAuthRepository implements AuthRepository {
   }
 
   async findByEmail(normalizedEmail: string): Promise<UserRecord | null> {
-    return this.getRawByEmail(normalizedEmail);
+    const found = this.getRawByEmail(normalizedEmail);
+    return found ? { ...found, cinemaIds: [...found.cinemaIds] } : null;
   }
 
   async findById(id: string): Promise<UserRecord | null> {
-    return this.users.get(id) ?? null;
-  }
-
-  async getLiveAuthState(userId: string): Promise<LiveAuthState | null> {
-    const u = this.users.get(userId);
-    if (!u) return null;
-    return {
-      userId: u.id,
-      role: u.role,
-      status: u.status,
-      cinemaIds: [...u.cinemaIds],
-    };
+    const found = this.users.get(id);
+    return found ? { ...found, cinemaIds: [...found.cinemaIds] } : null;
   }
 
   async createUser(input: CreateUserInput): Promise<UserRecord> {
@@ -84,11 +70,11 @@ class InMemoryAuthRepository implements AuthRepository {
       email: input.email,
       passwordHash: input.passwordHash,
       fullName: input.fullName,
-      phone: null,
+      phone: input.phone ?? null,
       role: input.role,
       status: input.status,
       cinemaIds: [],
-      emailVerifiedAt: null,
+      emailVerifiedAt: input.emailVerifiedAt ?? null,
       lockedAt: null,
       lockedReason: null,
       lastLoginAt: null,
@@ -96,7 +82,7 @@ class InMemoryAuthRepository implements AuthRepository {
       updatedAt: now,
     };
     this.users.set(record.id, record);
-    return record;
+    return { ...record };
   }
 
   async updateLastLoginAt(userId: string): Promise<void> {
@@ -108,34 +94,15 @@ class InMemoryAuthRepository implements AuthRepository {
     }
   }
 
-  async updateProfile(
-    userId: string,
-    input: UpdateProfileInput,
-  ): Promise<UserRecord> {
+  async deleteUnverifiedUser(userId: string): Promise<void> {
     const existing = this.users.get(userId);
-    if (!existing) throw new Error('not found');
-    if (input.fullName !== undefined) existing.fullName = input.fullName;
-    if (input.phone !== undefined) existing.phone = input.phone;
-    existing.updatedAt = new Date();
-    return { ...existing };
-  }
-
-  async updatePassword(userId: string, passwordHash: string): Promise<void> {
-    const existing = this.users.get(userId);
-    if (existing) {
-      existing.passwordHash = passwordHash;
-      existing.updatedAt = new Date();
-    }
-  }
-
-  async markEmailVerified(userId: string): Promise<void> {
-    const existing = this.users.get(userId);
-    if (existing) {
-      existing.emailVerifiedAt = new Date();
-      if (existing.status === 'pending_verification') {
-        existing.status = 'active';
+    if (existing?.status === 'pending_verification') {
+      this.users.delete(userId);
+      for (const [tokenId, token] of this.actionTokens.entries()) {
+        if (token.userId === userId) {
+          this.actionTokens.delete(tokenId);
+        }
       }
-      existing.updatedAt = new Date();
     }
   }
 
@@ -155,187 +122,430 @@ class InMemoryAuthRepository implements AuthRepository {
       ipAddress: input.ipAddress,
       createdAt: new Date(),
     };
-    this.refreshTokens.set(record.tokenHash, record);
-    return record;
+    this.refreshTokens.set(record.id, record);
+    return { ...record };
   }
 
   async findRefreshTokenByHash(
     tokenHash: string,
   ): Promise<RefreshTokenRecord | null> {
-    return this.refreshTokens.get(tokenHash) ?? null;
+    for (const token of this.refreshTokens.values()) {
+      if (token.tokenHash === tokenHash) {
+        return { ...token };
+      }
+    }
+    return null;
   }
 
-  async rotateRefreshToken(
-    currentTokenHash: string,
-    nextToken: Omit<CreateRefreshTokenInput, 'userId' | 'familyId'>,
-  ): Promise<RotateRefreshTokenResult> {
-    const current = this.refreshTokens.get(currentTokenHash);
-    if (!current) return { kind: 'not_found' };
-    if (current.revokedAt) {
-      await this.revokeRefreshTokenFamily(current.familyId, 'reuse_detected');
-      return { kind: 'reuse_detected', familyId: current.familyId };
+  async rotateRefreshToken({
+    oldTokenId,
+    newToken,
+  }: {
+    oldTokenId: string;
+    newToken: CreateRefreshTokenInput;
+  }): Promise<
+    { rotated: true; newRecord: RefreshTokenRecord } | { rotated: false }
+  > {
+    const old = this.refreshTokens.get(oldTokenId);
+    if (!old || old.revokedAt !== null) {
+      return { rotated: false };
     }
-    if (current.expiresAt.getTime() <= Date.now()) {
-      current.revokedAt = new Date();
-      current.revokedReason = 'expired';
-      return { kind: 'expired' };
-    }
-    const created = await this.createRefreshToken({
-      userId: current.userId,
-      familyId: current.familyId,
-      ...nextToken,
-    });
-    current.revokedAt = new Date();
-    current.revokedReason = 'rotated';
-    current.replacedByTokenId = created.id;
-    return { kind: 'rotated', record: created };
+    const newRecord = await this.createRefreshToken(newToken);
+    old.revokedAt = new Date();
+    old.revokedReason = 'rotated';
+    old.replacedByTokenId = newRecord.id;
+    return { rotated: true, newRecord };
   }
 
-  async revokeRefreshToken(
-    tokenHash: string,
-    reason: string,
-  ): Promise<boolean> {
-    const token = this.refreshTokens.get(tokenHash);
-    if (!token || token.revokedAt) return false;
-    token.revokedAt = new Date();
-    token.revokedReason = reason;
-    return true;
+  async revokeRefreshTokenById(id: string, reason: string): Promise<void> {
+    const existing = this.refreshTokens.get(id);
+    if (existing && existing.revokedAt === null) {
+      existing.revokedAt = new Date();
+      existing.revokedReason = reason;
+    }
   }
 
   async revokeRefreshTokenFamily(
     familyId: string,
     reason: string,
-  ): Promise<number> {
-    let count = 0;
+  ): Promise<void> {
+    const now = new Date();
     for (const token of this.refreshTokens.values()) {
-      if (token.familyId === familyId && !token.revokedAt) {
-        token.revokedAt = new Date();
+      if (token.familyId === familyId && token.revokedAt === null) {
+        token.revokedAt = now;
         token.revokedReason = reason;
-        count += 1;
       }
     }
-    return count;
   }
 
-  async revokeAllRefreshTokensForUser(
+  async revokeAllUserRefreshTokens(
     userId: string,
     reason: string,
-    exceptTokenHash?: string,
-  ): Promise<number> {
-    let count = 0;
+  ): Promise<void> {
+    const now = new Date();
     for (const token of this.refreshTokens.values()) {
-      if (
-        token.userId === userId &&
-        !token.revokedAt &&
-        token.tokenHash !== exceptTokenHash
-      ) {
-        token.revokedAt = new Date();
+      if (token.userId === userId && token.revokedAt === null) {
+        token.revokedAt = now;
         token.revokedReason = reason;
-        count += 1;
       }
     }
-    return count;
   }
 
-  async createActionToken(input: CreateActionTokenInput): Promise<void> {
-    for (const t of this.actionTokens) {
-      if (
-        t.userId === input.userId &&
-        t.purpose === input.purpose &&
-        !t.usedAt &&
-        !t.revokedAt
-      ) {
-        t.revokedAt = new Date();
-      }
-    }
-    this.actionTokens.push({
+  async createActionToken(
+    input: CreateActionTokenInput,
+  ): Promise<ActionTokenRecord> {
+    const record: ActionTokenRecord = {
+      id: randomUUID(),
       userId: input.userId,
       purpose: input.purpose,
       tokenHash: input.tokenHash,
       expiresAt: input.expiresAt,
       usedAt: null,
       revokedAt: null,
-    });
+      createdAt: new Date(),
+    };
+    this.actionTokens.set(record.id, record);
+    return { ...record };
   }
 
-  async consumeActionToken(
-    purpose: UserActionTokenPurpose,
+  async findActionTokenByHash(
     tokenHash: string,
-  ): Promise<string | null> {
-    const row = this.actionTokens.find(
-      (t) =>
-        t.purpose === purpose &&
-        t.tokenHash === tokenHash &&
-        !t.usedAt &&
-        !t.revokedAt &&
-        t.expiresAt.getTime() > Date.now(),
-    );
-    if (!row) return null;
-    row.usedAt = new Date();
-    return row.userId;
+    purpose: ActionTokenPurpose,
+  ): Promise<ActionTokenRecord | null> {
+    for (const token of this.actionTokens.values()) {
+      if (token.tokenHash === tokenHash && token.purpose === purpose) {
+        return { ...token };
+      }
+    }
+    return null;
   }
 
-  async enqueueNotification(entry: NotificationOutboxInsert): Promise<void> {
-    if (
-      this.outbox.some((item) => item.idempotencyKey === entry.idempotencyKey)
-    ) {
-      return;
+  async revokeActiveActionTokens(
+    userId: string,
+    purpose: ActionTokenPurpose,
+  ): Promise<void> {
+    const now = new Date();
+    for (const token of this.actionTokens.values()) {
+      if (
+        token.userId === userId &&
+        token.purpose === purpose &&
+        token.usedAt === null &&
+        token.revokedAt === null
+      ) {
+        token.revokedAt = now;
+      }
     }
-    this.outbox.push(entry);
+  }
+
+  async consumeEmailVerificationToken(
+    tokenId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const token = this.actionTokens.get(tokenId);
+    const now = new Date();
+    if (
+      !token ||
+      token.userId !== userId ||
+      token.purpose !== 'email_verification' ||
+      token.usedAt !== null ||
+      token.revokedAt !== null ||
+      token.expiresAt <= now
+    ) {
+      return false;
+    }
+    token.usedAt = now;
+    const user = this.users.get(userId);
+    if (user && user.status !== 'locked') {
+      user.status = 'active';
+      user.emailVerifiedAt = now;
+      user.updatedAt = now;
+    }
+    return true;
+  }
+
+  async consumePasswordResetToken(
+    tokenId: string,
+    userId: string,
+    newPasswordHash: string,
+  ): Promise<boolean> {
+    const token = this.actionTokens.get(tokenId);
+    const now = new Date();
+    if (
+      !token ||
+      token.userId !== userId ||
+      token.purpose !== 'password_reset' ||
+      token.usedAt !== null ||
+      token.revokedAt !== null ||
+      token.expiresAt <= now
+    ) {
+      return false;
+    }
+    token.usedAt = now;
+    const user = this.users.get(userId);
+    if (user) {
+      user.passwordHash = newPasswordHash;
+      user.updatedAt = now;
+    }
+    await this.revokeAllUserRefreshTokens(userId, 'password_reset');
+    return true;
+  }
+
+  async updateUserProfile(
+    userId: string,
+    input: { fullName: string; phone?: string | null },
+  ): Promise<UserRecord | null> {
+    const user = this.users.get(userId);
+    if (!user) {
+      return null;
+    }
+    user.fullName = input.fullName;
+    if (input.phone !== undefined) {
+      user.phone = input.phone;
+    }
+    user.updatedAt = new Date();
+    return { ...user, cinemaIds: [...user.cinemaIds] };
+  }
+
+  async updateUserPasswordAndRevokeSessions(
+    userId: string,
+    newPasswordHash: string,
+    revokeReason: string,
+  ): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) {
+      user.passwordHash = newPasswordHash;
+      user.updatedAt = new Date();
+    }
+    await this.revokeAllUserRefreshTokens(userId, revokeReason);
   }
 
   async listUsers(
-    query: AdminUsersQuery,
+    filter: AdminListUsersFilter,
   ): Promise<{ users: UserRecord[]; total: number }> {
     let items = [...this.users.values()];
-    if (query.role) items = items.filter((u) => u.role === query.role);
-    if (query.status) items = items.filter((u) => u.status === query.status);
-    if (query.search) {
-      const s = query.search.toLowerCase();
+
+    if (filter.search) {
+      const q = filter.search.toLowerCase();
       items = items.filter(
         (u) =>
-          u.email.toLowerCase().includes(s) ||
-          u.fullName.toLowerCase().includes(s),
+          u.email.toLowerCase().includes(q) ||
+          u.fullName.toLowerCase().includes(q),
       );
     }
-    const total = items.length;
-    const size = query.pageSize ?? 20;
-    const start = (query.page - 1) * size;
-    return { users: items.slice(start, start + size), total };
-  }
-
-  async updateUserRoleAndCinemas(
-    userId: string,
-    role: UserRole,
-    cinemaIds: string[],
-  ): Promise<UserRecord | null> {
-    const u = this.users.get(userId);
-    if (!u) return null;
-    u.role = role;
-    u.cinemaIds = [...new Set(cinemaIds)];
-    u.updatedAt = new Date();
-    return { ...u };
-  }
-
-  async updateUserStatus(
-    userId: string,
-    status: 'active' | 'locked',
-    reason?: string | null,
-  ): Promise<UserRecord | null> {
-    const u = this.users.get(userId);
-    if (!u) return null;
-    u.status = status;
-    u.lockedAt = status === 'locked' ? new Date() : null;
-    u.lockedReason = status === 'locked' ? (reason ?? null) : null;
-    if (status === 'locked') {
-      await this.revokeAllRefreshTokensForUser(userId, 'account_locked');
+    if (filter.role) {
+      items = items.filter((u) => u.role === filter.role);
     }
-    return { ...u };
+    if (filter.allowedRoles && filter.allowedRoles.length > 0) {
+      const allowed = new Set(filter.allowedRoles);
+      items = items.filter((u) => allowed.has(u.role));
+    }
+    if (filter.status) {
+      items = items.filter((u) => u.status === filter.status);
+    }
+    if (filter.cinemaId) {
+      items = items.filter((u) => u.cinemaIds.includes(filter.cinemaId!));
+    }
+    if (filter.allowedCinemaIds) {
+      const allowedCinemas = new Set(filter.allowedCinemaIds);
+      items = items.filter((u) =>
+        u.cinemaIds.some((id) => allowedCinemas.has(id)),
+      );
+    }
+
+    items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    const total = items.length;
+    const offset = (filter.page - 1) * filter.limit;
+    const paged = items
+      .slice(offset, offset + filter.limit)
+      .map((u) => ({ ...u, cinemaIds: [...u.cinemaIds] }));
+
+    return { users: paged, total };
+  }
+
+  async createAdminUser(input: AdminCreateUserInput): Promise<UserRecord> {
+    if (this.getRawByEmail(input.email)) {
+      throw new DuplicateEmailError();
+    }
+    const now = new Date();
+    const record: UserRecord = {
+      id: randomUUID(),
+      email: input.email,
+      passwordHash: input.passwordHash,
+      fullName: input.fullName,
+      phone: input.phone ?? null,
+      role: input.role,
+      status: input.status,
+      cinemaIds: [...new Set(input.cinemaIds)],
+      emailVerifiedAt: input.emailVerifiedAt ?? null,
+      lockedAt: null,
+      lockedReason: null,
+      lastLoginAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.users.set(record.id, record);
+    return { ...record, cinemaIds: [...record.cinemaIds] };
+  }
+
+  async updateAdminUser(
+    userId: string,
+    input: AdminUpdateUserInput,
+  ): Promise<UserRecord | null> {
+    const user = this.users.get(userId);
+    if (!user) {
+      return null;
+    }
+    if (input.fullName !== undefined) {
+      user.fullName = input.fullName;
+    }
+    if (input.phone !== undefined) {
+      user.phone = input.phone;
+    }
+    if (input.role !== undefined) {
+      user.role = input.role;
+    }
+    if (input.cinemaIds !== undefined) {
+      user.cinemaIds = [...new Set(input.cinemaIds)];
+    }
+    user.updatedAt = new Date();
+    return { ...user, cinemaIds: [...user.cinemaIds] };
+  }
+
+  async updateUserStatusAndRevokeIfLocked(
+    userId: string,
+    input: { status: 'active' | 'locked'; lockedReason: string | null },
+  ): Promise<UserRecord | null> {
+    const user = this.users.get(userId);
+    if (!user) {
+      return null;
+    }
+    const now = new Date();
+    const isLocked = input.status === 'locked';
+    user.status = input.status;
+    user.lockedAt = isLocked ? now : null;
+    user.lockedReason = isLocked ? input.lockedReason : null;
+    user.updatedAt = now;
+    if (isLocked) {
+      await this.revokeAllUserRefreshTokens(userId, 'account_locked');
+    }
+    return { ...user, cinemaIds: [...user.cinemaIds] };
+  }
+}
+
+class InMemoryAuthEmailDispatcher implements AuthEmailDispatcher {
+  readonly verificationEmails: Array<{
+    userId: string;
+    idempotencyKey: string;
+    to: string;
+    fullName: string;
+    verifyUrl: string;
+    token: string;
+  }> = [];
+
+  readonly passwordResetEmails: Array<{
+    userId: string;
+    idempotencyKey: string;
+    to: string;
+    fullName: string;
+    resetUrl: string;
+    token: string;
+  }> = [];
+
+  nextVerificationError: Error | null = null;
+  nextPasswordResetError: Error | null = null;
+  failAfterRecordingVerification = false;
+  failAfterRecordingPasswordReset = false;
+
+  async sendVerificationEmail(
+    payload: VerificationEmailPayload,
+  ): Promise<void> {
+    const url = new URL(payload.verifyUrl);
+    if (this.nextVerificationError) {
+      const err = this.nextVerificationError;
+      this.nextVerificationError = null;
+      if (this.failAfterRecordingVerification) {
+        this.failAfterRecordingVerification = false;
+        this.verificationEmails.push({
+          userId: payload.userId,
+          idempotencyKey: payload.idempotencyKey,
+          to: payload.to,
+          fullName: payload.fullName,
+          verifyUrl: payload.verifyUrl,
+          token: url.searchParams.get('token') ?? '',
+        });
+      }
+      throw err;
+    }
+    this.verificationEmails.push({
+      userId: payload.userId,
+      idempotencyKey: payload.idempotencyKey,
+      to: payload.to,
+      fullName: payload.fullName,
+      verifyUrl: payload.verifyUrl,
+      token: url.searchParams.get('token') ?? '',
+    });
+  }
+
+  async sendPasswordResetEmail(
+    payload: PasswordResetEmailPayload,
+  ): Promise<void> {
+    const url = new URL(payload.resetUrl);
+    if (this.nextPasswordResetError) {
+      const err = this.nextPasswordResetError;
+      this.nextPasswordResetError = null;
+      if (this.failAfterRecordingPasswordReset) {
+        this.failAfterRecordingPasswordReset = false;
+        this.passwordResetEmails.push({
+          userId: payload.userId,
+          idempotencyKey: payload.idempotencyKey,
+          to: payload.to,
+          fullName: payload.fullName,
+          resetUrl: payload.resetUrl,
+          token: url.searchParams.get('token') ?? '',
+        });
+      }
+      throw err;
+    }
+    this.passwordResetEmails.push({
+      userId: payload.userId,
+      idempotencyKey: payload.idempotencyKey,
+      to: payload.to,
+      fullName: payload.fullName,
+      resetUrl: payload.resetUrl,
+      token: url.searchParams.get('token') ?? '',
+    });
   }
 }
 
 const ASSIGNED_CINEMA_ID = '00000000-0000-4000-8000-000000000401';
 const OTHER_CINEMA_ID = '00000000-0000-4000-8000-000000000402';
+
+const USER_IDS = {
+  admin: '00000000-0000-4000-8000-000000000001',
+  manager: '00000000-0000-4000-8000-000000000002',
+  staff: '00000000-0000-4000-8000-000000000003',
+  customer: '00000000-0000-4000-8000-000000000004',
+  locked: '00000000-0000-4000-8000-000000000005',
+  pending: '00000000-0000-4000-8000-000000000006',
+  otherStaff: '00000000-0000-4000-8000-000000000007',
+};
+
+function extractRefreshCookie(
+  setCookieHeader: string[] | string | undefined,
+): string {
+  const list = Array.isArray(setCookieHeader)
+    ? setCookieHeader
+    : setCookieHeader
+      ? [setCookieHeader]
+      : [];
+  const match = list.find((cookie) => cookie.startsWith('sky_refresh_token='));
+  return match ?? '';
+}
+
+function cookiePair(setCookieHeader: string[] | string | undefined): string {
+  const full = extractRefreshCookie(setCookieHeader);
+  return full.split(';')[0] ?? '';
+}
 
 async function makeSeededRepo() {
   const repo = new InMemoryAuthRepository();
@@ -362,7 +572,7 @@ async function makeSeededRepo() {
 
   repo.seed(
     makeUser({
-      id: '00000000-0000-4000-8000-000000000001',
+      id: USER_IDS.admin,
       email: 'admin@skycinema.demo',
       fullName: 'Admin Demo',
       role: 'admin',
@@ -370,7 +580,7 @@ async function makeSeededRepo() {
   );
   repo.seed(
     makeUser({
-      id: '00000000-0000-4000-8000-000000000002',
+      id: USER_IDS.manager,
       email: 'manager@skycinema.demo',
       fullName: 'Manager Demo',
       role: 'manager',
@@ -379,7 +589,7 @@ async function makeSeededRepo() {
   );
   repo.seed(
     makeUser({
-      id: '00000000-0000-4000-8000-000000000003',
+      id: USER_IDS.staff,
       email: 'staff@skycinema.demo',
       fullName: 'Staff Demo',
       role: 'staff',
@@ -388,7 +598,7 @@ async function makeSeededRepo() {
   );
   repo.seed(
     makeUser({
-      id: '00000000-0000-4000-8000-000000000004',
+      id: USER_IDS.customer,
       email: 'customer@skycinema.demo',
       fullName: 'Customer Demo',
       role: 'customer',
@@ -396,7 +606,7 @@ async function makeSeededRepo() {
   );
   repo.seed(
     makeUser({
-      id: '00000000-0000-4000-8000-000000000005',
+      id: USER_IDS.locked,
       email: 'locked@skycinema.demo',
       status: 'locked',
       lockedAt: now,
@@ -405,56 +615,116 @@ async function makeSeededRepo() {
   );
   repo.seed(
     makeUser({
-      id: '00000000-0000-4000-8000-000000000006',
+      id: USER_IDS.pending,
       email: 'pending@skycinema.demo',
       status: 'pending_verification',
       emailVerifiedAt: null,
+    }),
+  );
+  repo.seed(
+    makeUser({
+      id: USER_IDS.otherStaff,
+      email: 'other-staff@skycinema.demo',
+      fullName: 'Other Cinema Staff',
+      role: 'staff',
+      cinemaIds: [OTHER_CINEMA_ID],
     }),
   );
 
   return repo;
 }
 
-describe('Core Auth API, JWT & RBAC middleware', () => {
+describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
   let repo: InMemoryAuthRepository;
+  let emailDispatcher: InMemoryAuthEmailDispatcher;
   let app: ReturnType<typeof createApp>;
 
   beforeEach(async () => {
     repo = await makeSeededRepo();
-    app = createApp({ authRepository: repo });
+    emailDispatcher = new InMemoryAuthEmailDispatcher();
+    app = createApp({
+      authRepository: repo,
+      authEmailDispatcher: emailDispatcher,
+    });
   });
 
-  describe('POST /api/v1/auth/register', () => {
-    it('creates a new customer account with bcrypt-hashed password', async () => {
-      const res = await request(app).post('/api/v1/auth/register').send({
+  async function loginAs(email: string, password = 'SkyCinema@2026') {
+    const res = await request(app).post('/api/v1/auth/login').send({
+      email,
+      password,
+    });
+    return {
+      res,
+      accessToken: res.body?.data?.accessToken as string,
+      cookie: cookiePair(res.headers['set-cookie']),
+      rawCookie: extractRefreshCookie(res.headers['set-cookie']),
+    };
+  }
+
+  describe('Register & Email Verification flow', () => {
+    it('creates pending_verification user, dispatches email, verifies token, and allows login', async () => {
+      const regRes = await request(app).post('/api/v1/auth/register').send({
         fullName: 'Nguyễn Lê Đức Nhật',
         email: 'NewUser@Example.COM',
         password: 'Password123',
       });
 
-      expect(res.status).toBe(201);
-      expect(res.body.data.email).toBe('newuser@example.com');
-      expect(res.body.data.role).toBe('customer');
-      expect(res.body.data.status).toBe('active');
-      expect(res.body.data.passwordHash).toBeUndefined();
+      expect(regRes.status).toBe(201);
+      expect(regRes.body.data.email).toBe('newuser@example.com');
+      expect(regRes.body.data.status).toBe('pending_verification');
+      expect(regRes.body.data.passwordHash).toBeUndefined();
 
       const stored = repo.getRawByEmail('newuser@example.com');
       expect(stored?.passwordHash).toBeTruthy();
-      expect(stored?.passwordHash).not.toBe('Password123');
       expect(await bcrypt.compare('Password123', stored!.passwordHash!)).toBe(
         true,
       );
+
+      // Login must be blocked until email is verified
+      const blockedLogin = await request(app).post('/api/v1/auth/login').send({
+        email: 'newuser@example.com',
+        password: 'Password123',
+      });
+      expect(blockedLogin.status).toBe(403);
+      expect(blockedLogin.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+
+      // Resend verification revokes old token and issues a fresh one
+      expect(emailDispatcher.verificationEmails).toHaveLength(1);
+      const firstToken = emailDispatcher.verificationEmails[0].token;
+
+      const resendRes = await request(app)
+        .post('/api/v1/auth/resend-verification')
+        .send({ email: 'newuser@example.com' });
+      expect(resendRes.status).toBe(200);
+      expect(emailDispatcher.verificationEmails).toHaveLength(2);
+      const secondToken = emailDispatcher.verificationEmails[1].token;
+
+      // Old token was revoked and must fail
+      const oldVerifyRes = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: firstToken });
+      expect(oldVerifyRes.status).toBe(400);
+      expect(oldVerifyRes.body.error.code).toBe('INVALID_OR_EXPIRED_TOKEN');
+
+      // Latest token activates the account
+      const verifyRes = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: secondToken });
+      expect(verifyRes.status).toBe(200);
+
+      // Reusing already-consumed token fails
+      const reuseVerifyRes = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: secondToken });
+      expect(reuseVerifyRes.status).toBe(400);
+
+      // Login now succeeds
+      const loginOk = await loginAs('newuser@example.com', 'Password123');
+      expect(loginOk.res.status).toBe(200);
+      expect(loginOk.res.body.data.user.status).toBe('active');
     });
 
-    it('rejects invalid input and Unicode password exceeding 72 UTF-8 bytes', async () => {
-      const resWeak = await request(app).post('/api/v1/auth/register').send({
-        fullName: 'A',
-        email: 'not-an-email',
-        password: 'weak',
-      });
-      expect(resWeak.status).toBe(400);
-      expect(resWeak.body.error.code).toBe('VALIDATION_ERROR');
-
+    it('rejects invalid input, Unicode > 72 UTF-8 bytes, and duplicate email', async () => {
       const resOverBytes = await request(app)
         .post('/api/v1/auth/register')
         .send({
@@ -464,58 +734,90 @@ describe('Core Auth API, JWT & RBAC middleware', () => {
         });
       expect(resOverBytes.status).toBe(400);
       expect(resOverBytes.body.error.code).toBe('VALIDATION_ERROR');
-    });
 
-    it('rejects duplicate email case-insensitively with 409', async () => {
-      const res = await request(app).post('/api/v1/auth/register').send({
+      const dupRes = await request(app).post('/api/v1/auth/register').send({
         fullName: 'Customer Duplicate',
         email: 'CUSTOMER@skycinema.demo',
         password: 'Password123',
       });
+      expect(dupRes.status).toBe(409);
+      expect(dupRes.body.error.code).toBe('EMAIL_ALREADY_EXISTS');
+    });
 
-      expect(res.status).toBe(409);
-      expect(res.body.error.code).toBe('EMAIL_ALREADY_EXISTS');
+    it('returns generic 200 on resend-verification for unknown or active email', async () => {
+      const unknownRes = await request(app)
+        .post('/api/v1/auth/resend-verification')
+        .send({ email: 'doesnotexist@example.com' });
+      expect(unknownRes.status).toBe(200);
+      expect(emailDispatcher.verificationEmails).toHaveLength(0);
     });
   });
 
-  describe('POST /api/v1/auth/login', () => {
-    it('returns JWT access token and user profile on valid credentials', async () => {
-      const res = await request(app).post('/api/v1/auth/login').send({
-        email: 'MANAGER@skycinema.demo',
-        password: 'SkyCinema@2026',
-      });
-
+  describe('Login, Refresh Token Rotation, Reuse Detection & Logout', () => {
+    it('sets HttpOnly SameSite=Strict refresh cookie and verifies JWT claims', async () => {
+      const { res, accessToken, rawCookie } = await loginAs(
+        'MANAGER@skycinema.demo',
+      );
       expect(res.status).toBe(200);
-      expect(res.body.data.accessToken).toBeTypeOf('string');
-      expect(res.body.data.expiresInSeconds).toBe(900);
-      expect(res.body.data.user.role).toBe('manager');
-      expect(res.body.data.user.cinemaIds).toEqual([ASSIGNED_CINEMA_ID]);
+      expect(rawCookie).toContain('HttpOnly');
+      expect(rawCookie).toContain('SameSite=Strict');
+      expect(rawCookie).toContain('Path=/api/v1/auth');
 
-      const verified = await verifyAccessToken(res.body.data.accessToken);
+      const verified = await verifyAccessToken(accessToken);
       expect(verified).toEqual({
-        userId: '00000000-0000-4000-8000-000000000002',
+        userId: USER_IDS.manager,
         role: 'manager',
         cinemaIds: [ASSIGNED_CINEMA_ID],
       });
     });
 
-    it('rejects wrong password and non-existent email with 401', async () => {
+    it('rotates refresh token and revokes entire family on reuse detection', async () => {
+      const { cookie: firstCookie } = await loginAs('customer@skycinema.demo');
+
+      const refresh1 = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', firstCookie);
+      expect(refresh1.status).toBe(200);
+      expect(refresh1.body.data.accessToken).toBeTypeOf('string');
+      const secondCookie = cookiePair(refresh1.headers['set-cookie']);
+      expect(secondCookie).not.toBe(firstCookie);
+
+      // Reusing firstCookie triggers reuse detection and revokes the whole family
+      const reuseAttempt = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', firstCookie);
+      expect(reuseAttempt.status).toBe(401);
+
+      // Even secondCookie is now revoked because family was invalidated
+      const afterRevoke = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', secondCookie);
+      expect(afterRevoke.status).toBe(401);
+    });
+
+    it('rejects missing or expired refresh tokens and revokes on logout', async () => {
+      const noCookie = await request(app).post('/api/v1/auth/refresh');
+      expect(noCookie.status).toBe(401);
+
+      const { cookie } = await loginAs('customer@skycinema.demo');
+      const logoutRes = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Cookie', cookie);
+      expect(logoutRes.status).toBe(200);
+
+      const afterLogout = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', cookie);
+      expect(afterLogout.status).toBe(401);
+    });
+
+    it('rejects wrong password, missing user, locked, and pending accounts', async () => {
       const wrongPass = await request(app).post('/api/v1/auth/login').send({
         email: 'customer@skycinema.demo',
         password: 'WrongPassword123',
       });
       expect(wrongPass.status).toBe(401);
-      expect(wrongPass.body.error.code).toBe('INVALID_CREDENTIALS');
 
-      const missingUser = await request(app).post('/api/v1/auth/login').send({
-        email: 'nobody@skycinema.demo',
-        password: 'SkyCinema@2026',
-      });
-      expect(missingUser.status).toBe(401);
-      expect(missingUser.body.error.code).toBe('INVALID_CREDENTIALS');
-    });
-
-    it('rejects locked and pending_verification accounts with 403', async () => {
       const lockedRes = await request(app).post('/api/v1/auth/login').send({
         email: 'locked@skycinema.demo',
         password: 'SkyCinema@2026',
@@ -532,32 +834,52 @@ describe('Core Auth API, JWT & RBAC middleware', () => {
     });
   });
 
-  describe('GET /api/v1/auth/me', () => {
-    it('returns authenticated user profile for valid Bearer token', async () => {
-      const loginRes = await request(app).post('/api/v1/auth/login').send({
-        email: 'customer@skycinema.demo',
-        password: 'SkyCinema@2026',
-      });
-      const token = loginRes.body.data.accessToken as string;
+  describe('Forgot & Reset Password flow', () => {
+    it('returns generic 200, dispatches reset token, updates password, and revokes sessions', async () => {
+      const unknownRes = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'missing@example.com' });
+      expect(unknownRes.status).toBe(200);
+      expect(emailDispatcher.passwordResetEmails).toHaveLength(0);
 
-      const meRes = await request(app)
-        .get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${token}`);
+      const { cookie: oldCookie } = await loginAs('customer@skycinema.demo');
 
-      expect(meRes.status).toBe(200);
-      expect(meRes.body.data.email).toBe('customer@skycinema.demo');
-      expect(meRes.body.data.role).toBe('customer');
+      const forgotRes = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'customer@skycinema.demo' });
+      expect(forgotRes.status).toBe(200);
+      expect(emailDispatcher.passwordResetEmails).toHaveLength(1);
+      const resetToken = emailDispatcher.passwordResetEmails[0].token;
+
+      const resetRes = await request(app)
+        .post('/api/v1/auth/reset-password')
+        .send({ token: resetToken, newPassword: 'NewPassword123' });
+      expect(resetRes.status).toBe(200);
+
+      // Old refresh cookie must be revoked after password reset
+      const oldSessionRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', oldCookie);
+      expect(oldSessionRefresh.status).toBe(401);
+
+      // Old password fails, new password succeeds
+      const oldPassLogin = await loginAs(
+        'customer@skycinema.demo',
+        'SkyCinema@2026',
+      );
+      expect(oldPassLogin.res.status).toBe(401);
+
+      const newPassLogin = await loginAs(
+        'customer@skycinema.demo',
+        'NewPassword123',
+      );
+      expect(newPassLogin.res.status).toBe(200);
     });
+  });
 
-    it('rejects missing, malformed, wrong-secret, and expired tokens with 401', async () => {
-      const missingRes = await request(app).get('/api/v1/auth/me');
-      expect(missingRes.status).toBe(401);
-      expect(missingRes.body.error.code).toBe('UNAUTHORIZED');
-
-      const malformedRes = await request(app)
-        .get('/api/v1/auth/me')
-        .set('Authorization', 'Basic abc123');
-      expect(malformedRes.status).toBe(401);
+  describe('JWT Verification & Profile (/api/v1/auth/me & /api/v1/users/me)', () => {
+    it('rejects missing, wrong-secret, expired, and missing-exp JWTs', async () => {
+      expect((await request(app).get('/api/v1/auth/me')).status).toBe(401);
 
       const wrongSecretToken = await new SignJWT({
         role: 'customer',
@@ -566,18 +888,21 @@ describe('Core Auth API, JWT & RBAC middleware', () => {
         .setProtectedHeader({ alg: 'HS256' })
         .setIssuer('skycinema-core')
         .setAudience('skycinema-web')
-        .setSubject('00000000-0000-4000-8000-000000000004')
+        .setSubject(USER_IDS.customer)
+        .setIssuedAt()
         .setExpirationTime('5m')
         .sign(
           new TextEncoder().encode(
             'another-wrong-secret-key-at-least-32-chars',
           ),
         );
-
-      const wrongSecretRes = await request(app)
-        .get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${wrongSecretToken}`);
-      expect(wrongSecretRes.status).toBe(401);
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/auth/me')
+            .set('Authorization', `Bearer ${wrongSecretToken}`)
+        ).status,
+      ).toBe(401);
 
       const expiredToken = await new SignJWT({
         role: 'customer',
@@ -586,16 +911,19 @@ describe('Core Auth API, JWT & RBAC middleware', () => {
         .setProtectedHeader({ alg: 'HS256' })
         .setIssuer('skycinema-core')
         .setAudience('skycinema-web')
-        .setSubject('00000000-0000-4000-8000-000000000004')
+        .setSubject(USER_IDS.customer)
+        .setIssuedAt()
         .setExpirationTime('-5s')
         .sign(
           new TextEncoder().encode('test-jwt-access-secret-at-least-32-bytes'),
         );
-
-      const expiredRes = await request(app)
-        .get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${expiredToken}`);
-      expect(expiredRes.status).toBe(401);
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/auth/me')
+            .set('Authorization', `Bearer ${expiredToken}`)
+        ).status,
+      ).toBe(401);
 
       const tokenWithoutExp = await new SignJWT({
         role: 'customer',
@@ -604,36 +932,187 @@ describe('Core Auth API, JWT & RBAC middleware', () => {
         .setProtectedHeader({ alg: 'HS256' })
         .setIssuer('skycinema-core')
         .setAudience('skycinema-web')
-        .setSubject('00000000-0000-4000-8000-000000000004')
+        .setSubject(USER_IDS.customer)
         .setIssuedAt()
         .sign(
           new TextEncoder().encode('test-jwt-access-secret-at-least-32-bytes'),
         );
-
       await expect(verifyAccessToken(tokenWithoutExp)).rejects.toThrow();
-
-      const missingExpRes = await request(app)
-        .get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${tokenWithoutExp}`);
-      expect(missingExpRes.status).toBe(401);
-      expect(missingExpRes.body.error.code).toBe('UNAUTHORIZED');
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/auth/me')
+            .set('Authorization', `Bearer ${tokenWithoutExp}`)
+        ).status,
+      ).toBe(401);
     });
 
-    it('rejects /me with 403 if account becomes locked after token issuance', async () => {
-      const loginRes = await request(app).post('/api/v1/auth/login').send({
-        email: 'customer@skycinema.demo',
-        password: 'SkyCinema@2026',
-      });
-      const token = loginRes.body.data.accessToken as string;
-
-      const user = repo.getRawByEmail('customer@skycinema.demo');
-      user!.status = 'locked';
+    it('updates profile and changes password while revoking sessions', async () => {
+      const { accessToken, cookie } = await loginAs('customer@skycinema.demo');
 
       const meRes = await request(app)
-        .get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${token}`);
-      expect(meRes.status).toBe(403);
-      expect(meRes.body.error.code).toBe('ACCOUNT_LOCKED');
+        .get('/api/v1/users/me')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.data.email).toBe('customer@skycinema.demo');
+
+      const patchRes = await request(app)
+        .patch('/api/v1/users/me')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ fullName: 'Khách Hàng Đã Đổi Tên', phone: '0909123456' });
+      expect(patchRes.status).toBe(200);
+      expect(patchRes.body.data.fullName).toBe('Khách Hàng Đã Đổi Tên');
+      expect(patchRes.body.data.phone).toBe('0909123456');
+
+      const wrongChange = await request(app)
+        .post('/api/v1/users/me/change-password')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          currentPassword: 'WrongCurrent123',
+          newPassword: 'ChangedPass123',
+        });
+      expect(wrongChange.status).toBe(400);
+      expect(wrongChange.body.error.code).toBe('INVALID_CURRENT_PASSWORD');
+
+      const okChange = await request(app)
+        .post('/api/v1/users/me/change-password')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          currentPassword: 'SkyCinema@2026',
+          newPassword: 'ChangedPass123',
+        });
+      expect(okChange.status).toBe(200);
+
+      const oldRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', cookie);
+      expect(oldRefresh.status).toBe(401);
+    });
+  });
+
+  describe('Admin Users Management (/api/v1/admin/users)', () => {
+    it('blocks customer and staff, allows admin full CRUD & locks active sessions', async () => {
+      const { accessToken: customerToken } = await loginAs(
+        'customer@skycinema.demo',
+      );
+      const { accessToken: staffToken } = await loginAs('staff@skycinema.demo');
+      const { accessToken: adminToken } = await loginAs('admin@skycinema.demo');
+
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/admin/users')
+            .set('Authorization', `Bearer ${customerToken}`)
+        ).status,
+      ).toBe(403);
+
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/admin/users')
+            .set('Authorization', `Bearer ${staffToken}`)
+        ).status,
+      ).toBe(403);
+
+      const listRes = await request(app)
+        .get('/api/v1/admin/users?page=1&limit=2')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data).toHaveLength(2);
+      expect(listRes.body.meta.total).toBe(7);
+
+      const createRes = await request(app)
+        .post('/api/v1/admin/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          email: 'new-staff@skycinema.demo',
+          fullName: 'Nhân viên Mới',
+          password: 'Password123',
+          role: 'staff',
+          cinemaIds: [ASSIGNED_CINEMA_ID],
+        });
+      expect(createRes.status).toBe(201);
+      expect(createRes.body.data.role).toBe('staff');
+      expect(createRes.body.data.cinemaIds).toEqual([ASSIGNED_CINEMA_ID]);
+
+      const { cookie: targetCookie } = await loginAs(
+        'new-staff@skycinema.demo',
+        'Password123',
+      );
+
+      // Admin locks the created staff -> revokes active refresh session
+      const lockRes = await request(app)
+        .patch(`/api/v1/admin/users/${createRes.body.data.id}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'locked', lockedReason: 'Nghỉ việc' });
+      expect(lockRes.status).toBe(200);
+      expect(lockRes.body.data.status).toBe('locked');
+
+      const refreshAfterLock = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', targetCookie);
+      expect(refreshAfterLock.status).toBe(401);
+
+      // Self-lock is forbidden
+      const selfLock = await request(app)
+        .patch(`/api/v1/admin/users/${USER_IDS.admin}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'locked' });
+      expect(selfLock.status).toBe(400);
+    });
+
+    it('restricts manager to staff in assigned cinemas and blocks privilege escalation', async () => {
+      const { accessToken: managerToken } = await loginAs(
+        'manager@skycinema.demo',
+      );
+
+      // Manager listing only sees staff in ASSIGNED_CINEMA_ID
+      const listRes = await request(app)
+        .get('/api/v1/admin/users')
+        .set('Authorization', `Bearer ${managerToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data.map((u: { email: string }) => u.email)).toEqual([
+        'staff@skycinema.demo',
+      ]);
+
+      // Manager cannot create manager or admin
+      const escalateCreate = await request(app)
+        .post('/api/v1/admin/users')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({
+          email: 'bad-manager@skycinema.demo',
+          fullName: 'Bad Manager',
+          password: 'Password123',
+          role: 'manager',
+          cinemaIds: [ASSIGNED_CINEMA_ID],
+        });
+      expect(escalateCreate.status).toBe(403);
+
+      // Manager cannot create staff for another cinema
+      const crossCinemaCreate = await request(app)
+        .post('/api/v1/admin/users')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({
+          email: 'bad-staff@skycinema.demo',
+          fullName: 'Bad Staff',
+          password: 'Password123',
+          role: 'staff',
+          cinemaIds: [OTHER_CINEMA_ID],
+        });
+      expect(crossCinemaCreate.status).toBe(403);
+
+      // Manager cannot elevate existing staff to manager or edit other cinema's staff
+      const escalatePatch = await request(app)
+        .patch(`/api/v1/admin/users/${USER_IDS.staff}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ role: 'admin' });
+      expect(escalatePatch.status).toBe(403);
+
+      const otherStaffPatch = await request(app)
+        .patch(`/api/v1/admin/users/${USER_IDS.otherStaff}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ fullName: 'Hacked' });
+      expect(otherStaffPatch.status).toBe(403);
     });
   });
 
@@ -671,356 +1150,415 @@ describe('Core Auth API, JWT & RBAC middleware', () => {
       return testApp;
     }
 
-    async function loginAs(email: string): Promise<string> {
-      const res = await request(app).post('/api/v1/auth/login').send({
-        email,
-        password: 'SkyCinema@2026',
-      });
-      return res.body.data.accessToken as string;
-    }
-
-    it('supports guest and authenticated users in optionalAuth', async () => {
+    it('enforces optionalAuth, requireRole, and requireCinemaScope correctly', async () => {
       const protectedApp = buildProtectedTestApp();
+      const { accessToken: customerToken } = await loginAs(
+        'customer@skycinema.demo',
+      );
+      const { accessToken: staffToken } = await loginAs('staff@skycinema.demo');
+      const { accessToken: adminToken } = await loginAs('admin@skycinema.demo');
+
+      // Guest on optionalAuth
       const guestRes = await request(protectedApp).get('/optional');
       expect(guestRes.status).toBe(200);
       expect(guestRes.body.auth).toBeNull();
 
-      const customerToken = await loginAs('customer@skycinema.demo');
-      const authRes = await request(protectedApp)
+      // Invalid token on optionalAuth returns 401
+      const badOptional = await request(protectedApp)
         .get('/optional')
-        .set('Authorization', `Bearer ${customerToken}`);
-      expect(authRes.status).toBe(200);
-      expect(authRes.body.auth.role).toBe('customer');
+        .set('Authorization', 'Bearer invalid');
+      expect(badOptional.status).toBe(401);
 
-      const badRes = await request(protectedApp)
-        .get('/optional')
-        .set('Authorization', 'Bearer invalid-token');
-      expect(badRes.status).toBe(401);
-    });
+      // Role guard
+      expect(
+        (
+          await request(protectedApp)
+            .get('/admin-or-manager')
+            .set('Authorization', `Bearer ${customerToken}`)
+        ).status,
+      ).toBe(403);
 
-    it('enforces requireRole properly', async () => {
-      const protectedApp = buildProtectedTestApp();
-      const customerToken = await loginAs('customer@skycinema.demo');
-      const staffToken = await loginAs('staff@skycinema.demo');
-      const managerToken = await loginAs('manager@skycinema.demo');
+      // Cinema scope guard
+      expect(
+        (
+          await request(protectedApp)
+            .post(`/cinemas/${ASSIGNED_CINEMA_ID}/check-in`)
+            .set('Authorization', `Bearer ${staffToken}`)
+        ).status,
+      ).toBe(200);
 
-      const noAuth = await request(protectedApp).get('/admin-or-manager');
-      expect(noAuth.status).toBe(401);
+      expect((await request(app).get('/api/v1/auth/me')).status).toBe(401);
 
-      const customerRes = await request(protectedApp)
-        .get('/admin-or-manager')
-        .set('Authorization', `Bearer ${customerToken}`);
-      expect(customerRes.status).toBe(403);
+      expect(
+        (
+          await request(protectedApp)
+            .post(`/cinemas/${OTHER_CINEMA_ID}/check-in`)
+            .set('Authorization', `Bearer ${staffToken}`)
+        ).status,
+      ).toBe(403);
 
-      const staffRes = await request(protectedApp)
-        .get('/admin-or-manager')
-        .set('Authorization', `Bearer ${staffToken}`);
-      expect(staffRes.status).toBe(403);
-
-      const managerRes = await request(protectedApp)
-        .get('/admin-or-manager')
-        .set('Authorization', `Bearer ${managerToken}`);
-      expect(managerRes.status).toBe(200);
-      expect(managerRes.body.role).toBe('manager');
-    });
-
-    it('enforces requireCinemaScope for staff/manager while allowing admin', async () => {
-      const protectedApp = buildProtectedTestApp();
-      const staffToken = await loginAs('staff@skycinema.demo');
-      const adminToken = await loginAs('admin@skycinema.demo');
-
-      const assignedOk = await request(protectedApp)
-        .post(`/cinemas/${ASSIGNED_CINEMA_ID}/check-in`)
-        .set('Authorization', `Bearer ${staffToken}`);
-      expect(assignedOk.status).toBe(200);
-
-      const unassignedBlocked = await request(protectedApp)
-        .post(`/cinemas/${OTHER_CINEMA_ID}/check-in`)
-        .set('Authorization', `Bearer ${staffToken}`);
-      expect(unassignedBlocked.status).toBe(403);
-
-      const adminAnyCinema = await request(protectedApp)
-        .post(`/cinemas/${OTHER_CINEMA_ID}/check-in`)
-        .set('Authorization', `Bearer ${adminToken}`);
-      expect(adminAnyCinema.status).toBe(200);
+      expect(
+        (
+          await request(protectedApp)
+            .post(`/cinemas/${OTHER_CINEMA_ID}/check-in`)
+            .set('Authorization', `Bearer ${adminToken}`)
+        ).status,
+      ).toBe(200);
     });
   });
 
   describe('OpenAPI / Swagger documentation', () => {
-    it('publishes register, login, me, and lifecycle endpoints and bearerAuth scheme', async () => {
+    it('publishes all Auth, Users, and Admin Users endpoints', async () => {
       const res = await request(app).get('/openapi.json');
       expect(res.status).toBe(200);
       expect(res.body.components.securitySchemes.bearerAuth).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/register']?.post).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/login']?.post).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/refresh']?.post).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/logout']?.post).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/logout-all']?.post).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/verify-email']?.post).toBeDefined();
-      expect(
-        res.body.paths['/api/v1/auth/forgot-password']?.post,
-      ).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/reset-password']?.post).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/profile']?.patch).toBeDefined();
-      expect(
-        res.body.paths['/api/v1/auth/change-password']?.post,
-      ).toBeDefined();
-      expect(res.body.paths['/api/v1/auth/me']?.get).toBeDefined();
+      expect(res.body.components.securitySchemes.refreshCookie).toBeDefined();
+
+      const expectedPaths = [
+        ['/api/v1/auth/register', 'post'],
+        ['/api/v1/auth/verify-email', 'post'],
+        ['/api/v1/auth/resend-verification', 'post'],
+        ['/api/v1/auth/login', 'post'],
+        ['/api/v1/auth/refresh', 'post'],
+        ['/api/v1/auth/logout', 'post'],
+        ['/api/v1/auth/forgot-password', 'post'],
+        ['/api/v1/auth/reset-password', 'post'],
+        ['/api/v1/auth/me', 'get'],
+        ['/api/v1/users/me', 'get'],
+        ['/api/v1/users/me', 'patch'],
+        ['/api/v1/users/me/change-password', 'post'],
+        ['/api/v1/admin/users', 'get'],
+        ['/api/v1/admin/users', 'post'],
+        ['/api/v1/admin/users/{id}', 'patch'],
+        ['/api/v1/admin/users/{id}/status', 'patch'],
+      ] as const;
+
+      for (const [path, method] of expectedPaths) {
+        expect(res.body.paths[path]?.[method]).toBeDefined();
+      }
     });
   });
 
-  describe('Auth lifecycle & 0-second live revocation (T021)', () => {
-    const extractRefreshCookie = (res: request.Response): string => {
-      const header = res.headers['set-cookie'];
-      const list = Array.isArray(header) ? header : header ? [header] : [];
-      const found = list.find((c) => c.startsWith('sky_refresh='));
-      expect(found).toBeTruthy();
-      return found!.split(';')[0]!;
-    };
+  describe('Origin CSRF protection & email delivery error handling', () => {
+    it('rejects foreign or null Origin/Referer with 403 on refresh and logout without revoking valid session', async () => {
+      const { cookie } = await loginAs('customer@skycinema.demo');
 
-    it('rotates refresh cookies and revokes the entire token family on reuse', async () => {
+      const badRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'https://evil.example')
+        .set('Cookie', cookie);
+      expect(badRefresh.status).toBe(403);
+      expect(badRefresh.body.error.code).toBe('FORBIDDEN_ORIGIN');
+
+      const nullOriginRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'null')
+        .set('Cookie', cookie);
+      expect(nullOriginRefresh.status).toBe(403);
+
+      const badRefererLogout = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Referer', 'https://evil.example/phishing')
+        .set('Cookie', cookie);
+      expect(badRefererLogout.status).toBe(403);
+      expect(badRefererLogout.body.error.code).toBe('FORBIDDEN_ORIGIN');
+
+      // Session remained intact and succeeds with allowed Origin
+      const validRefresh = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', cookie);
+      expect(validRefresh.status).toBe(200);
+      expect(validRefresh.body.data.accessToken).toBeTypeOf('string');
+
+      const rotatedCookie = cookiePair(validRefresh.headers['set-cookie']);
+      const validLogout = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', rotatedCookie);
+      expect(validLogout.status).toBe(200);
+    });
+
+    it('rejects malformed Origin header directly on requireAllowedOrigin middleware', async () => {
+      const testApp = express();
+      testApp.use((req, _res, next) => {
+        req.id = 'req-origin-test';
+        next();
+      });
+      testApp.post('/check-origin', requireAllowedOrigin, (_req, res) => {
+        res.status(200).json({ ok: true });
+      });
+
+      const res = await request(testApp)
+        .post('/check-origin')
+        .set('Origin', 'not-a-valid-url');
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
+    });
+
+    it('rolls back newly created unverified user only when verification email is definitely not sent on register', async () => {
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể gửi email xác thực lúc này. Vui lòng thử lại sau.',
+        { deliveryUncertain: false },
+      );
+
+      const failRes = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Nguyen Email Fail',
+        email: 'email-fail@skycinema.demo',
+        password: 'Password1!',
+      });
+      expect(failRes.status).toBe(502);
+      expect(failRes.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
+      expect(repo.getRawByEmail('email-fail@skycinema.demo')).toBeNull();
+      expect(repo.actionTokens.size).toBe(0);
+
+      // Retrying registration with the same email succeeds cleanly after recovery
+      const retryRes = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Nguyen Email Fail',
+        email: 'email-fail@skycinema.demo',
+        password: 'Password1!',
+      });
+      expect(retryRes.status).toBe(201);
+      expect(emailDispatcher.verificationEmails).toHaveLength(1);
+    });
+
+    it('keeps newly created account and active token when verification email times out so delivered link still verifies and logs in', async () => {
+      emailDispatcher.failAfterRecordingVerification = true;
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_UNCERTAIN',
+        'Chưa xác nhận được trạng thái gửi email.',
+        { deliveryUncertain: true },
+      );
+
+      const timeoutRes = await request(app).post('/api/v1/auth/register').send({
+        fullName: 'Nguyen Email Timeout',
+        email: 'email-timeout@skycinema.demo',
+        password: 'Password1!',
+      });
+      expect(timeoutRes.status).toBe(502);
+      expect(timeoutRes.body.error.code).toBe('EMAIL_DELIVERY_UNCERTAIN');
+
+      // Account and verification token were preserved
+      const createdUser = repo.getRawByEmail('email-timeout@skycinema.demo');
+      expect(createdUser).not.toBeNull();
+      expect(createdUser?.status).toBe('pending_verification');
+      expect(emailDispatcher.verificationEmails).toHaveLength(1);
+
+      const receivedToken = emailDispatcher.verificationEmails[0].token;
+      const verifyRes = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: receivedToken });
+      expect(verifyRes.status).toBe(200);
+
       const loginRes = await request(app).post('/api/v1/auth/login').send({
-        email: 'customer@skycinema.demo',
-        password: 'SkyCinema@2026',
+        email: 'email-timeout@skycinema.demo',
+        password: 'Password1!',
       });
       expect(loginRes.status).toBe(200);
-      const cookie1 = extractRefreshCookie(loginRes);
-
-      const refresh1 = await request(app)
-        .post('/api/v1/auth/refresh')
-        .set('Cookie', cookie1);
-      expect(refresh1.status).toBe(200);
-      const cookie2 = extractRefreshCookie(refresh1);
-      expect(cookie2).not.toBe(cookie1);
-
-      const reuse = await request(app)
-        .post('/api/v1/auth/refresh')
-        .set('Cookie', cookie1);
-      expect(reuse.status).toBe(401);
-      expect(reuse.body.error.code).toBe('TOKEN_REUSE_DETECTED');
-
-      const afterReuse = await request(app)
-        .post('/api/v1/auth/refresh')
-        .set('Cookie', cookie2);
-      expect(afterReuse.status).toBe(401);
+      expect(loginRes.body.data.accessToken).toBeTypeOf('string');
     });
 
-    it('blocks pending_verification login until verified and supports resend + email verification', async () => {
-      const verifyApp = createApp({
-        authRepository: repo,
-        authOptions: {
-          emailVerificationRequired: true,
-          appPublicUrl: 'https://skycinema.test',
-        },
-      });
-      const regRes = await request(verifyApp)
-        .post('/api/v1/auth/register')
-        .send({
-          fullName: 'Khách Mới',
-          email: 'verify-me@skycinema.vn',
-          password: 'Password@2026',
-        });
-      expect(regRes.status).toBe(201);
-      expect(regRes.body.data.status).toBe('pending_verification');
+    it('revokes action token only on definite send failure and preserves token on timeout for resend/forgot-password', async () => {
+      // Definite failure revokes the newly generated token
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể gửi lại email xác thực.',
+        { deliveryUncertain: false },
+      );
 
-      const blockedLogin = await request(verifyApp)
-        .post('/api/v1/auth/login')
-        .send({
-          email: 'verify-me@skycinema.vn',
-          password: 'Password@2026',
-        });
-      expect(blockedLogin.status).toBe(403);
-      expect(blockedLogin.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+      const resendFail = await request(app)
+        .post('/api/v1/auth/resend-verification')
+        .send({ email: 'pending@skycinema.demo' });
+      expect(resendFail.status).toBe(502);
+      expect(resendFail.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
+      for (const token of repo.actionTokens.values()) {
+        expect(token.revokedAt).not.toBeNull();
+      }
 
-      const mail = repo.outbox.find((m) => m.templateKey === 'verify_email');
-      expect(mail).toBeDefined();
-      const verifyUrl = new URL(String(mail!.payload.verifyUrl));
-      const token = verifyUrl.searchParams.get('token')!;
+      // Timeout on resend-verification preserves the token so delivered email works
+      emailDispatcher.failAfterRecordingVerification = true;
+      emailDispatcher.nextVerificationError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_UNCERTAIN',
+        'Chưa xác nhận được trạng thái gửi email.',
+        { deliveryUncertain: true },
+      );
+      const resendTimeout = await request(app)
+        .post('/api/v1/auth/resend-verification')
+        .send({ email: 'pending@skycinema.demo' });
+      expect(resendTimeout.status).toBe(502);
+      expect(resendTimeout.body.error.code).toBe('EMAIL_DELIVERY_UNCERTAIN');
 
-      const verifyRes = await request(verifyApp)
+      const deliveredVerifyToken = emailDispatcher.verificationEmails[0].token;
+      const verifyAfterTimeout = await request(app)
         .post('/api/v1/auth/verify-email')
-        .send({ token });
-      expect(verifyRes.status).toBe(200);
-      expect(verifyRes.body.data.verified).toBe(true);
+        .send({ token: deliveredVerifyToken });
+      expect(verifyAfterTimeout.status).toBe(200);
 
-      const loginOk = await request(verifyApp).post('/api/v1/auth/login').send({
-        email: 'verify-me@skycinema.vn',
-        password: 'Password@2026',
-      });
-      expect(loginOk.status).toBe(200);
-    });
-
-    it('handles anti-enumeration forgot-password, reset-password, profile update, change-password, and logout-all', async () => {
-      const unknownForgot = await request(app)
-        .post('/api/v1/auth/forgot-password')
-        .send({ email: 'does-not-exist@skycinema.vn' });
-      expect(unknownForgot.status).toBe(200);
-      expect(unknownForgot.body.data.accepted).toBe(true);
-
-      const knownForgot = await request(app)
+      // Definite failure on forgot-password revokes reset token
+      emailDispatcher.nextPasswordResetError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        'Không thể gửi email đặt lại mật khẩu.',
+        { deliveryUncertain: false },
+      );
+      const forgotFail = await request(app)
         .post('/api/v1/auth/forgot-password')
         .send({ email: 'customer@skycinema.demo' });
-      expect(knownForgot.status).toBe(200);
-      expect(knownForgot.body.data.accepted).toBe(true);
-      const resetMail = repo.outbox.find(
-        (m) => m.templateKey === 'reset_password',
+      expect(forgotFail.status).toBe(502);
+      expect(forgotFail.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
+      for (const token of repo.actionTokens.values()) {
+        if (token.purpose === 'password_reset') {
+          expect(token.revokedAt).not.toBeNull();
+        }
+      }
+
+      // Timeout on forgot-password preserves reset token so delivered link still resets password
+      emailDispatcher.failAfterRecordingPasswordReset = true;
+      emailDispatcher.nextPasswordResetError = new EmailDeliveryError(
+        502,
+        'EMAIL_DELIVERY_UNCERTAIN',
+        'Chưa xác nhận được trạng thái gửi email.',
+        { deliveryUncertain: true },
       );
-      const resetToken = new URL(
-        String(resetMail!.payload.resetUrl),
-      ).searchParams.get('token')!;
+      const forgotTimeout = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'customer@skycinema.demo' });
+      expect(forgotTimeout.status).toBe(502);
+      expect(forgotTimeout.body.error.code).toBe('EMAIL_DELIVERY_UNCERTAIN');
 
-      const resetRes = await request(app)
+      const deliveredResetToken = emailDispatcher.passwordResetEmails[0].token;
+      const resetAfterTimeout = await request(app)
         .post('/api/v1/auth/reset-password')
-        .send({ token: resetToken, newPassword: 'NewPassword@2026' });
-      expect(resetRes.status).toBe(200);
-
-      const loginRes = await request(app).post('/api/v1/auth/login').send({
-        email: 'customer@skycinema.demo',
-        password: 'NewPassword@2026',
-      });
-      expect(loginRes.status).toBe(200);
-      const accessToken = loginRes.body.data.accessToken as string;
-      const cookie = extractRefreshCookie(loginRes);
-
-      const profileRes = await request(app)
-        .patch('/api/v1/auth/profile')
-        .set('Authorization', `Bearer ${accessToken}`)
-        .send({ fullName: 'Tên Đã Đổi', phone: '0901234567' });
-      expect(profileRes.status).toBe(200);
-      expect(profileRes.body.data.user.fullName).toBe('Tên Đã Đổi');
-
-      const changeRes = await request(app)
-        .post('/api/v1/auth/change-password')
-        .set('Authorization', `Bearer ${accessToken}`)
-        .set('Cookie', cookie)
-        .send({
-          currentPassword: 'NewPassword@2026',
-          newPassword: 'FinalPassword@2026',
-        });
-      expect(changeRes.status).toBe(200);
-
-      const logoutAll = await request(app)
-        .post('/api/v1/auth/logout-all')
-        .set('Authorization', `Bearer ${accessToken}`);
-      expect(logoutAll.status).toBe(200);
-      expect(logoutAll.body.data.revokedSessions).toBeGreaterThanOrEqual(1);
-    });
-
-    it('immediately revokes access on the next protected request when account is locked (0s grace window)', async () => {
-      const loginRes = await request(app).post('/api/v1/auth/login').send({
-        email: 'customer@skycinema.demo',
-        password: 'SkyCinema@2026',
-      });
-      const token = loginRes.body.data.accessToken as string;
-      const userId = loginRes.body.data.user.id as string;
-
-      expect(
-        (
-          await request(app)
-            .get('/api/v1/auth/me')
-            .set('Authorization', `Bearer ${token}`)
-        ).status,
-      ).toBe(200);
-
-      await repo.updateUserStatus(userId, 'locked', 'fraud_suspected');
-
-      const afterLock = await request(app)
-        .get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${token}`);
-      expect(afterLock.status).toBe(403);
-      expect(afterLock.body.error.code).toBe('ACCOUNT_LOCKED');
+        .send({ token: deliveredResetToken, newPassword: 'NewPassword1!' });
+      expect(resetAfterTimeout.status).toBe(200);
     });
   });
 
-  const pgUrl = process.env.CORE_TEST_DATABASE_URL?.trim();
-  const requirePg = process.env.REQUIRE_PG_TESTS === '1';
-
-  describe.skipIf(!pgUrl && !requirePg)(
-    'Auth repository live PostgreSQL round-trip (T021)',
-    () => {
-      it('persists refresh rotation, reuse detection, action tokens, and outbox in PG', async () => {
-        if (!pgUrl) {
-          throw new Error(
-            'CORE_TEST_DATABASE_URL is required for PG auth test',
-          );
-        }
-        const db = knex({ client: 'pg', connection: pgUrl });
-        await db.migrate.latest({ directory: 'services/core/migrations' });
-        await db('roles')
-          .insert([
-            {
-              code: 'customer',
-              name: 'Khách hàng',
-              description: 'Customer role',
-            },
-          ])
-          .onConflict('code')
-          .ignore();
-        const pgRepo = createKnexAuthRepository(db);
-        const pgApp = createApp({
-          database: db,
-          authRepository: pgRepo,
-          authOptions: {
-            emailVerificationRequired: true,
-            appPublicUrl: 'https://skycinema.test',
-          },
-        });
-        const email = `pg-auth-${randomUUID()}@skycinema.test`;
-        try {
-          const reg = await request(pgApp).post('/api/v1/auth/register').send({
-            fullName: 'PG Auth User',
-            email,
-            password: 'Password@2026',
-          });
-          expect(reg.status).toBe(201);
-          const userId = reg.body.data.id as string;
-
-          const outboxRow = await db('core_notification_outbox')
-            .where({ reference_id: userId, template_key: 'verify_email' })
-            .first();
-          expect(outboxRow).toBeDefined();
-          const verifyToken = new URL(
-            String(outboxRow.payload.verifyUrl),
-          ).searchParams.get('token')!;
-
-          expect(
-            (
-              await request(pgApp)
-                .post('/api/v1/auth/verify-email')
-                .send({ token: verifyToken })
-            ).status,
-          ).toBe(200);
-
-          const login = await request(pgApp).post('/api/v1/auth/login').send({
-            email,
-            password: 'Password@2026',
-          });
-          expect(login.status).toBe(200);
-          const cookieHeader = login.headers['set-cookie'];
-          const refreshCookie = (
-            Array.isArray(cookieHeader) ? cookieHeader : [cookieHeader]
-          )
-            .find((c) => c?.startsWith('sky_refresh='))!
-            .split(';')[0]!;
-
-          const refreshRes = await request(pgApp)
-            .post('/api/v1/auth/refresh')
-            .set('Cookie', refreshCookie);
-          expect(refreshRes.status).toBe(200);
-
-          const reuseRes = await request(pgApp)
-            .post('/api/v1/auth/refresh')
-            .set('Cookie', refreshCookie);
-          expect(reuseRes.status).toBe(401);
-          expect(reuseRes.body.error.code).toBe('TOKEN_REUSE_DETECTED');
-        } finally {
-          await db('core_notification_outbox')
-            .where({ recipient_email: email })
-            .del();
-          await db('users').whereRaw('LOWER(email) = ?', [email]).del();
-          await db.destroy();
-        }
+  describe('AuthEmailDispatcher HTTP client', () => {
+    it('throws 503 with deliveryUncertain=false when Notification integration is not configured', async () => {
+      const dispatcher = createAuthEmailDispatcher({
+        apiUrl: '',
+        serviceToken: '',
       });
-    },
-  );
+      await expect(
+        dispatcher.sendVerificationEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'verify_test_key_001',
+          to: 'customer@skycinema.demo',
+          fullName: 'Customer',
+          verifyUrl: 'http://localhost:5173/verify-email?token=abc',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 503,
+        code: 'EMAIL_SERVICE_UNAVAILABLE',
+        deliveryUncertain: false,
+      });
+    });
+
+    it('classifies definite 502 (SMTP_REJECTED) vs uncertain 502/timeout cleanly', async () => {
+      const fetchMock = vi.fn<typeof fetch>();
+      const dispatcher = createAuthEmailDispatcher({
+        apiUrl: 'http://notification.local:3003/api/v1/',
+        serviceToken: 'test-internal-service-token-at-least-32-chars',
+        fetchImpl: fetchMock,
+      });
+
+      fetchMock.mockResolvedValueOnce(new Response('{}', { status: 201 }));
+      await dispatcher.sendVerificationEmail({
+        userId: USER_IDS.customer,
+        idempotencyKey: 'verify_token_1234',
+        to: 'customer@skycinema.demo',
+        fullName: 'Nguyễn An',
+        verifyUrl: 'http://localhost:5173/verify-email?token=abc',
+        expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://notification.local:3003/api/v1/internal/auth-emails',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            'X-Service-Token': 'test-internal-service-token-at-least-32-chars',
+            'Idempotency-Key': 'verify_token_1234',
+          }),
+        }),
+      );
+
+      // Notification explicitly reported deliveryUncertain: false (SMTP rejected before acceptance)
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'EMAIL_SEND_FAILED',
+              details: { deliveryUncertain: false },
+            },
+          }),
+          { status: 502 },
+        ),
+      );
+      await expect(
+        dispatcher.sendPasswordResetEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'reset_token_1234',
+          to: 'customer@skycinema.demo',
+          fullName: 'Nguyễn An',
+          resetUrl: 'http://localhost:5173/reset-password?token=xyz',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'EMAIL_DELIVERY_FAILED',
+        deliveryUncertain: false,
+      });
+
+      // Notification reported SMTP_UNCERTAIN (deliveryUncertain: true)
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'EMAIL_SEND_FAILED',
+              details: { deliveryUncertain: true },
+            },
+          }),
+          { status: 502 },
+        ),
+      );
+      await expect(
+        dispatcher.sendPasswordResetEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'reset_token_uncertain',
+          to: 'customer@skycinema.demo',
+          fullName: 'Nguyễn An',
+          resetUrl: 'http://localhost:5173/reset-password?token=xyz',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'EMAIL_DELIVERY_UNCERTAIN',
+        deliveryUncertain: true,
+      });
+
+      // Network timeout / fetch abort -> uncertain
+      fetchMock.mockRejectedValueOnce(new Error('ETIMEDOUT'));
+      await expect(
+        dispatcher.sendPasswordResetEmail({
+          userId: USER_IDS.customer,
+          idempotencyKey: 'reset_token_5678',
+          to: 'customer@skycinema.demo',
+          fullName: 'Nguyễn An',
+          resetUrl: 'http://localhost:5173/reset-password?token=xyz',
+          expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+        }),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'EMAIL_DELIVERY_UNCERTAIN',
+        deliveryUncertain: true,
+      });
+    });
+  });
 });

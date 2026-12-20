@@ -33,6 +33,8 @@ export interface BookingRecord {
   bookingId: string;
   bookingCode: string;
   ticketCode: string | null;
+  canSimulatePayment?: boolean;
+  paymentTransactionRef?: string | null;
   showtimeId: string;
   movieTitle: string;
   ageRating: string;
@@ -418,6 +420,8 @@ export function mapBookingDetailToRecord(
     bookingId: detail.id,
     bookingCode: detail.bookingCode,
     ticketCode: detail.ticket?.ticketCode ?? null,
+    canSimulatePayment: detail.canSimulatePayment,
+    paymentTransactionRef: detail.paymentTransactionRef,
     showtimeId: detail.showtime.showtimeId,
     movieTitle: detail.showtime.movieTitle,
     ageRating: detail.showtime.ageRating,

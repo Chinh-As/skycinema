@@ -6,17 +6,6 @@ export type AuthenticatedUser = {
   cinemaIds: string[];
 };
 
-export type LiveAuthState = {
-  userId: string;
-  role: UserRole;
-  status: UserStatus;
-  cinemaIds: string[];
-};
-
-export type LiveAuthResolver = (
-  userId: string,
-) => Promise<LiveAuthState | null>;
-
 export type UserRecord = {
   id: string;
   email: string;
@@ -48,12 +37,12 @@ export type RefreshTokenRecord = {
   createdAt: Date;
 };
 
-export type UserActionTokenPurpose = 'email_verification' | 'password_reset';
+export type ActionTokenPurpose = 'email_verification' | 'password_reset';
 
-export type UserActionTokenRecord = {
+export type ActionTokenRecord = {
   id: string;
   userId: string;
-  purpose: UserActionTokenPurpose;
+  purpose: ActionTokenPurpose;
   tokenHash: string;
   expiresAt: Date;
   usedAt: Date | null;
@@ -61,30 +50,8 @@ export type UserActionTokenRecord = {
   createdAt: Date;
 };
 
-export type OutboxTemplateKey =
-  | 'verify_email'
-  | 'reset_password'
-  | 'booking_ticket'
-  | 'booking_cancelled'
-  | 'payment_refund_required';
-
-export type NotificationOutboxInsert = {
-  idempotencyKey: string;
-  templateKey: OutboxTemplateKey;
-  recipientEmail: string;
-  referenceType: 'user' | 'booking';
-  referenceId: string;
-  payload: Record<string, unknown>;
-};
-
-declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
-  namespace Express {
-    interface Request {
-      auth?: AuthenticatedUser;
-      liveAuthResolver?: LiveAuthResolver;
-    }
+declare module 'express-serve-static-core' {
+  interface Request {
+    auth?: AuthenticatedUser;
   }
 }
-
-export {};

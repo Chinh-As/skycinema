@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { saveOutcome } from './outcome';
 import type { Knex } from 'knex';
 import {
-  paymentCallbackPayloadSchema,
   paymentCompletionResponseSchema,
   paymentCallbackEventResponseSchema,
 } from '@skycinema/contracts';
@@ -19,12 +18,12 @@ export function createPaymentCompletionService(options: {
       status: 'succeeded' | 'failed',
       requestId?: string,
     ) {
-      const at = now();
       const result = await options.database.transaction(async (trx) => {
         const payment = await trx('payment_transactions')
           .where({ id, caller_service: 'core' })
           .forUpdate()
           .first();
+        const at = now();
         if (!payment)
           throw new PaymentError(
             404,
@@ -35,9 +34,14 @@ export function createPaymentCompletionService(options: {
           payment.status === 'pending' &&
           new Date(payment.expires_at) <= at
         ) {
-          await trx('payment_transactions')
-            .where({ id })
-            .update({ status: 'expired', completed_at: at, updated_at: at });
+          await saveOutcome(
+            trx,
+            payment,
+            'expired',
+            at,
+            options.maxAttempts,
+            requestId,
+          );
           return { expired: true as const };
         }
         if (payment.status !== 'pending') {
@@ -67,36 +71,15 @@ export function createPaymentCompletionService(options: {
             },
           };
         }
-        const eventId = (options.eventId ?? randomUUID)();
-        const payload = paymentCallbackPayloadSchema.parse({
-          paymentTransactionId: id,
-          bookingRef: payment.booking_ref,
-          paymentEventId: eventId,
+        const eventId = await saveOutcome(
+          trx,
+          payment,
           status,
-          amountVnd: payment.amount_vnd,
-          confirmedAtIso: at.toISOString(),
-        });
-        const rawBody = JSON.stringify(payload);
-        await trx('payment_transactions')
-          .where({ id })
-          .update({ status, completed_at: at, updated_at: at });
-        await trx('payment_webhook_events').insert({
-          id: eventId,
-          payment_id: id,
-          event_type: 'payment.' + status,
-          payload,
-          raw_body: rawBody,
-          delivery_status: 'pending',
-          attempt_count: 0,
-          max_attempts: options.maxAttempts,
-          next_attempt_at: at,
-          request_id:
-            requestId && /^[0-9a-f-]{36}$/i.test(requestId)
-              ? requestId
-              : randomUUID(),
-          created_at: at,
-          updated_at: at,
-        });
+          at,
+          options.maxAttempts,
+          requestId,
+          options.eventId?.(),
+        );
         return {
           expired: false as const,
           data: {

@@ -1,15 +1,9 @@
 import type { Knex } from 'knex';
+import type { AuthUser, UserRole, UserStatus } from '@skycinema/contracts';
 import type {
-  AdminUsersQuery,
-  AuthUser,
-  UserRole,
-  UserStatus,
-} from '@skycinema/contracts';
-import type {
-  LiveAuthState,
-  NotificationOutboxInsert,
+  ActionTokenPurpose,
+  ActionTokenRecord,
   RefreshTokenRecord,
-  UserActionTokenPurpose,
   UserRecord,
 } from './types';
 
@@ -19,6 +13,8 @@ export type CreateUserInput = {
   fullName: string;
   role: UserRole;
   status: UserStatus;
+  phone?: string | null;
+  emailVerifiedAt?: Date | null;
 };
 
 export type CreateRefreshTokenInput = {
@@ -32,65 +28,96 @@ export type CreateRefreshTokenInput = {
 
 export type CreateActionTokenInput = {
   userId: string;
-  purpose: UserActionTokenPurpose;
+  purpose: ActionTokenPurpose;
   tokenHash: string;
   expiresAt: Date;
 };
 
-export type RotateRefreshTokenResult =
-  | { kind: 'rotated'; record: RefreshTokenRecord }
-  | { kind: 'reuse_detected'; familyId: string }
-  | { kind: 'not_found' }
-  | { kind: 'expired' };
+export type AdminListUsersFilter = {
+  search?: string;
+  role?: UserRole;
+  status?: UserStatus;
+  cinemaId?: string;
+  allowedRoles?: UserRole[];
+  allowedCinemaIds?: string[];
+  page: number;
+  limit: number;
+};
 
-export type UpdateProfileInput = {
+export type AdminCreateUserInput = CreateUserInput & {
+  cinemaIds: string[];
+  assignedBy: string | null;
+};
+
+export type AdminUpdateUserInput = {
   fullName?: string;
   phone?: string | null;
+  role?: UserRole;
+  cinemaIds?: string[];
+  assignedBy: string | null;
 };
 
 export interface AuthRepository {
   findByEmail(normalizedEmail: string): Promise<UserRecord | null>;
   findById(id: string): Promise<UserRecord | null>;
-  getLiveAuthState(userId: string): Promise<LiveAuthState | null>;
   createUser(input: CreateUserInput): Promise<UserRecord>;
+  deleteUnverifiedUser(userId: string): Promise<void>;
   updateLastLoginAt(userId: string): Promise<void>;
-  updateProfile(userId: string, input: UpdateProfileInput): Promise<UserRecord>;
-  updatePassword(userId: string, passwordHash: string): Promise<void>;
-  markEmailVerified(userId: string): Promise<void>;
+
   createRefreshToken(
     input: CreateRefreshTokenInput,
   ): Promise<RefreshTokenRecord>;
   findRefreshTokenByHash(tokenHash: string): Promise<RefreshTokenRecord | null>;
-  rotateRefreshToken(
-    currentTokenHash: string,
-    nextToken: Omit<CreateRefreshTokenInput, 'userId' | 'familyId'>,
-  ): Promise<RotateRefreshTokenResult>;
-  revokeRefreshToken(tokenHash: string, reason: string): Promise<boolean>;
-  revokeRefreshTokenFamily(familyId: string, reason: string): Promise<number>;
-  revokeAllRefreshTokensForUser(
-    userId: string,
-    reason: string,
-    exceptTokenHash?: string,
-  ): Promise<number>;
-  createActionToken(input: CreateActionTokenInput): Promise<void>;
-  consumeActionToken(
-    purpose: UserActionTokenPurpose,
+  rotateRefreshToken(params: {
+    oldTokenId: string;
+    newToken: CreateRefreshTokenInput;
+  }): Promise<
+    { rotated: true; newRecord: RefreshTokenRecord } | { rotated: false }
+  >;
+  revokeRefreshTokenById(id: string, reason: string): Promise<void>;
+  revokeRefreshTokenFamily(familyId: string, reason: string): Promise<void>;
+  revokeAllUserRefreshTokens(userId: string, reason: string): Promise<void>;
+
+  createActionToken(input: CreateActionTokenInput): Promise<ActionTokenRecord>;
+  findActionTokenByHash(
     tokenHash: string,
-  ): Promise<string | null>;
-  enqueueNotification(entry: NotificationOutboxInsert): Promise<void>;
-  listUsers(
-    query: AdminUsersQuery,
-  ): Promise<{ users: UserRecord[]; total: number }>;
-  updateUserRoleAndCinemas(
+    purpose: ActionTokenPurpose,
+  ): Promise<ActionTokenRecord | null>;
+  revokeActiveActionTokens(
     userId: string,
-    role: UserRole,
-    cinemaIds: string[],
-    assignedBy?: string | null,
+    purpose: ActionTokenPurpose,
+  ): Promise<void>;
+  consumeEmailVerificationToken(
+    tokenId: string,
+    userId: string,
+  ): Promise<boolean>;
+  consumePasswordResetToken(
+    tokenId: string,
+    userId: string,
+    newPasswordHash: string,
+  ): Promise<boolean>;
+
+  updateUserProfile(
+    userId: string,
+    input: { fullName: string; phone?: string | null },
   ): Promise<UserRecord | null>;
-  updateUserStatus(
+  updateUserPasswordAndRevokeSessions(
     userId: string,
-    status: 'active' | 'locked',
-    reason?: string | null,
+    newPasswordHash: string,
+    revokeReason: string,
+  ): Promise<void>;
+
+  listUsers(
+    filter: AdminListUsersFilter,
+  ): Promise<{ users: UserRecord[]; total: number }>;
+  createAdminUser(input: AdminCreateUserInput): Promise<UserRecord>;
+  updateAdminUser(
+    userId: string,
+    input: AdminUpdateUserInput,
+  ): Promise<UserRecord | null>;
+  updateUserStatusAndRevokeIfLocked(
+    userId: string,
+    input: { status: 'active' | 'locked'; lockedReason: string | null },
   ): Promise<UserRecord | null>;
 }
 
@@ -117,7 +144,7 @@ type DbUserRow = {
   updated_at: Date | string;
 };
 
-type DbRefreshRow = {
+type DbRefreshTokenRow = {
   id: string;
   user_id: string;
   family_id: string;
@@ -129,6 +156,23 @@ type DbRefreshRow = {
   user_agent: string | null;
   ip_address: string | null;
   created_at: Date | string;
+};
+
+type DbActionTokenRow = {
+  id: string;
+  user_id: string;
+  purpose: ActionTokenPurpose;
+  token_hash: string;
+  expires_at: Date | string;
+  used_at: Date | string | null;
+  revoked_at: Date | string | null;
+  created_at: Date | string;
+};
+
+type DbAssignmentRow = {
+  user_id: string;
+  cinema_id: string;
+  assigned_by?: string | null;
 };
 
 function toDate(value: Date | string): Date {
@@ -158,18 +202,31 @@ function mapRowToRecord(row: DbUserRow, cinemaIds: string[]): UserRecord {
   };
 }
 
-function mapRefreshRow(row: DbRefreshRow): RefreshTokenRecord {
+function mapRefreshTokenRow(row: DbRefreshTokenRow): RefreshTokenRecord {
   return {
     id: row.id,
     userId: row.user_id,
     familyId: row.family_id,
-    tokenHash: row.token_hash.trim(),
+    tokenHash: row.token_hash,
     replacedByTokenId: row.replaced_by_token_id,
     expiresAt: toDate(row.expires_at),
     revokedAt: toNullableDate(row.revoked_at),
     revokedReason: row.revoked_reason,
     userAgent: row.user_agent,
     ipAddress: row.ip_address,
+    createdAt: toDate(row.created_at),
+  };
+}
+
+function mapActionTokenRow(row: DbActionTokenRow): ActionTokenRecord {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    purpose: row.purpose,
+    tokenHash: row.token_hash,
+    expiresAt: toDate(row.expires_at),
+    usedAt: toNullableDate(row.used_at),
+    revokedAt: toNullableDate(row.revoked_at),
     createdAt: toDate(row.created_at),
   };
 }
@@ -199,13 +256,41 @@ function isPgUniqueViolation(error: unknown): boolean {
   );
 }
 
+function escapeIlike(value: string): string {
+  return value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('%', '\\%')
+    .replaceAll('_', '\\_');
+}
+
 async function getCinemaIds(knex: Knex, userId: string): Promise<string[]> {
-  const rows = await knex<{ user_id: string; cinema_id: string }>(
-    'user_cinema_assignments',
-  )
+  const rows = await knex<DbAssignmentRow>('user_cinema_assignments')
     .select('cinema_id')
     .where({ user_id: userId });
   return rows.map((row) => row.cinema_id);
+}
+
+async function getCinemaIdsMap(
+  knex: Knex,
+  userIds: string[],
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (userIds.length === 0) {
+    return map;
+  }
+  const rows = await knex<DbAssignmentRow>('user_cinema_assignments')
+    .select('user_id', 'cinema_id')
+    .whereIn('user_id', userIds);
+
+  for (const row of rows) {
+    const existing = map.get(row.user_id);
+    if (existing) {
+      existing.push(row.cinema_id);
+    } else {
+      map.set(row.user_id, [row.cinema_id]);
+    }
+  }
+  return map;
 }
 
 export function createKnexAuthRepository(knex: Knex): AuthRepository {
@@ -214,45 +299,20 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
       const row = await knex<DbUserRow>('users')
         .whereRaw('LOWER(email) = ?', [normalizedEmail])
         .first();
-      if (!row) return null;
+      if (!row) {
+        return null;
+      }
       const cinemaIds = await getCinemaIds(knex, row.id);
       return mapRowToRecord(row, cinemaIds);
     },
 
     async findById(id: string): Promise<UserRecord | null> {
       const row = await knex<DbUserRow>('users').where({ id }).first();
-      if (!row) return null;
+      if (!row) {
+        return null;
+      }
       const cinemaIds = await getCinemaIds(knex, row.id);
       return mapRowToRecord(row, cinemaIds);
-    },
-
-    async getLiveAuthState(userId: string): Promise<LiveAuthState | null> {
-      const result = await knex.raw<{
-        rows: Array<{
-          id: string;
-          role: UserRole;
-          status: UserStatus;
-          cinema_ids: string[] | null;
-        }>;
-      }>(
-        `
-        SELECT u.id, u.role, u.status,
-               COALESCE(ARRAY_AGG(uca.cinema_id) FILTER (WHERE uca.cinema_id IS NOT NULL), '{}') AS cinema_ids
-        FROM users u
-        LEFT JOIN user_cinema_assignments uca ON uca.user_id = u.id
-        WHERE u.id = ?
-        GROUP BY u.id
-        `,
-        [userId],
-      );
-      const row = result.rows[0];
-      if (!row) return null;
-      return {
-        userId: row.id,
-        role: row.role,
-        status: row.status,
-        cinemaIds: Array.isArray(row.cinema_ids) ? row.cinema_ids : [],
-      };
     },
 
     async createUser(input: CreateUserInput): Promise<UserRecord> {
@@ -262,11 +322,14 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
             email: input.email,
             password_hash: input.passwordHash,
             full_name: input.fullName,
+            phone: input.phone ?? null,
             role: input.role,
             status: input.status,
+            email_verified_at: input.emailVerifiedAt ?? null,
           })
           .returning('*');
-        return mapRowToRecord(inserted!, []);
+        if (!inserted) throw new Error('User insert returned no row');
+        return mapRowToRecord(inserted, []);
       } catch (error) {
         if (isPgUniqueViolation(error)) {
           throw new DuplicateEmailError();
@@ -282,339 +345,460 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
         .update({ last_login_at: now, updated_at: now });
     },
 
-    async updateProfile(
-      userId: string,
-      input: UpdateProfileInput,
-    ): Promise<UserRecord> {
-      const updates: Record<string, unknown> = { updated_at: new Date() };
-      if (input.fullName !== undefined) updates.full_name = input.fullName;
-      if (input.phone !== undefined) updates.phone = input.phone;
-      const [row] = await knex<DbUserRow>('users')
-        .where({ id: userId })
-        .update(updates)
-        .returning('*');
-      if (!row) throw new Error('User not found');
-      const cinemaIds = await getCinemaIds(knex, row.id);
-      return mapRowToRecord(row, cinemaIds);
-    },
-
-    async updatePassword(userId: string, passwordHash: string): Promise<void> {
+    async deleteUnverifiedUser(userId: string): Promise<void> {
       await knex('users')
-        .where({ id: userId })
-        .update({ password_hash: passwordHash, updated_at: new Date() });
-    },
-
-    async markEmailVerified(userId: string): Promise<void> {
-      const now = new Date();
-      await knex('users')
-        .where({ id: userId })
-        .update({
-          email_verified_at: now,
-          status: knex.raw(
-            "CASE WHEN status = 'pending_verification' THEN 'active' ELSE status END",
-          ),
-          updated_at: now,
-        });
+        .where({ id: userId, status: 'pending_verification' })
+        .del();
     },
 
     async createRefreshToken(
       input: CreateRefreshTokenInput,
     ): Promise<RefreshTokenRecord> {
-      const [row] = await knex<DbRefreshRow>('refresh_tokens')
+      const [inserted] = await knex<DbRefreshTokenRow>('refresh_tokens')
         .insert({
           user_id: input.userId,
           family_id: input.familyId,
           token_hash: input.tokenHash,
           expires_at: input.expiresAt,
-          user_agent: input.userAgent?.slice(0, 255) ?? null,
-          ip_address: input.ipAddress?.slice(0, 45) ?? null,
+          user_agent: input.userAgent,
+          ip_address: input.ipAddress,
         })
         .returning('*');
-      return mapRefreshRow(row!);
+      if (!inserted) throw new Error('Refresh token insert returned no row');
+      return mapRefreshTokenRow(inserted);
     },
 
     async findRefreshTokenByHash(
       tokenHash: string,
     ): Promise<RefreshTokenRecord | null> {
-      const row = await knex<DbRefreshRow>('refresh_tokens')
+      const row = await knex<DbRefreshTokenRow>('refresh_tokens')
         .where({ token_hash: tokenHash })
         .first();
-      return row ? mapRefreshRow(row) : null;
+      return row ? mapRefreshTokenRow(row) : null;
     },
 
-    async rotateRefreshToken(
-      currentTokenHash: string,
-      nextToken: Omit<CreateRefreshTokenInput, 'userId' | 'familyId'>,
-    ): Promise<RotateRefreshTokenResult> {
-      return knex.transaction(async (trx) => {
-        const current = await trx<DbRefreshRow>('refresh_tokens')
-          .where({ token_hash: currentTokenHash })
-          .forUpdate()
-          .first();
+    async rotateRefreshToken({ oldTokenId, newToken }) {
+      try {
+        const newRecord = await knex.transaction(async (trx) => {
+          const [inserted] = await trx<DbRefreshTokenRow>('refresh_tokens')
+            .insert({
+              user_id: newToken.userId,
+              family_id: newToken.familyId,
+              token_hash: newToken.tokenHash,
+              expires_at: newToken.expiresAt,
+              user_agent: newToken.userAgent,
+              ip_address: newToken.ipAddress,
+            })
+            .returning('*');
+          if (!inserted)
+            throw new Error('Refresh token insert returned no row');
 
-        if (!current) {
-          return { kind: 'not_found' };
-        }
-
-        if (current.revoked_at !== null) {
-          await trx('refresh_tokens')
-            .where({ family_id: current.family_id })
+          const updatedCount = await trx('refresh_tokens')
+            .where({ id: oldTokenId })
             .whereNull('revoked_at')
             .update({
-              revoked_at: trx.fn.now(),
-              revoked_reason: 'reuse_detected',
+              revoked_at: new Date(),
+              revoked_reason: 'rotated',
+              replaced_by_token_id: inserted.id,
             });
-          return { kind: 'reuse_detected', familyId: current.family_id };
-        }
 
-        if (toDate(current.expires_at).getTime() <= Date.now()) {
-          await trx('refresh_tokens')
-            .where({ id: current.id })
-            .update({ revoked_at: trx.fn.now(), revoked_reason: 'expired' });
-          return { kind: 'expired' };
-        }
+          if (updatedCount === 0) {
+            throw new Error('CONCURRENT_ROTATION');
+          }
 
-        const [inserted] = await trx<DbRefreshRow>('refresh_tokens')
-          .insert({
-            user_id: current.user_id,
-            family_id: current.family_id,
-            token_hash: nextToken.tokenHash,
-            expires_at: nextToken.expiresAt,
-            user_agent: nextToken.userAgent?.slice(0, 255) ?? null,
-            ip_address: nextToken.ipAddress?.slice(0, 45) ?? null,
-          })
-          .returning('*');
-
-        await trx('refresh_tokens').where({ id: current.id }).update({
-          revoked_at: trx.fn.now(),
-          revoked_reason: 'rotated',
-          replaced_by_token_id: inserted!.id,
+          return mapRefreshTokenRow(inserted);
         });
-
-        return { kind: 'rotated', record: mapRefreshRow(inserted!) };
-      });
+        return { rotated: true, newRecord };
+      } catch (error) {
+        if (error instanceof Error && error.message === 'CONCURRENT_ROTATION') {
+          return { rotated: false };
+        }
+        throw error;
+      }
     },
 
-    async revokeRefreshToken(
-      tokenHash: string,
-      reason: string,
-    ): Promise<boolean> {
-      const updated = await knex('refresh_tokens')
-        .where({ token_hash: tokenHash })
+    async revokeRefreshTokenById(id: string, reason: string): Promise<void> {
+      await knex('refresh_tokens')
+        .where({ id })
         .whereNull('revoked_at')
-        .update({ revoked_at: knex.fn.now(), revoked_reason: reason });
-      return updated > 0;
+        .update({ revoked_at: new Date(), revoked_reason: reason });
     },
 
     async revokeRefreshTokenFamily(
       familyId: string,
       reason: string,
-    ): Promise<number> {
-      return knex('refresh_tokens')
+    ): Promise<void> {
+      await knex('refresh_tokens')
         .where({ family_id: familyId })
         .whereNull('revoked_at')
-        .update({ revoked_at: knex.fn.now(), revoked_reason: reason });
+        .update({ revoked_at: new Date(), revoked_reason: reason });
     },
 
-    async revokeAllRefreshTokensForUser(
+    async revokeAllUserRefreshTokens(
       userId: string,
       reason: string,
-      exceptTokenHash?: string,
-    ): Promise<number> {
-      const q = knex('refresh_tokens')
+    ): Promise<void> {
+      await knex('refresh_tokens')
         .where({ user_id: userId })
-        .whereNull('revoked_at');
-      if (exceptTokenHash) {
-        q.whereNot({ token_hash: exceptTokenHash });
-      }
-      return q.update({ revoked_at: knex.fn.now(), revoked_reason: reason });
+        .whereNull('revoked_at')
+        .update({ revoked_at: new Date(), revoked_reason: reason });
     },
 
-    async createActionToken(input: CreateActionTokenInput): Promise<void> {
-      await knex.transaction(async (trx) => {
-        await trx('user_action_tokens')
-          .where({ user_id: input.userId, purpose: input.purpose })
-          .whereNull('used_at')
-          .whereNull('revoked_at')
-          .update({ revoked_at: trx.fn.now() });
-
-        await trx('user_action_tokens').insert({
+    async createActionToken(
+      input: CreateActionTokenInput,
+    ): Promise<ActionTokenRecord> {
+      const [inserted] = await knex<DbActionTokenRow>('user_action_tokens')
+        .insert({
           user_id: input.userId,
           purpose: input.purpose,
           token_hash: input.tokenHash,
           expires_at: input.expiresAt,
-        });
-      });
+        })
+        .returning('*');
+      if (!inserted) throw new Error('Action token insert returned no row');
+      return mapActionTokenRow(inserted);
     },
 
-    async consumeActionToken(
-      purpose: UserActionTokenPurpose,
+    async findActionTokenByHash(
       tokenHash: string,
-    ): Promise<string | null> {
+      purpose: ActionTokenPurpose,
+    ): Promise<ActionTokenRecord | null> {
+      const row = await knex<DbActionTokenRow>('user_action_tokens')
+        .where({ token_hash: tokenHash, purpose })
+        .first();
+      return row ? mapActionTokenRow(row) : null;
+    },
+
+    async revokeActiveActionTokens(
+      userId: string,
+      purpose: ActionTokenPurpose,
+    ): Promise<void> {
+      await knex('user_action_tokens')
+        .where({ user_id: userId, purpose })
+        .whereNull('used_at')
+        .whereNull('revoked_at')
+        .update({ revoked_at: new Date() });
+    },
+
+    async consumeEmailVerificationToken(
+      tokenId: string,
+      userId: string,
+    ): Promise<boolean> {
+      const now = new Date();
       return knex.transaction(async (trx) => {
-        const row = await trx('user_action_tokens')
-          .where({ purpose, token_hash: tokenHash })
+        const updatedCount = await trx('user_action_tokens')
+          .where({
+            id: tokenId,
+            user_id: userId,
+            purpose: 'email_verification',
+          })
           .whereNull('used_at')
           .whereNull('revoked_at')
-          .andWhere('expires_at', '>', trx.fn.now())
-          .forUpdate()
-          .first<{ id: string; user_id: string } | undefined>();
-        if (!row) return null;
-        await trx('user_action_tokens')
-          .where({ id: row.id })
-          .update({ used_at: trx.fn.now() });
-        return row.user_id;
+          .andWhere('expires_at', '>', now)
+          .update({ used_at: now });
+
+        if (updatedCount === 0) {
+          return false;
+        }
+
+        await trx('users')
+          .where({ id: userId })
+          .whereNot('status', 'locked')
+          .update({
+            status: 'active',
+            email_verified_at: now,
+            updated_at: now,
+          });
+
+        return true;
       });
     },
 
-    async enqueueNotification(entry: NotificationOutboxInsert): Promise<void> {
-      await knex('core_notification_outbox')
-        .insert({
-          idempotency_key: entry.idempotencyKey,
-          template_key: entry.templateKey,
-          recipient_email: entry.recipientEmail,
-          reference_type: entry.referenceType,
-          reference_id: entry.referenceId,
-          payload: JSON.stringify(entry.payload),
-          status: 'pending',
-        })
-        .onConflict('idempotency_key')
-        .ignore();
+    async consumePasswordResetToken(
+      tokenId: string,
+      userId: string,
+      newPasswordHash: string,
+    ): Promise<boolean> {
+      const now = new Date();
+      return knex.transaction(async (trx) => {
+        const updatedCount = await trx('user_action_tokens')
+          .where({
+            id: tokenId,
+            user_id: userId,
+            purpose: 'password_reset',
+          })
+          .whereNull('used_at')
+          .whereNull('revoked_at')
+          .andWhere('expires_at', '>', now)
+          .update({ used_at: now });
+
+        if (updatedCount === 0) {
+          return false;
+        }
+
+        await trx('users')
+          .where({ id: userId })
+          .update({ password_hash: newPasswordHash, updated_at: now });
+
+        await trx('refresh_tokens')
+          .where({ user_id: userId })
+          .whereNull('revoked_at')
+          .update({
+            revoked_at: now,
+            revoked_reason: 'password_reset',
+          });
+
+        return true;
+      });
+    },
+
+    async updateUserProfile(
+      userId: string,
+      input: { fullName: string; phone?: string | null },
+    ): Promise<UserRecord | null> {
+      const now = new Date();
+      const updateFields: Record<string, unknown> = {
+        full_name: input.fullName,
+        updated_at: now,
+      };
+      if (input.phone !== undefined) {
+        updateFields.phone = input.phone;
+      }
+
+      const [updated] = await knex<DbUserRow>('users')
+        .where({ id: userId })
+        .update(updateFields)
+        .returning('*');
+
+      if (!updated) {
+        return null;
+      }
+      const cinemaIds = await getCinemaIds(knex, updated.id);
+      return mapRowToRecord(updated, cinemaIds);
+    },
+
+    async updateUserPasswordAndRevokeSessions(
+      userId: string,
+      newPasswordHash: string,
+      revokeReason: string,
+    ): Promise<void> {
+      const now = new Date();
+      await knex.transaction(async (trx) => {
+        await trx('users')
+          .where({ id: userId })
+          .update({ password_hash: newPasswordHash, updated_at: now });
+        await trx('refresh_tokens')
+          .where({ user_id: userId })
+          .whereNull('revoked_at')
+          .update({ revoked_at: now, revoked_reason: revokeReason });
+      });
     },
 
     async listUsers(
-      query: AdminUsersQuery,
+      filter: AdminListUsersFilter,
     ): Promise<{ users: UserRecord[]; total: number }> {
-      const baseQuery = knex<DbUserRow>('users as u');
-      if (query.role) baseQuery.where('u.role', query.role);
-      if (query.status) baseQuery.where('u.status', query.status);
-      if (query.search) {
-        const pattern = `%${query.search.trim().toLowerCase()}%`;
-        baseQuery.where((qb) => {
-          qb.whereRaw('LOWER(u.email) LIKE ?', [pattern]).orWhereRaw(
-            'LOWER(u.full_name) LIKE ?',
-            [pattern],
-          );
-        });
-      }
-      if (query.cinemaId) {
-        baseQuery.whereExists(
-          knex('user_cinema_assignments as uca')
-            .select(knex.raw('1'))
-            .whereRaw('uca.user_id = u.id')
-            .where('uca.cinema_id', query.cinemaId),
-        );
-      }
-
-      const countRes = await baseQuery
-        .clone()
-        .count<{ count: string }[]>('* as count');
-      const total = Number(countRes[0]?.count ?? 0);
-
-      const pageSize = query.pageSize ?? 20;
-      const offset = (query.page - 1) * pageSize;
-      const rows = await baseQuery
-        .clone()
-        .select('u.*')
-        .orderBy('u.created_at', 'desc')
-        .limit(pageSize)
-        .offset(offset);
-
-      if (rows.length === 0) return { users: [], total };
-
-      const assignments = await knex<{ user_id: string; cinema_id: string }>(
-        'user_cinema_assignments',
-      )
-        .select('user_id', 'cinema_id')
-        .whereIn(
-          'user_id',
-          rows.map((r) => r.id),
-        );
-      const map = new Map<string, string[]>();
-      for (const a of assignments) {
-        const list = map.get(a.user_id) ?? [];
-        list.push(a.cinema_id);
-        map.set(a.user_id, list);
-      }
-      return {
-        users: rows.map((r) => mapRowToRecord(r, map.get(r.id) ?? [])),
-        total,
-      };
-    },
-
-    async updateUserRoleAndCinemas(
-      userId: string,
-      role: UserRole,
-      cinemaIds: string[],
-      assignedBy?: string | null,
-    ): Promise<UserRecord | null> {
-      return knex.transaction(async (trx) => {
-        const [updated] = await trx<DbUserRow>('users')
-          .where({ id: userId })
-          .update({ role, updated_at: trx.fn.now() })
-          .returning('*');
-        if (!updated) return null;
-
-        await trx('user_cinema_assignments').where({ user_id: userId }).del();
-        const uniqueCinemaIds = [...new Set(cinemaIds)];
-        if (uniqueCinemaIds.length > 0) {
-          await trx('user_cinema_assignments').insert(
-            uniqueCinemaIds.map((cinemaId) => ({
-              user_id: userId,
-              cinema_id: cinemaId,
-              assigned_by: assignedBy ?? null,
-            })),
-          );
+      const applyFilter = (qb: Knex.QueryBuilder) => {
+        if (filter.search) {
+          const pattern = `%${escapeIlike(filter.search)}%`;
+          qb.where((sub) => {
+            sub
+              .whereRaw("email ILIKE ? ESCAPE '\\'", [pattern])
+              .orWhereRaw("full_name ILIKE ? ESCAPE '\\'", [pattern]);
+          });
         }
-        return mapRowToRecord(updated, uniqueCinemaIds);
-      });
+        if (filter.role) {
+          qb.where('users.role', filter.role);
+        }
+        if (filter.allowedRoles && filter.allowedRoles.length > 0) {
+          qb.whereIn('users.role', filter.allowedRoles);
+        }
+        if (filter.status) {
+          qb.where('users.status', filter.status);
+        }
+        if (filter.cinemaId) {
+          qb.whereExists((sub) => {
+            sub
+              .select(knex.raw('1'))
+              .from('user_cinema_assignments')
+              .whereRaw('user_cinema_assignments.user_id = users.id')
+              .andWhere('user_cinema_assignments.cinema_id', filter.cinemaId!);
+          });
+        }
+        if (filter.allowedCinemaIds) {
+          if (filter.allowedCinemaIds.length === 0) {
+            qb.whereRaw('1 = 0');
+          } else {
+            qb.whereExists((sub) => {
+              sub
+                .select(knex.raw('1'))
+                .from('user_cinema_assignments')
+                .whereRaw('user_cinema_assignments.user_id = users.id')
+                .andWhere(
+                  'user_cinema_assignments.cinema_id',
+                  'in',
+                  filter.allowedCinemaIds!,
+                );
+            });
+          }
+        }
+      };
+
+      const countResult = await knex('users')
+        .modify(applyFilter)
+        .count<{ count: string }>('* as count')
+        .first();
+      const total = Number(countResult?.count ?? 0);
+
+      const offset = (filter.page - 1) * filter.limit;
+      const rows = (await knex<DbUserRow>('users')
+        .select('users.*')
+        .modify(applyFilter)
+        .orderBy('users.created_at', 'desc')
+        .limit(filter.limit)
+        .offset(offset)) as DbUserRow[];
+
+      const cinemaMap = await getCinemaIdsMap(
+        knex,
+        rows.map((row) => row.id),
+      );
+      const users = rows.map((row) =>
+        mapRowToRecord(row, cinemaMap.get(row.id) ?? []),
+      );
+
+      return { users, total };
     },
 
-    async updateUserStatus(
+    async createAdminUser(input: AdminCreateUserInput): Promise<UserRecord> {
+      try {
+        return await knex.transaction(async (trx) => {
+          const [inserted] = await trx<DbUserRow>('users')
+            .insert({
+              email: input.email,
+              password_hash: input.passwordHash,
+              full_name: input.fullName,
+              phone: input.phone ?? null,
+              role: input.role,
+              status: input.status,
+              email_verified_at: input.emailVerifiedAt ?? null,
+            })
+            .returning('*');
+          if (!inserted) throw new Error('User insert returned no row');
+
+          const uniqueCinemaIds = [...new Set(input.cinemaIds)];
+          if (uniqueCinemaIds.length > 0) {
+            await trx('user_cinema_assignments').insert(
+              uniqueCinemaIds.map((cinemaId) => ({
+                user_id: inserted.id,
+                cinema_id: cinemaId,
+                assigned_by: input.assignedBy,
+              })),
+            );
+          }
+
+          return mapRowToRecord(inserted, uniqueCinemaIds);
+        });
+      } catch (error) {
+        if (isPgUniqueViolation(error)) {
+          throw new DuplicateEmailError();
+        }
+        throw error;
+      }
+    },
+
+    async updateAdminUser(
       userId: string,
-      status: 'active' | 'locked',
-      reason?: string | null,
+      input: AdminUpdateUserInput,
     ): Promise<UserRecord | null> {
       return knex.transaction(async (trx) => {
-        const updates =
-          status === 'locked'
-            ? {
-                status,
-                locked_at: trx.fn.now(),
-                locked_reason: reason ?? null,
-                updated_at: trx.fn.now(),
-              }
-            : {
-                status,
-                locked_at: null,
-                locked_reason: null,
-                updated_at: trx.fn.now(),
-              };
+        const now = new Date();
+        const updates: Record<string, unknown> = { updated_at: now };
+        if (input.fullName !== undefined) {
+          updates.full_name = input.fullName;
+        }
+        if (input.phone !== undefined) {
+          updates.phone = input.phone;
+        }
+        if (input.role !== undefined) {
+          updates.role = input.role;
+        }
+
         const [updated] = await trx<DbUserRow>('users')
           .where({ id: userId })
           .update(updates)
           .returning('*');
-        if (!updated) return null;
 
-        if (status === 'locked') {
+        if (!updated) {
+          return null;
+        }
+
+        if (input.cinemaIds !== undefined) {
+          await trx('user_cinema_assignments').where({ user_id: userId }).del();
+          const uniqueCinemaIds = [...new Set(input.cinemaIds)];
+          if (uniqueCinemaIds.length > 0) {
+            await trx('user_cinema_assignments').insert(
+              uniqueCinemaIds.map((cinemaId) => ({
+                user_id: userId,
+                cinema_id: cinemaId,
+                assigned_by: input.assignedBy,
+              })),
+            );
+          }
+          return mapRowToRecord(updated, uniqueCinemaIds);
+        }
+
+        const existingAssignments = await trx<DbAssignmentRow>(
+          'user_cinema_assignments',
+        )
+          .select('cinema_id')
+          .where({ user_id: userId });
+
+        return mapRowToRecord(
+          updated,
+          existingAssignments.map((row) => row.cinema_id),
+        );
+      });
+    },
+
+    async updateUserStatusAndRevokeIfLocked(
+      userId: string,
+      input: { status: 'active' | 'locked'; lockedReason: string | null },
+    ): Promise<UserRecord | null> {
+      return knex.transaction(async (trx) => {
+        const now = new Date();
+        const isLocked = input.status === 'locked';
+        const [updated] = await trx<DbUserRow>('users')
+          .where({ id: userId })
+          .update({
+            status: input.status,
+            locked_at: isLocked ? now : null,
+            locked_reason: isLocked ? input.lockedReason : null,
+            updated_at: now,
+          })
+          .returning('*');
+
+        if (!updated) {
+          return null;
+        }
+
+        if (isLocked) {
           await trx('refresh_tokens')
             .where({ user_id: userId })
             .whereNull('revoked_at')
             .update({
-              revoked_at: trx.fn.now(),
+              revoked_at: now,
               revoked_reason: 'account_locked',
             });
         }
 
-        const assignments = await trx<{
-          user_id: string;
-          cinema_id: string;
-        }>('user_cinema_assignments')
+        const assignments = await trx<DbAssignmentRow>(
+          'user_cinema_assignments',
+        )
           .select('cinema_id')
           .where({ user_id: userId });
+
         return mapRowToRecord(
           updated,
-          assignments.map((a) => a.cinema_id),
+          assignments.map((row) => row.cinema_id),
         );
       });
     },

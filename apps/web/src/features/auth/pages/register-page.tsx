@@ -6,9 +6,9 @@ import {
   registerFormSchema,
   type RegisterFormValues,
 } from '@skycinema/contracts';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ApiError } from '@/lib/api';
+import { Button } from '../../../components/ui/button';
+import { Input } from '../../../components/ui/input';
+import { ApiError } from '../../../lib/api';
 import { registerAccount } from '../api';
 import { AuthCard } from '../components/auth-card';
 import { PasswordField } from '../components/password-field';
@@ -19,6 +19,7 @@ export function RegisterPage() {
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors },
   } = useForm<RegisterFormValues>({
     resolver: zodResolver(registerFormSchema),
@@ -33,11 +34,10 @@ export function RegisterPage() {
   const registerMutation = useMutation({
     mutationFn: registerAccount,
     onSuccess: (response) => {
-      navigate('/login', {
+      navigate('/verify-email', {
         replace: true,
         state: {
-          registeredEmail: response.data.email,
-          notice: 'Đăng ký thành công. Vui lòng đăng nhập để tiếp tục.',
+          email: response.data.email,
         },
       });
     },
@@ -57,6 +57,9 @@ export function RegisterPage() {
       : registerMutation.isError
         ? 'Không thể tạo tài khoản lúc này. Vui lòng thử lại.'
         : null;
+  const isUncertainEmailError =
+    registerMutation.error instanceof ApiError &&
+    registerMutation.error.code === 'EMAIL_DELIVERY_UNCERTAIN';
 
   return (
     <AuthCard
@@ -157,9 +160,18 @@ export function RegisterPage() {
         {serverError ? (
           <div
             role="alert"
-            className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
+            className="space-y-2 rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
           >
-            {serverError}
+            <p>{serverError}</p>
+            {isUncertainEmailError ? (
+              <Link
+                to="/verify-email"
+                state={{ email: getValues('email').trim() }}
+                className="inline-block font-semibold text-accent-foreground underline underline-offset-4"
+              >
+                Gửi lại email xác thực
+              </Link>
+            ) : null}
           </div>
         ) : null}
 

@@ -1,29 +1,33 @@
 import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import {
-  acceptedResponseSchema,
+  adminCreateUserRequestSchema,
+  adminUpdateUserRequestSchema,
+  adminUpdateUserStatusRequestSchema,
+  adminUserResponseSchema,
+  adminUsersListResponseSchema,
+  adminUsersQuerySchema,
   authMeResponseSchema,
   authSessionResponseSchema,
   changePasswordRequestSchema,
-  changePasswordResponseSchema,
   errorSchema,
   forgotPasswordRequestSchema,
   loginRequestSchema,
-  logoutAllResponseSchema,
-  logoutResponseSchema,
-  refreshResponseSchema,
+  messageResponseSchema,
   registerRequestSchema,
   registerResponseSchema,
   resendVerificationRequestSchema,
   resetPasswordRequestSchema,
-  resetPasswordResponseSchema,
   updateProfileRequestSchema,
-  updateProfileResponseSchema,
+  uuidParamSchema,
   verifyEmailRequestSchema,
-  verifyEmailResponseSchema,
 } from '@skycinema/contracts';
 
 const errorJsonContent = {
   'application/json': { schema: errorSchema },
+};
+
+const messageJsonContent = {
+  'application/json': { schema: messageResponseSchema },
 };
 
 export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
@@ -34,6 +38,16 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
       type: 'http',
       scheme: 'bearer',
       bearerFormat: 'JWT',
+    },
+  );
+
+  const refreshCookie = registry.registerComponent(
+    'securitySchemes',
+    'refreshCookie',
+    {
+      type: 'apiKey',
+      in: 'cookie',
+      name: 'sky_refresh_token',
     },
   );
 
@@ -50,19 +64,79 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
     },
     responses: {
       201: {
-        description: 'Đăng ký thành công',
+        description: 'Tạo tài khoản chờ xác thực email',
         content: { 'application/json': { schema: registerResponseSchema } },
       },
       400: {
         description: 'Dữ liệu đầu vào không hợp lệ',
         content: errorJsonContent,
       },
-      409: {
-        description: 'Email đã được đăng ký',
+      409: { description: 'Email đã được đăng ký', content: errorJsonContent },
+      429: { description: 'Quá nhiều yêu cầu', content: errorJsonContent },
+      502: {
+        description: 'Gửi email xác thực thất bại',
         content: errorJsonContent,
       },
-      429: {
-        description: 'Quá nhiều yêu cầu',
+      503: {
+        description: 'Dịch vụ gửi email chưa sẵn sàng',
+        content: errorJsonContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/auth/verify-email',
+    tags: ['Auth'],
+    summary: 'Xác thực email kích hoạt tài khoản',
+    request: {
+      body: {
+        required: true,
+        content: { 'application/json': { schema: verifyEmailRequestSchema } },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Xác thực email thành công',
+        content: messageJsonContent,
+      },
+      400: {
+        description: 'Token không hợp lệ hoặc đã hết hạn',
+        content: errorJsonContent,
+      },
+      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/auth/resend-verification',
+    tags: ['Auth'],
+    summary: 'Gửi lại email xác thực tài khoản',
+    request: {
+      body: {
+        required: true,
+        content: {
+          'application/json': { schema: resendVerificationRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Phản hồi gửi lại email xác thực',
+        content: messageJsonContent,
+      },
+      400: {
+        description: 'Dữ liệu đầu vào không hợp lệ',
+        content: errorJsonContent,
+      },
+      429: { description: 'Quá nhiều yêu cầu', content: errorJsonContent },
+      502: {
+        description: 'Gửi lại email xác thực thất bại',
+        content: errorJsonContent,
+      },
+      503: {
+        description: 'Dịch vụ gửi email chưa sẵn sàng',
         content: errorJsonContent,
       },
     },
@@ -72,7 +146,7 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
     method: 'post',
     path: '/api/v1/auth/login',
     tags: ['Auth'],
-    summary: 'Đăng nhập và nhận access token JWT',
+    summary: 'Đăng nhập, cấp Access Token JWT và cookie Refresh Token',
     request: {
       body: {
         required: true,
@@ -96,10 +170,99 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
         description: 'Tài khoản bị khóa hoặc chưa xác thực email',
         content: errorJsonContent,
       },
-      429: {
-        description: 'Quá nhiều yêu cầu',
+      429: { description: 'Quá nhiều yêu cầu', content: errorJsonContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/auth/refresh',
+    tags: ['Auth'],
+    summary: 'Xoay vòng Refresh Token cookie và cấp Access Token mới',
+    security: [{ [refreshCookie.name]: [] }],
+    responses: {
+      200: {
+        description: 'Làm mới phiên thành công',
+        content: { 'application/json': { schema: authSessionResponseSchema } },
+      },
+      401: {
+        description: 'Cookie không hợp lệ hoặc phiên đã bị thu hồi',
         content: errorJsonContent,
       },
+      403: {
+        description: 'Origin không được phép hoặc tài khoản đã bị khóa',
+        content: errorJsonContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/auth/logout',
+    tags: ['Auth'],
+    summary: 'Đăng xuất và thu hồi Refresh Token hiện tại',
+    security: [{ [refreshCookie.name]: [] }],
+    responses: {
+      200: { description: 'Đăng xuất thành công', content: messageJsonContent },
+      403: { description: 'Origin không được phép', content: errorJsonContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/auth/forgot-password',
+    tags: ['Auth'],
+    summary: 'Yêu cầu đặt lại mật khẩu qua email',
+    request: {
+      body: {
+        required: true,
+        content: {
+          'application/json': { schema: forgotPasswordRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Phản hồi chung không lộ trạng thái tài khoản',
+        content: messageJsonContent,
+      },
+      400: {
+        description: 'Dữ liệu đầu vào không hợp lệ',
+        content: errorJsonContent,
+      },
+      429: { description: 'Quá nhiều yêu cầu', content: errorJsonContent },
+      502: {
+        description: 'Gửi email đặt lại mật khẩu thất bại',
+        content: errorJsonContent,
+      },
+      503: {
+        description: 'Dịch vụ gửi email chưa sẵn sàng',
+        content: errorJsonContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/auth/reset-password',
+    tags: ['Auth'],
+    summary: 'Đặt lại mật khẩu mới bằng token và thu hồi các phiên cũ',
+    request: {
+      body: {
+        required: true,
+        content: { 'application/json': { schema: resetPasswordRequestSchema } },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Đặt lại mật khẩu thành công',
+        content: messageJsonContent,
+      },
+      400: {
+        description: 'Token hoặc mật khẩu mới không hợp lệ',
+        content: errorJsonContent,
+      },
+      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
     },
   });
 
@@ -118,152 +281,30 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
         description: 'Thiếu hoặc token không hợp lệ',
         content: errorJsonContent,
       },
-      403: {
-        description: 'Tài khoản đã bị khóa',
-        content: errorJsonContent,
-      },
+      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
     },
   });
 
   registry.registerPath({
-    method: 'post',
-    path: '/api/v1/auth/refresh',
-    tags: ['Auth'],
-    summary: 'Xoay vòng refresh cookie và cấp access token mới',
-    responses: {
-      200: {
-        description: 'Phiên đăng nhập mới',
-        content: { 'application/json': { schema: refreshResponseSchema } },
-      },
-      401: {
-        description: 'Refresh token không hợp lệ hoặc bị dùng lại',
-        content: errorJsonContent,
-      },
-    },
-  });
-
-  registry.registerPath({
-    method: 'post',
-    path: '/api/v1/auth/logout',
-    tags: ['Auth'],
-    summary: 'Đăng xuất phiên hiện tại',
-    responses: {
-      200: {
-        description: 'Đã đăng xuất',
-        content: { 'application/json': { schema: logoutResponseSchema } },
-      },
-    },
-  });
-
-  registry.registerPath({
-    method: 'post',
-    path: '/api/v1/auth/logout-all',
-    tags: ['Auth'],
-    summary: 'Đăng xuất trên mọi thiết bị',
+    method: 'get',
+    path: '/api/v1/users/me',
+    tags: ['Users'],
+    summary: 'Xem hồ sơ người dùng hiện tại',
     security: [{ [bearerAuth.name]: [] }],
     responses: {
       200: {
-        description: 'Đã thu hồi toàn bộ phiên',
-        content: { 'application/json': { schema: logoutAllResponseSchema } },
+        description: 'Thông tin hồ sơ người dùng',
+        content: { 'application/json': { schema: authMeResponseSchema } },
       },
       401: { description: 'Chưa đăng nhập', content: errorJsonContent },
-    },
-  });
-
-  registry.registerPath({
-    method: 'post',
-    path: '/api/v1/auth/verify-email',
-    tags: ['Auth'],
-    summary: 'Xác thực email từ token',
-    request: {
-      body: {
-        required: true,
-        content: { 'application/json': { schema: verifyEmailRequestSchema } },
-      },
-    },
-    responses: {
-      200: {
-        description: 'Email đã được xác thực',
-        content: { 'application/json': { schema: verifyEmailResponseSchema } },
-      },
-      400: {
-        description: 'Token không hợp lệ hoặc hết hạn',
-        content: errorJsonContent,
-      },
-    },
-  });
-
-  registry.registerPath({
-    method: 'post',
-    path: '/api/v1/auth/resend-verification',
-    tags: ['Auth'],
-    summary: 'Gửi lại email xác thực (anti-enumeration)',
-    request: {
-      body: {
-        required: true,
-        content: {
-          'application/json': { schema: resendVerificationRequestSchema },
-        },
-      },
-    },
-    responses: {
-      200: {
-        description: 'Đã tiếp nhận yêu cầu',
-        content: { 'application/json': { schema: acceptedResponseSchema } },
-      },
-    },
-  });
-
-  registry.registerPath({
-    method: 'post',
-    path: '/api/v1/auth/forgot-password',
-    tags: ['Auth'],
-    summary: 'Yêu cầu đặt lại mật khẩu (anti-enumeration)',
-    request: {
-      body: {
-        required: true,
-        content: {
-          'application/json': { schema: forgotPasswordRequestSchema },
-        },
-      },
-    },
-    responses: {
-      200: {
-        description: 'Đã tiếp nhận yêu cầu',
-        content: { 'application/json': { schema: acceptedResponseSchema } },
-      },
-    },
-  });
-
-  registry.registerPath({
-    method: 'post',
-    path: '/api/v1/auth/reset-password',
-    tags: ['Auth'],
-    summary: 'Đặt lại mật khẩu từ token',
-    request: {
-      body: {
-        required: true,
-        content: { 'application/json': { schema: resetPasswordRequestSchema } },
-      },
-    },
-    responses: {
-      200: {
-        description: 'Đặt lại mật khẩu thành công',
-        content: {
-          'application/json': { schema: resetPasswordResponseSchema },
-        },
-      },
-      400: {
-        description: 'Token không hợp lệ hoặc hết hạn',
-        content: errorJsonContent,
-      },
+      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
     },
   });
 
   registry.registerPath({
     method: 'patch',
-    path: '/api/v1/auth/profile',
-    tags: ['Auth'],
+    path: '/api/v1/users/me',
+    tags: ['Users'],
     summary: 'Cập nhật hồ sơ cá nhân',
     security: [{ [bearerAuth.name]: [] }],
     request: {
@@ -275,19 +316,22 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
     responses: {
       200: {
         description: 'Hồ sơ đã cập nhật',
-        content: {
-          'application/json': { schema: updateProfileResponseSchema },
-        },
+        content: { 'application/json': { schema: authMeResponseSchema } },
       },
-      400: { description: 'Dữ liệu không hợp lệ', content: errorJsonContent },
+      400: {
+        description: 'Dữ liệu đầu vào không hợp lệ',
+        content: errorJsonContent,
+      },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
     },
   });
 
   registry.registerPath({
     method: 'post',
-    path: '/api/v1/auth/change-password',
-    tags: ['Auth'],
-    summary: 'Đổi mật khẩu (thu hồi các phiên khác)',
+    path: '/api/v1/users/me/change-password',
+    tags: ['Users'],
+    summary: 'Đổi mật khẩu và thu hồi các phiên hiện có',
     security: [{ [bearerAuth.name]: [] }],
     request: {
       body: {
@@ -300,12 +344,124 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
     responses: {
       200: {
         description: 'Đổi mật khẩu thành công',
+        content: messageJsonContent,
+      },
+      400: {
+        description: 'Mật khẩu hiện tại sai hoặc dữ liệu không hợp lệ',
+        content: errorJsonContent,
+      },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/admin/users',
+    tags: ['Admin Users'],
+    summary: 'Danh sách người dùng (Admin toàn hệ thống, Manager theo cụm rạp)',
+    security: [{ [bearerAuth.name]: [] }],
+    request: { query: adminUsersQuerySchema },
+    responses: {
+      200: {
+        description: 'Danh sách người dùng có phân trang',
         content: {
-          'application/json': { schema: changePasswordResponseSchema },
+          'application/json': { schema: adminUsersListResponseSchema },
         },
       },
       400: {
-        description: 'Mật khẩu hiện tại không đúng',
+        description: 'Tham số truy vấn không hợp lệ',
+        content: errorJsonContent,
+      },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      403: {
+        description: 'Không đủ quyền truy cập',
+        content: errorJsonContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/admin/users',
+    tags: ['Admin Users'],
+    summary: 'Tạo tài khoản nhân sự/người dùng nội bộ',
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      body: {
+        required: true,
+        content: {
+          'application/json': { schema: adminCreateUserRequestSchema },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: 'Tạo tài khoản thành công',
+        content: { 'application/json': { schema: adminUserResponseSchema } },
+      },
+      400: { description: 'Dữ liệu không hợp lệ', content: errorJsonContent },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      403: { description: 'Không đủ quyền', content: errorJsonContent },
+      409: { description: 'Email đã tồn tại', content: errorJsonContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'patch',
+    path: '/api/v1/admin/users/{id}',
+    tags: ['Admin Users'],
+    summary: 'Cập nhật thông tin, vai trò hoặc cụm rạp được gán',
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: uuidParamSchema,
+      body: {
+        required: true,
+        content: {
+          'application/json': { schema: adminUpdateUserRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Cập nhật thành công',
+        content: { 'application/json': { schema: adminUserResponseSchema } },
+      },
+      400: { description: 'Dữ liệu không hợp lệ', content: errorJsonContent },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      403: { description: 'Không đủ quyền', content: errorJsonContent },
+      404: {
+        description: 'Không tìm thấy người dùng',
+        content: errorJsonContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'patch',
+    path: '/api/v1/admin/users/{id}/status',
+    tags: ['Admin Users'],
+    summary: 'Khóa hoặc mở khóa tài khoản người dùng',
+    security: [{ [bearerAuth.name]: [] }],
+    request: {
+      params: uuidParamSchema,
+      body: {
+        required: true,
+        content: {
+          'application/json': { schema: adminUpdateUserStatusRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Cập nhật trạng thái thành công',
+        content: { 'application/json': { schema: adminUserResponseSchema } },
+      },
+      400: { description: 'Dữ liệu không hợp lệ', content: errorJsonContent },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      403: { description: 'Không đủ quyền', content: errorJsonContent },
+      404: {
+        description: 'Không tìm thấy người dùng',
         content: errorJsonContent,
       },
     },

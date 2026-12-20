@@ -5,6 +5,7 @@ import {
   adminBookingRefundRequestSchema,
   bookingCombosQuerySchema,
   createBookingRequestSchema,
+  paymentSimulationRequestSchema,
   createSeatHoldRequestSchema,
   lookupBookingRequestSchema,
 } from '@skycinema/contracts';
@@ -330,6 +331,31 @@ export function createBookingsRouter(
     },
   );
 
+  router.post(
+    '/bookings/:bookingId/payments/:paymentTransactionId/simulate',
+    optionalAuth,
+    async (req, res, next) => {
+      try {
+        const params = paymentTxParamsSchema.safeParse(req.params);
+        const body = paymentSimulationRequestSchema.safeParse(req.body);
+        if (!params.success || !body.success || !req.is('application/json'))
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Kết quả mô phỏng không hợp lệ.',
+          );
+        await service.simulatePayment(
+          params.data.bookingId,
+          params.data.paymentTransactionId,
+          body.data.status,
+          resolveBookingRequestContext(req, res, { issueIfMissing: false }),
+        );
+        res.status(202).end();
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
   router.post('/internal/bookings/payment-callback', async (req, res, next) => {
     try {
       const reqWithRaw = req as Request & { rawBody?: string };

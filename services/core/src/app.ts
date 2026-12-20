@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import swaggerUi from 'swagger-ui-express';
 import {
   createBaseApp,
   createRedisRateLimitStore,
@@ -8,12 +9,14 @@ import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
 import {
+  createAdminUsersRouter,
+  createAuthEmailDispatcher,
   createAuthRouter,
   createKnexAuthRepository,
+  createUsersRouter,
+  type AuthEmailDispatcher,
   type AuthRepository,
-  type AuthServiceOptions,
 } from './modules/auth';
-import { createAdminUsersRouter } from './modules/auth/admin-users.router';
 import { createKnexReportsRepository } from './modules/reports/reports.repository';
 import { createReportsRouter } from './modules/reports/reports.router';
 import { isBookingsError } from './modules/bookings/bookings.errors';
@@ -50,7 +53,7 @@ import {
 export interface CreateAppOptions {
   database?: Knex;
   authRepository?: AuthRepository;
-  authOptions?: AuthServiceOptions;
+  authEmailDispatcher?: AuthEmailDispatcher;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
   comboCatalogProvider?: ComboCatalogProvider;
@@ -63,7 +66,7 @@ export interface CreateAppOptions {
 export function createAppWithLifecycle({
   database = db,
   authRepository,
-  authOptions,
+  authEmailDispatcher,
   bookingsRepository,
   seatLayoutProvider,
   comboCatalogProvider,
@@ -119,27 +122,33 @@ export function createAppWithLifecycle({
       },
     ];
   });
-
-  const resolvedAuthRepository =
-    authRepository ?? createKnexAuthRepository(database);
-  const enableLiveAuthLookup =
-    Boolean(authRepository) || env.NODE_ENV !== 'test';
-  if (enableLiveAuthLookup) {
-    app.use((req, _res, next) => {
-      req.liveAuthResolver = (userId) =>
-        resolvedAuthRepository.getLiveAuthState(userId);
-      next();
-    });
-  }
-
+  app.get('/api/v1/ready', async (req, res) => {
+    try {
+      await database.raw('select 1');
+      res.json({ data: { service: 'core', status: 'ready' } });
+    } catch {
+      res.status(503).json({
+        error: { code: 'NOT_READY', message: 'CSDL chưa sẵn sàng' },
+        requestId: String(req.id),
+      });
+    }
+  });
+  app.get('/openapi.json', (_req, res) => {
+    res.json(openapi);
+  });
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
+  const resolvedEmailDispatcher =
+    authEmailDispatcher ?? createAuthEmailDispatcher();
   app.use(
     '/api/v1/auth',
-    createAuthRouter(resolvedAuthRepository, authOptions),
+    createAuthRouter(resolvedAuthRepo, resolvedEmailDispatcher),
   );
   app.use(
-    '/api/v1/admin/users',
-    createAdminUsersRouter(resolvedAuthRepository),
+    '/api/v1/users',
+    createUsersRouter(resolvedAuthRepo, resolvedEmailDispatcher),
   );
+  app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
   app.use(
     '/api/v1/admin/reports',
     createReportsRouter(createKnexReportsRepository(database)),

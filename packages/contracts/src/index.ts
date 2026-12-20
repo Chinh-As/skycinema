@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { paymentCallbackAckSchema } from './payment';
 
 export * from './auth';
+export * from './auth-email';
 export * from './cinemas';
 export * from './movies';
 export * from './scheduling';

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -10,39 +10,33 @@ import {
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { ApiError } from '../../../lib/api';
-import { resendVerificationEmail, verifyEmailAccount } from '../api';
+import { resendVerification, verifyEmail } from '../api';
 import { AuthCard } from '../components/auth-card';
+
+type VerifyLocationState = {
+  email?: string;
+} | null;
+
+const RESEND_COOLDOWN_SECONDS = 60;
 
 export function VerifyEmailPage() {
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token')?.trim() ?? '';
-  const initialEmail = searchParams.get('email')?.trim() ?? '';
-  const [verified, setVerified] = useState(false);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
-  const [verifying, setVerifying] = useState(Boolean(token));
+  const location = useLocation();
+  const locationState = (location.state as VerifyLocationState) ?? null;
+  const tokenFromQuery = searchParams.get('token')?.trim() ?? '';
+  const verifiedTokenRef = useRef<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
 
-  useEffect(() => {
-    if (!token) return;
-    let active = true;
-    void verifyEmailAccount({ token })
-      .then(() => {
-        if (active) setVerified(true);
-      })
-      .catch((error) => {
-        if (!active) return;
-        setVerifyError(
-          error instanceof ApiError
-            ? error.message
-            : 'Không thể xác thực email lúc này. Vui lòng thử lại.',
-        );
-      })
-      .finally(() => {
-        if (active) setVerifying(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [token]);
+  const verifyMutation = useMutation({
+    mutationFn: verifyEmail,
+  });
+
+  const resendMutation = useMutation({
+    mutationFn: resendVerification,
+    onSuccess: () => {
+      setCooldown(RESEND_COOLDOWN_SECONDS);
+    },
+  });
 
   const {
     register,
@@ -50,111 +44,174 @@ export function VerifyEmailPage() {
     formState: { errors },
   } = useForm<ResendVerificationRequest>({
     resolver: zodResolver(resendVerificationRequestSchema),
-    defaultValues: { email: initialEmail },
+    defaultValues: {
+      email: locationState?.email ?? '',
+    },
   });
 
-  const resendMutation = useMutation({
-    mutationFn: resendVerificationEmail,
-  });
+  useEffect(() => {
+    if (!tokenFromQuery || verifiedTokenRef.current === tokenFromQuery) {
+      return;
+    }
+    verifiedTokenRef.current = tokenFromQuery;
+    verifyMutation.mutate({ token: tokenFromQuery });
+  }, [tokenFromQuery, verifyMutation]);
+
+  useEffect(() => {
+    if (cooldown <= 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown]);
+
+  const onResendSubmit = (values: ResendVerificationRequest) => {
+    resendMutation.mutate(values);
+  };
+
+  const resendError =
+    resendMutation.error instanceof ApiError
+      ? resendMutation.error.message
+      : resendMutation.isError
+        ? 'Không thể gửi lại email xác thực. Vui lòng thử lại.'
+        : null;
+
+  const verifyError =
+    verifyMutation.error instanceof ApiError
+      ? verifyMutation.error.message
+      : verifyMutation.isError
+        ? 'Liên kết xác thực không hợp lệ hoặc đã hết hạn.'
+        : null;
 
   return (
     <AuthCard
       title="Xác thực email"
-      description="Kích hoạt tài khoản SkyCinema của bạn bằng liên kết xác thực gửi qua email."
+      description="Hoàn tất bước xác minh địa chỉ email để kích hoạt tài khoản SkyCinema của bạn."
       footer={
-        <Link
-          to="/login"
-          className="font-semibold text-accent-foreground underline-offset-4 hover:underline"
-        >
-          Quay lại đăng nhập
-        </Link>
+        <>
+          Quay lại trang{' '}
+          <Link
+            to="/login"
+            className="font-semibold text-accent-foreground underline-offset-4 hover:underline"
+          >
+            Đăng nhập
+          </Link>
+        </>
       }
     >
-      {verifying ? (
-        <div
-          role="status"
-          className="rounded-control border border-border bg-secondary px-4 py-3 text-sm text-foreground"
-        >
-          Đang xác thực địa chỉ email của bạn...
-        </div>
-      ) : null}
+      {tokenFromQuery ? (
+        <div className="space-y-4">
+          {verifyMutation.isPending ? (
+            <div
+              role="status"
+              className="rounded-control border border-border bg-muted p-4 text-sm text-foreground"
+            >
+              Đang kiểm tra mã xác thực email…
+            </div>
+          ) : null}
 
-      {verified ? (
-        <div className="space-y-4">
-          <div
-            role="status"
-            className="rounded-control border border-success/40 bg-success/10 px-4 py-3 text-sm text-foreground"
-          >
-            Email đã được xác thực thành công. Bạn có thể đăng nhập ngay bây
-            giờ.
-          </div>
-          <Button asChild className="w-full">
-            <Link to="/login">Đăng nhập ngay</Link>
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-4">
+          {verifyMutation.isSuccess ? (
+            <div className="space-y-4">
+              <div
+                role="status"
+                className="rounded-control border border-success/30 bg-success-soft p-4 text-sm text-success"
+              >
+                {verifyMutation.data.data.message}
+              </div>
+              <Button asChild className="w-full">
+                <Link to="/login">Đăng nhập ngay</Link>
+              </Button>
+            </div>
+          ) : null}
+
           {verifyError ? (
             <div
               role="alert"
-              className="rounded-control border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-destructive-soft p-4 text-sm font-medium text-destructive"
             >
               {verifyError}
             </div>
           ) : null}
-
-          <form
-            onSubmit={(e) =>
-              void handleSubmit((v) => resendMutation.mutate(v))(e)
-            }
-            noValidate
-            className="space-y-3"
-          >
-            <p className="text-sm text-muted-foreground">
-              Chưa nhận được email hoặc liên kết đã hết hạn? Nhập email để gửi
-              lại liên kết xác thực.
-            </p>
-            <div className="space-y-1.5">
-              <label
-                htmlFor="verify-email-input"
-                className="text-sm font-medium text-foreground"
-              >
-                Email
-              </label>
-              <Input
-                id="verify-email-input"
-                type="email"
-                autoComplete="email"
-                placeholder="ban@skycinema.vn"
-                {...register('email')}
-              />
-              {errors.email ? (
-                <p className="text-xs text-destructive">
-                  {errors.email.message}
-                </p>
-              ) : null}
-            </div>
-            {resendMutation.isSuccess ? (
-              <div
-                role="status"
-                className="rounded-control border border-success/40 bg-success/10 px-4 py-3 text-sm text-foreground"
-              >
-                Nếu email tồn tại và chưa xác thực, chúng tôi đã gửi liên kết
-                mới vào hộp thư của bạn.
-              </div>
-            ) : null}
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={resendMutation.isPending}
-            >
-              {resendMutation.isPending
-                ? 'Đang gửi...'
-                : 'Gửi lại email xác thực'}
-            </Button>
-          </form>
+        </div>
+      ) : (
+        <div
+          role="status"
+          className="mb-5 rounded-control border border-border bg-accent p-4 text-sm text-accent-foreground"
+        >
+          {locationState?.email
+            ? `Chúng tôi đã gửi liên kết xác thực đến ${locationState.email}. Vui lòng kiểm tra hộp thư (hoặc Mailpit ở môi trường local) để kích hoạt tài khoản.`
+            : 'Vui lòng mở liên kết xác thực trong email của bạn hoặc nhập email bên dưới để nhận liên kết mới.'}
         </div>
       )}
+
+      {!verifyMutation.isSuccess ? (
+        <form
+          onSubmit={(event) => void handleSubmit(onResendSubmit)(event)}
+          noValidate
+          className="mt-4 space-y-4"
+        >
+          <div className="space-y-2">
+            <label
+              htmlFor="verify-resend-email"
+              className="block text-sm font-semibold text-foreground"
+            >
+              Gửi lại email xác thực
+            </label>
+            <Input
+              id="verify-resend-email"
+              type="email"
+              autoComplete="email"
+              placeholder="ten@example.com"
+              aria-invalid={Boolean(errors.email)}
+              aria-describedby={
+                errors.email ? 'verify-resend-email-error' : undefined
+              }
+              {...register('email')}
+            />
+            {errors.email ? (
+              <p
+                id="verify-resend-email-error"
+                role="alert"
+                className="text-sm font-medium text-destructive"
+              >
+                {errors.email.message}
+              </p>
+            ) : null}
+          </div>
+
+          {resendMutation.isSuccess ? (
+            <div
+              role="status"
+              className="rounded-control border border-success/30 bg-success-soft p-3 text-sm text-success"
+            >
+              {resendMutation.data.data.message}
+            </div>
+          ) : null}
+
+          {resendError ? (
+            <div
+              role="alert"
+              className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
+            >
+              {resendError}
+            </div>
+          ) : null}
+
+          <Button
+            type="submit"
+            variant="outline"
+            className="w-full"
+            disabled={cooldown > 0}
+            loading={resendMutation.isPending}
+          >
+            {cooldown > 0
+              ? `Gửi lại sau ${cooldown}s`
+              : 'Gửi lại email xác thực'}
+          </Button>
+        </form>
+      ) : null}
     </AuthCard>
   );
 }

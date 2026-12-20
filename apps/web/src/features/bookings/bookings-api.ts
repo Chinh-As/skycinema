@@ -466,3 +466,20 @@ export async function fetchShowtimeAudience(
     .filter((b) => b.showtimeId === showtimeId && b.status === 'confirmed')
     .map(cloneBooking);
 }
+
+export async function simulateBookingPayment(
+  bookingId: string,
+  transactionId: string,
+  status: 'succeeded' | 'failed',
+  accessToken: string | null,
+) {
+  try {
+    await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/payments/${encodeURIComponent(transactionId)}/simulate`,
+      { status },
+      { accessToken: accessToken ?? undefined },
+    );
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}

@@ -8,6 +8,9 @@ import { openapi } from './openapi';
 import { createDemoEmailRouter } from './modules/demo-email/routes';
 import { createDemoEmailService } from './modules/demo-email/service';
 import { createDemoMailer } from './modules/demo-email/mailer';
+import { createAuthEmailRouter } from './modules/auth-email/routes';
+import { createAuthEmailService } from './modules/auth-email/service';
+import { createAuthEmailMailer } from './modules/auth-email/mailer';
 import { createNotificationEmailsRouter } from './modules/emails/routes';
 import {
   createNotificationEmailService,
@@ -89,6 +92,28 @@ export function createAppWithLifecycle() {
       }),
     );
   }
+  app.use(
+    '/api/v1/internal/auth-emails',
+    createAuthEmailRouter({
+      serviceToken: env.NOTIFICATION_SERVICE_TOKEN,
+      service:
+        env.NOTIFICATION_SERVICE_TOKEN.length >= 32 &&
+        /^[a-f0-9]{64}$/i.test(
+          env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY,
+        )
+          ? createAuthEmailService({
+              database: db,
+              encryptionKey:
+                env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY,
+              sendMail: createAuthEmailMailer({
+                host: env.SMTP_HOST,
+                port: env.SMTP_PORT,
+                from: env.SMTP_FROM,
+              }),
+            })
+          : null,
+    }),
+  );
   base.finish();
   return base;
 }

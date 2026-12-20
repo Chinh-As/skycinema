@@ -16,7 +16,19 @@ import { SkyBand } from '../../components/sky/sky-band';
 import { Badge } from '../../components/ui/badge';
 import './payments.css';
 
+import LivePayment from './live-payment';
 export default function PaymentPreviewLayout() {
+  const [params] = useSearchParams();
+  const ref = params.get('bookingRef') ?? params.get('bookingId');
+  if (
+    ref &&
+    (/^SKC-/i.test(ref) ||
+      /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ref))
+  )
+    return <LivePayment key={ref} reference={ref} />;
+  return <PreviewLayout />;
+}
+function PreviewLayout() {
   const [params] = useSearchParams();
   const { pathname, state } = useLocation();
   const ref = params.get('bookingRef');

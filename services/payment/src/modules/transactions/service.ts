@@ -1,3 +1,4 @@
+import { expirePending } from '../callbacks/outcome';
 import type { Knex } from 'knex';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -36,6 +37,7 @@ export type PaymentService = ReturnType<typeof createPaymentService>;
 export function createPaymentService(options: {
   database: Knex;
   frontendUrl: string;
+  maxAttempts?: number;
   now?: () => Date;
   gateway?: PaymentGatewayAdapter;
   maxWebhookAttempts?: number;
@@ -58,16 +60,11 @@ export function createPaymentService(options: {
       },
     };
   }
-  async function refreshExpired(id: string, at: Date) {
-    await options
-      .database('payment_transactions')
-      .where({ id, status: 'pending' })
-      .where('expires_at', '<=', at)
-      .update({ status: 'expired', completed_at: at, updated_at: at });
-  }
   return {
     async get(id: string) {
-      await refreshExpired(id, now());
+      await options.database.transaction((trx) =>
+        expirePending(trx, now(), options.maxAttempts ?? 5, id),
+      );
       const row = await options
         .database<PaymentRow>('payment_transactions')
         .where({ id, caller_service: 'core' })

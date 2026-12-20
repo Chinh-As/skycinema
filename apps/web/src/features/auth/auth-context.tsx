@@ -9,8 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 import type { AuthSessionResponse, AuthUser } from '@skycinema/contracts';
-import { setAuthRefreshHandler, setAuthTokenProvider } from '../../lib/api';
-import { logoutAccount, refreshSession } from './api';
+import { ApiError, apiRequest } from '../../lib/api';
+import { logoutSession, refreshSession } from './api';
 
 type AuthSession = {
   user: AuthUser;
@@ -21,13 +21,34 @@ type AuthContextValue = {
   user: AuthUser | null;
   accessToken: string | null;
   isAuthenticated: boolean;
-  isLoading: boolean;
+  isBootstrapping: boolean;
   setSession: (session: AuthSessionResponse['data']) => void;
   updateUser: (user: AuthUser) => void;
-  logout: () => void;
+  refreshAccessToken: () => Promise<string | null>;
+  authenticatedRequest: (
+    path: string,
+    options?: RequestInit,
+  ) => Promise<unknown>;
+  logout: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+// Shared promise deduplicates concurrent refresh requests (including React StrictMode mounts).
+let inflightRefreshPromise: Promise<AuthSessionResponse['data'] | null> | null =
+  null;
+
+async function runSingleRefresh(): Promise<AuthSessionResponse['data'] | null> {
+  if (!inflightRefreshPromise) {
+    inflightRefreshPromise = refreshSession()
+      .then((res) => res.data)
+      .catch(() => null)
+      .finally(() => {
+        inflightRefreshPromise = null;
+      });
+  }
+  return inflightRefreshPromise;
+}
 
 export function getUserInitials(fullName: string): string {
   const words = fullName.trim().split(/\s+/).filter(Boolean);
@@ -40,112 +61,127 @@ export function getUserInitials(fullName: string): string {
   return (words[0]![0]! + words[words.length - 1]![0]!).toUpperCase();
 }
 
-function isDemoPaymentPreview(): boolean {
-  return (
-    window.location.pathname.startsWith('/payments') &&
-    new URLSearchParams(window.location.search)
-      .get('bookingRef')
-      ?.startsWith('SKY-DEMO-') === true
-  );
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSessionState] = useState<AuthSession | null>(null);
-  const [isLoading, setIsLoading] = useState(() => !isDemoPaymentPreview());
-  const tokenRef = useRef<string | null>(null);
-  const authEpochRef = useRef(0);
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const sessionRef = useRef<AuthSession | null>(null);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
 
   const setSession = useCallback((data: AuthSessionResponse['data']) => {
-    authEpochRef.current += 1;
-    tokenRef.current = data.accessToken;
-    setSessionState({
-      user: data.user,
-      accessToken: data.accessToken,
-    });
-    setIsLoading(false);
+    const next = { user: data.user, accessToken: data.accessToken };
+    sessionRef.current = next;
+    setSessionState(next);
   }, []);
 
   const updateUser = useCallback((user: AuthUser) => {
-    setSessionState((prev) => (prev ? { ...prev, user } : prev));
-  }, []);
-
-  const clearSession = useCallback(() => {
-    authEpochRef.current += 1;
-    tokenRef.current = null;
-    setSessionState(null);
-    setIsLoading(false);
-  }, []);
-
-  const logout = useCallback(() => {
-    clearSession();
-    void logoutAccount().catch(() => {
-      // Cookie cleanup best-effort; local session is already cleared.
+    setSessionState((current) => {
+      if (!current) {
+        return current;
+      }
+      const next = { ...current, user };
+      sessionRef.current = next;
+      return next;
     });
-  }, [clearSession]);
+  }, []);
+
+  const refreshAccessToken = useCallback(async (): Promise<string | null> => {
+    const nextData = await runSingleRefresh();
+    if (!nextData) {
+      sessionRef.current = null;
+      setSessionState(null);
+      return null;
+    }
+    const next = { user: nextData.user, accessToken: nextData.accessToken };
+    sessionRef.current = next;
+    setSessionState(next);
+    return next.accessToken;
+  }, []);
 
   useEffect(() => {
-    setAuthTokenProvider(() => tokenRef.current);
-    setAuthRefreshHandler(async () => {
-      try {
-        const res = await refreshSession();
-        tokenRef.current = res.data.accessToken;
-        setSessionState({
-          user: res.data.user,
-          accessToken: res.data.accessToken,
-        });
-        return res.data.accessToken;
-      } catch {
-        clearSession();
-        return null;
-      }
-    });
-
-    if (isDemoPaymentPreview()) {
-      return () => {
-        setAuthRefreshHandler(null);
-        setAuthTokenProvider(() => null);
-      };
-    }
-
     let active = true;
-    const authEpoch = authEpochRef.current;
-    void refreshSession()
-      .then((res) => {
-        if (!active || authEpoch !== authEpochRef.current) return;
-        tokenRef.current = res.data.accessToken;
-        setSessionState({
-          user: res.data.user,
-          accessToken: res.data.accessToken,
-        });
-      })
-      .catch(() => {
-        if (!active || authEpoch !== authEpochRef.current) return;
-        clearSession();
-      })
-      .finally(() => {
-        if (active && authEpoch === authEpochRef.current) {
-          setIsLoading(false);
-        }
-      });
-
+    void runSingleRefresh().then((data) => {
+      if (!active) {
+        return;
+      }
+      if (data) {
+        const next = { user: data.user, accessToken: data.accessToken };
+        sessionRef.current = next;
+        setSessionState(next);
+      }
+      setIsBootstrapping(false);
+    });
     return () => {
       active = false;
-      setAuthRefreshHandler(null);
-      setAuthTokenProvider(() => null);
     };
-  }, [clearSession]);
+  }, []);
+
+  const authenticatedRequest = useCallback(
+    async (path: string, options: RequestInit = {}): Promise<unknown> => {
+      let token = sessionRef.current?.accessToken ?? null;
+      if (!token) {
+        token = await refreshAccessToken();
+      }
+      if (!token) {
+        throw new ApiError({
+          status: 401,
+          code: 'UNAUTHORIZED',
+          message: 'Vui lòng đăng nhập để tiếp tục',
+        });
+      }
+
+      try {
+        return await apiRequest(path, { ...options, accessToken: token });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          const refreshedToken = await refreshAccessToken();
+          if (refreshedToken) {
+            return apiRequest(path, {
+              ...options,
+              accessToken: refreshedToken,
+            });
+          }
+        }
+        throw error;
+      }
+    },
+    [refreshAccessToken],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await logoutSession();
+    } catch {
+      // Clear local session state even if network logout fails.
+    } finally {
+      sessionRef.current = null;
+      setSessionState(null);
+    }
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user: session?.user ?? null,
       accessToken: session?.accessToken ?? null,
       isAuthenticated: Boolean(session),
-      isLoading,
+      isBootstrapping,
       setSession,
       updateUser,
+      refreshAccessToken,
+      authenticatedRequest,
       logout,
     }),
-    [session, isLoading, setSession, updateUser, logout],
+    [
+      session,
+      isBootstrapping,
+      setSession,
+      updateUser,
+      refreshAccessToken,
+      authenticatedRequest,
+      logout,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

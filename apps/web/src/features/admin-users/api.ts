@@ -1,8 +1,8 @@
 import {
   adminUsersListResponseSchema,
-  updateProfileResponseSchema,
+  adminUserResponseSchema,
+  type AdminUpdateUserRequest,
   type AdminUpdateUserStatusRequest,
-  type AdminUserRoleRequest,
   type AdminUsersListResponse,
   type UserRole,
   type UserStatus,
@@ -36,14 +36,14 @@ export async function listAdminUsers(
 
 export async function updateAdminUserRole(
   userId: string,
-  payload: AdminUserRoleRequest,
+  payload: AdminUpdateUserRequest,
   accessToken?: string | null,
 ) {
   return apiClient.patch(
     `/admin/users/${encodeURIComponent(userId)}/role`,
     payload,
     {
-      schema: updateProfileResponseSchema,
+      schema: adminUserResponseSchema,
       accessToken: accessToken ?? undefined,
     },
   );
@@ -58,7 +58,7 @@ export async function updateAdminUserStatus(
     `/admin/users/${encodeURIComponent(userId)}/status`,
     payload,
     {
-      schema: updateProfileResponseSchema,
+      schema: adminUserResponseSchema,
       accessToken: accessToken ?? undefined,
     },
   );

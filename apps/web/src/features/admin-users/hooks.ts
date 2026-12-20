@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AdminUpdateUserStatusRequest,
-  AdminUserRoleRequest,
+  AdminUpdateUserRequest,
 } from '@skycinema/contracts';
 import { useAuth } from '../auth/auth-context';
 import {
@@ -29,7 +29,7 @@ export function useUpdateUserRole() {
       payload,
     }: {
       userId: string;
-      payload: AdminUserRoleRequest;
+      payload: AdminUpdateUserRequest;
     }) => updateAdminUserRole(userId, payload, accessToken),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin-users'] });

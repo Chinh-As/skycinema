@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import type { UserRole } from '@skycinema/contracts';
+import { env } from '../../config';
 import { verifyAccessToken } from './jwt';
-import './types';
 
 function sendAuthError(
   req: Request,
@@ -25,9 +25,7 @@ function extractBearerToken(headerValue: string | undefined): string | null {
 }
 
 /**
- * Verifies the JWT and, when a live auth resolver is attached (always in
- * dev/prod and auth-repo tests), performs an immediate 0-second lookup of
- * `users.status`, `users.role`, and `user_cinema_assignments.cinema_id`.
+ * Verifies the access token and attaches its claims to the request.
  */
 async function resolveLiveAuth(
   req: Request,
@@ -48,50 +46,7 @@ async function resolveLiveAuth(
     return false;
   }
 
-  if (!req.liveAuthResolver) {
-    req.auth = claims;
-    return true;
-  }
-
-  const live = await req.liveAuthResolver(claims.userId);
-  if (!live) {
-    sendAuthError(
-      req,
-      res,
-      401,
-      'UNAUTHORIZED',
-      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
-    );
-    return false;
-  }
-
-  if (live.status === 'locked') {
-    sendAuthError(
-      req,
-      res,
-      403,
-      'ACCOUNT_LOCKED',
-      'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
-    );
-    return false;
-  }
-
-  if (live.status === 'pending_verification') {
-    sendAuthError(
-      req,
-      res,
-      403,
-      'EMAIL_NOT_VERIFIED',
-      'Vui lòng xác thực email trước khi sử dụng tài khoản.',
-    );
-    return false;
-  }
-
-  req.auth = {
-    userId: live.userId,
-    role: live.role,
-    cinemaIds: live.cinemaIds,
-  };
+  req.auth = claims;
   return true;
 }
 
@@ -210,3 +165,73 @@ export function requireCinemaScope(
     next();
   };
 }
+
+function extractOrigin(headerValue: string): string | null {
+  try {
+    const origin = new URL(headerValue.trim()).origin;
+    return origin === 'null' ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+function getAllowedOrigins(): Set<string> {
+  const allowed = new Set<string>();
+  const candidates = [...env.CORS_ORIGIN.split(','), env.APP_BASE_URL];
+  for (const candidate of candidates) {
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const origin = extractOrigin(trimmed);
+    if (origin) {
+      allowed.add(origin);
+    }
+  }
+  return allowed;
+}
+
+/**
+ * Defense-in-depth CSRF protection for cookie-authenticated endpoints (/refresh, /logout).
+ * Rejects browser requests whose Origin (or Referer fallback) is not in the configured allowlist.
+ */
+export const requireAllowedOrigin: RequestHandler = (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  const allowedOrigins = getAllowedOrigins();
+  const originHeader = req.get('origin');
+  if (originHeader !== undefined) {
+    const parsedOrigin = extractOrigin(originHeader);
+    if (!parsedOrigin || !allowedOrigins.has(parsedOrigin)) {
+      sendAuthError(
+        req,
+        res,
+        403,
+        'FORBIDDEN_ORIGIN',
+        'Origin không được phép',
+      );
+      return;
+    }
+    next();
+    return;
+  }
+
+  const refererHeader = req.get('referer');
+  if (refererHeader !== undefined) {
+    const parsedRefererOrigin = extractOrigin(refererHeader);
+    if (!parsedRefererOrigin || !allowedOrigins.has(parsedRefererOrigin)) {
+      sendAuthError(
+        req,
+        res,
+        403,
+        'FORBIDDEN_ORIGIN',
+        'Origin không được phép',
+      );
+      return;
+    }
+  }
+
+  next();
+};

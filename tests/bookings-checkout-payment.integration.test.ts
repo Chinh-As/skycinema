@@ -3,7 +3,16 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import knex from 'knex';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { env } from '../services/core/src/config';
+import {
+  vi,
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
 import {
   bookingCombosResponseSchema,
   bookingDetailResponseSchema,
@@ -202,6 +211,61 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
     expect(errorSchema.parse(expiredRes.body).error.code).toBe('HOLD_EXPIRED');
   });
 
+  it('limits simulated payments to the owner and current transaction when enabled', async () => {
+    const { guestCookie, booking } = await createGuestBookingViaApi(app, [
+      'seat-B1',
+    ]);
+    const base = '/api/v1/bookings/' + booking.id + '/payments';
+    const tx = await request(app).post(base).set('Cookie', guestCookie);
+    const id = tx.body.data.paymentTransactionId;
+    const url = base + '/' + id + '/simulate';
+    const outcome = { status: 'succeeded' };
+    const simulateTransaction = vi.fn(async () => {});
+    Object.assign(paymentClient, { simulateTransaction });
+    const original = env.PAYMENT_SIMULATION_ENABLED;
+    const callbacks = env.PAYMENT_CALLBACK_ENABLED;
+    try {
+      env.PAYMENT_SIMULATION_ENABLED = 'false';
+      await request(app)
+        .post(url)
+        .set('Cookie', guestCookie)
+        .send(outcome)
+        .expect(404);
+      env.PAYMENT_SIMULATION_ENABLED = 'true';
+      env.PAYMENT_CALLBACK_ENABLED = 'true';
+      await request(app).post(url).send(outcome).expect(401);
+      const stranger = await signAccessToken({
+        userId: randomUUID(),
+        role: 'customer',
+        cinemaIds: [],
+      });
+      await request(app)
+        .post(url)
+        .set('Authorization', 'Bearer ' + stranger.accessToken)
+        .send(outcome)
+        .expect(403);
+      await request(app)
+        .post(base + '/' + randomUUID() + '/simulate')
+        .set('Cookie', guestCookie)
+        .send(outcome)
+        .expect(404);
+      await request(app)
+        .post(url)
+        .set('Cookie', guestCookie)
+        .send({ ...outcome, amountVnd: 1 })
+        .expect(400);
+      expect(simulateTransaction).not.toHaveBeenCalled();
+      await request(app)
+        .post(url)
+        .set('Cookie', guestCookie)
+        .send(outcome)
+        .expect(202);
+      expect(simulateTransaction).toHaveBeenCalledWith(id, 'succeeded');
+    } finally {
+      env.PAYMENT_SIMULATION_ENABLED = original;
+      env.PAYMENT_CALLBACK_ENABLED = callbacks;
+    }
+  });
   // --- US3 ---
   it('US3: Core Payment Proxy enforces ownership, idempotency, Q1 retry after failed, IDOR block, and upstream errors', async () => {
     const { guestCookie, booking } = await createGuestBookingViaApi(app, [

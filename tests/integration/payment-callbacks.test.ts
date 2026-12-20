@@ -111,7 +111,20 @@ async function mockCore(
     }
     res.setHeader('Content-Type', 'application/json');
     res.end(
-      JSON.stringify(ackFor(body.bookingRef, duplicate, mode === 'refund')),
+      JSON.stringify(
+        body.status === 'expired'
+          ? {
+              data: {
+                accepted: true,
+                alreadyProcessed: duplicate,
+                bookingRef: body.bookingRef,
+                bookingStatus: 'expired',
+                outcome: 'failed_expired_or_cancelled',
+                refundRequired: false,
+              },
+            }
+          : ackFor(body.bookingRef, duplicate, mode === 'refund'),
+      ),
     );
   });
   servers.push(server);
@@ -207,6 +220,20 @@ describe('Callback transactional outbox + actual HTTP Core mock', () => {
       (await database('payment_transactions').where({ id: late }).first())
         .status,
     ).toBe('expired');
+  });
+  it('expires an abandoned transaction and sends exactly one event', async () => {
+    const core = await mockCore();
+    const id = await pending();
+    clock = new Date(clock.getTime() + 300000);
+    expect(await worker(core.url).processNext()).toBe(true);
+    expect(await worker(core.url).processNext()).toBe(false);
+    expect(
+      await database('payment_webhook_events')
+        .where({ payment_id: id })
+        .select('event_type', 'delivery_status'),
+    ).toEqual([
+      { event_type: 'payment.expired', delivery_status: 'delivered' },
+    ]);
   });
   it('sends valid HMAC via HTTP and stores ACK/attempt', async () => {
     const core = await mockCore(),
