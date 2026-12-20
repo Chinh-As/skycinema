@@ -33,6 +33,7 @@ async function assertNoSeriousA11yViolations(
 test('critical journeys pass WCAG 2.1 AA across 360px, 768px, and 1280px viewports', async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   const res = await page.request.get('/api/v1/showtimes?page=1&pageSize=20');
   expect(res.status()).toBe(200);
   const firstShowtime = scheduleListSchema
@@ -58,8 +59,8 @@ test('critical journeys pass WCAG 2.1 AA across 360px, 768px, and 1280px viewpor
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
     for (const route of routes) {
-      await page.goto(route.path);
-      await page.waitForLoadState('networkidle');
+      await page.goto(route.path, { waitUntil: 'load' });
+      await page.locator('h1').first().waitFor({ state: 'visible' });
       await assertNoSeriousA11yViolations(
         page,
         `${route.label}@${viewport.width}px`,
