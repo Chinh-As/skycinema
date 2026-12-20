@@ -58,34 +58,25 @@ test('chỉ giải phóng ghế sau khi xác nhận đổi sang suất khác (AP
   const openPicker = page.getByRole('button', { name: 'Đổi suất khác' });
   const dialog = page.getByRole('dialog');
 
-  const secondTime = new Intl.DateTimeFormat('vi-VN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(new Date(second.startsAtIso));
+  const targetShowtimeButton = dialog.locator(
+    `button[data-showtime-id="${second.id}"]`,
+  );
 
   await openPicker.click();
-  await dialog
-    .getByRole('button', { name: new RegExp(secondTime) })
-    .first()
-    .click();
+  await targetShowtimeButton.click();
   await dialog.getByRole('button', { name: 'Giữ suất hiện tại' }).click();
   await expect(page).toHaveURL(new RegExp(`/showtimes/${first.id}/seats$`));
   await expect(held).toBeVisible();
 
   await openPicker.click();
-  await dialog
-    .getByRole('button', { name: new RegExp(secondTime) })
-    .first()
-    .click();
+  await targetShowtimeButton.click();
   const confirm = dialog.getByRole('button', {
     name: 'Giải phóng ghế & đổi suất',
   });
   await expect(confirm).toBeVisible();
   expect(releases).toEqual([]);
   await confirm.click();
-  await expect(page).toHaveURL(/\/showtimes\/[^/]+\/seats$/);
+  await expect(page).toHaveURL(new RegExp(`/showtimes/${second.id}/seats$`));
   expect(releases).toEqual([holdPath]);
   expect((await page.request.get(holdPath)).status()).toBe(409);
 });
@@ -96,16 +87,9 @@ test('đổi suất ngay khi chưa giữ ghế (API thật, không mock)', async
   const [first, second] = await loadTwoLiveShowtimes(page.request);
   await page.goto(`/showtimes/${first.id}/seats`);
   await page.getByRole('button', { name: 'Đổi suất khác' }).click();
-  const secondTime = new Intl.DateTimeFormat('vi-VN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(new Date(second.startsAtIso));
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: new RegExp(secondTime) })
-    .first()
+    .locator(`button[data-showtime-id="${second.id}"]`)
     .click();
-  await expect(page).toHaveURL(/\/showtimes\/[^/]+\/seats$/);
+  await expect(page).toHaveURL(new RegExp(`/showtimes/${second.id}/seats$`));
 });

@@ -154,6 +154,10 @@ export function SwitchShowtimeDialog({
               <button
                 key={option.id}
                 type="button"
+                data-showtime-id={option.id}
+                aria-current={
+                  option.id === currentShowtimeId ? 'true' : undefined
+                }
                 onClick={() => onSelectShowtime(option.id)}
                 className={cn(
                   'flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-control border px-4 py-3 text-left motion-safe:transition-colors duration-150',
