@@ -1,0 +1,23 @@
+# Agent & search tool ignore rules (ripgrep, fd, agy-fast, OpenCode, Codex)
+# Reduces token burn by excluding generated output, lockfiles, media, and meta folders from default searches.
+node_modules/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+package-lock.json
+apps/web/public/images/
+*.webp
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.ico
+*.woff2
+
+.agents/
+.specify/
+specs/
