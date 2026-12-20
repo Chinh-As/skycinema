@@ -17,7 +17,4 @@ export type PlaceholderRoute = {
 
 export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [];
 
-export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [
-  { path: '', title: 'Tổng quan quản trị', owner: 'chinh' },
-  { path: 'reports', title: 'Báo cáo', owner: 'chinh' },
-];
+export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [];
