@@ -1,18 +1,11 @@
-import knex from 'knex';
+import { createKnexPool } from '@skycinema/service-kit';
 import { env } from './config';
-export const db = knex({
-  client: 'pg',
+
+export const db = createKnexPool({
   connection: env.DATABASE_URL,
-  pool: {
-    min: 0,
-    max: 5,
-    afterCreate(
-      connection: import('pg').Client,
-      done: (err: Error | null, conn: import('pg').Client) => void,
-    ) {
-      connection.query('SET statement_timeout TO 5000', (err) =>
-        done(err, connection),
-      );
-    },
-  },
+  min: env.DB_POOL_MIN,
+  max: env.DB_POOL_MAX,
+  idleTimeoutMs: env.DB_IDLE_TIMEOUT_MS,
+  acquireTimeoutMs: env.DB_ACQUIRE_TIMEOUT_MS,
+  statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
 });
