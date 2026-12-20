@@ -78,6 +78,7 @@ function useHeroScroll(
     };
 
     const observer = new IntersectionObserver(([entry]) => {
+      if (!entry) return;
       visible = entry.isIntersecting;
       hero.dataset.heroPaused = String(!visible);
       if (visible && !reduced) onScroll();

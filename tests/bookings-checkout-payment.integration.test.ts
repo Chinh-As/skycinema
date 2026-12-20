@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import type { Knex } from 'knex';
+import knex from 'knex';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -12,134 +12,27 @@ import {
   lookupBookingResponseSchema,
   paymentCallbackAckSchema,
   paymentTransactionResponseSchema,
-  showtimeSeatsResponseSchema,
-  type PaymentTransactionRequest,
   type PaymentTransactionResponse,
 } from '@skycinema/contracts';
 import { signPaymentCallback } from '@skycinema/contracts/payment-signature';
 import { createApp } from '../services/core/src/app';
 import { signAccessToken } from '../services/core/src/modules/auth/jwt';
-import { BookingsError } from '../services/core/src/modules/bookings/bookings.errors';
-import { PgBookingsRepository } from '../services/core/src/modules/bookings/bookings.repository';
-import { SeededComboCatalogProvider } from '../services/core/src/modules/bookings/combo-catalog-provider';
 import {
-  HttpPaymentServiceClient,
-  type PaymentServiceClient,
-} from '../services/core/src/modules/bookings/payment-client';
-import {
-  SeededSeatLayoutProvider,
-  type ShowtimeLayout,
-} from '../services/core/src/modules/bookings/seat-layout-provider';
+  KnexComboCatalogProvider,
+  SeededComboCatalogProvider,
+} from '../services/core/src/modules/bookings/combo-catalog-provider';
+import { HttpPaymentServiceClient } from '../services/core/src/modules/bookings/payment-client';
+import { SeededSeatLayoutProvider } from '../services/core/src/modules/bookings/seat-layout-provider';
 import { sendPaymentCallback } from '../services/payment/src/modules/callbacks/sender';
 import { createPaymentRouter } from '../services/payment/src/modules/transactions/routes';
 import type { PaymentService } from '../services/payment/src/modules/transactions/service';
 import {
-  InMemoryBookingsRepository,
-  createPgTestDb,
-} from './helpers/core-db-test-helper';
-
-const CALLBACK_SECRET = 'test-payment-callback-secret-32-chars!!';
-
-function extractCookie(res: request.Response, name: string): string {
-  const setCookie = res.headers['set-cookie'];
-  if (!Array.isArray(setCookie)) {
-    throw new Error(`Missing Set-Cookie for ${name}`);
-  }
-  const found = setCookie.find((entry) => entry.startsWith(`${name}=`));
-  if (!found) {
-    throw new Error(`Cookie ${name} not found in Set-Cookie`);
-  }
-  return found.split(';')[0];
-}
-
-class FakePaymentServiceClient implements PaymentServiceClient {
-  readonly transactions = new Map<string, PaymentTransactionResponse['data']>();
-  readonly createdRequests: PaymentTransactionRequest[] = [];
-  failMode: 'none' | 'not_configured' | 'upstream_error' = 'none';
-
-  async createTransaction(input: PaymentTransactionRequest) {
-    if (this.failMode === 'not_configured') {
-      throw new BookingsError(
-        503,
-        'PAYMENT_NOT_CONFIGURED',
-        'Dịch vụ thanh toán chưa được cấu hình kết nối nội bộ.',
-      );
-    }
-    if (this.failMode === 'upstream_error') {
-      throw new BookingsError(
-        502,
-        'PAYMENT_SERVICE_ERROR',
-        'Không thể kết nối dịch vụ thanh toán.',
-      );
-    }
-    this.createdRequests.push(input);
-    const existing = Array.from(this.transactions.values()).find(
-      (t) => t.bookingRef === input.bookingRef && t.status === 'pending',
-    );
-    if (existing) {
-      return { fresh: false, response: { data: existing } };
-    }
-    const id = randomUUID();
-    const record: PaymentTransactionResponse['data'] = {
-      paymentTransactionId: id,
-      bookingRef: input.bookingRef,
-      amountVnd: input.amountVnd,
-      currency: 'VND',
-      status: 'pending',
-      checkoutUrl: `http://localhost:8080/payments?bookingRef=${encodeURIComponent(input.bookingRef)}`,
-      expiresAtIso: input.expiresAtIso,
-    };
-    this.transactions.set(id, record);
-    return { fresh: true, response: { data: record } };
-  }
-
-  async getTransaction(paymentTransactionId: string) {
-    if (this.failMode === 'not_configured') {
-      throw new BookingsError(
-        503,
-        'PAYMENT_NOT_CONFIGURED',
-        'Dịch vụ thanh toán chưa được cấu hình.',
-      );
-    }
-    if (this.failMode === 'upstream_error') {
-      throw new BookingsError(
-        502,
-        'PAYMENT_SERVICE_ERROR',
-        'Không thể kết nối dịch vụ thanh toán.',
-      );
-    }
-    const found = this.transactions.get(paymentTransactionId);
-    return found ? { data: { ...found } } : null;
-  }
-}
-
-async function createGuestBookingViaApi(
-  app: ReturnType<typeof createApp>,
-  seatIds: string[] = ['seat-A1'],
-  combos: Array<{ comboId: string; quantity: number }> = [],
-  showtimeId = 'demo-showtime-01',
-) {
-  const holdRes = await request(app)
-    .post(`/api/v1/showtimes/${showtimeId}/holds`)
-    .send({ seatIds });
-  expect(holdRes.status).toBe(201);
-  const guestCookie = extractCookie(holdRes, 'sky_guest_session');
-  const holdData = createSeatHoldResponseSchema.parse(holdRes.body).data;
-
-  const bookingRes = await request(app)
-    .post('/api/v1/bookings')
-    .set('Cookie', guestCookie)
-    .send({
-      holdId: holdData.holdId,
-      customerName: 'Nguyễn Văn An',
-      customerEmail: 'an.nguyen@skycinema.vn',
-      customerPhone: '0901234567',
-      combos,
-    });
-  expect(bookingRes.status).toBe(201);
-  const booking = bookingDetailResponseSchema.parse(bookingRes.body).data;
-  return { guestCookie, holdData, booking };
-}
+  CALLBACK_SECRET,
+  FakePaymentServiceClient,
+  createGuestBookingViaApi,
+  extractCookie,
+} from './helpers/bookings-payment-test-helper';
+import { InMemoryBookingsRepository } from './helpers/core-db-test-helper';
 
 describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', () => {
   let repo: InMemoryBookingsRepository;
@@ -160,8 +53,16 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
   });
 
   // --- US2 ---
-  it('US2: lists active combos from server catalog', async () => {
-    const res = await request(app).get('/api/v1/bookings/combos');
+  it('US2: lists active combos from server catalog and rejects missing/invalid cinemaId', async () => {
+    const missingRes = await request(app).get('/api/v1/bookings/combos');
+    expect(missingRes.status).toBe(400);
+    expect(errorSchema.parse(missingRes.body).error.code).toBe(
+      'VALIDATION_ERROR',
+    );
+
+    const res = await request(app).get(
+      '/api/v1/bookings/combos?cinemaId=00000000-0000-4000-8000-0000000000c1',
+    );
     expect(res.status).toBe(200);
     const parsed = bookingCombosResponseSchema.parse(res.body);
     expect(parsed.data.combos.length).toBeGreaterThanOrEqual(3);
@@ -974,623 +875,246 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
   });
 });
 
-function createLockWaitMockDb(options: {
-  initialNowMs: number;
-  holdExpiresAtMs: number;
-  bookingRow?: Record<string, unknown>;
-  holdRow?: Record<string, unknown>;
-  advanceMsOnForUpdate: number;
-}) {
-  let clockMs = options.initialNowMs;
-  const updates: Array<{ table: string; data: Record<string, unknown> }> = [];
-  const inserts: Array<{ table: string; data: unknown }> = [];
-
-  const trxFn = ((table: string) => {
-    let isForUpdate = false;
-    const builder: Record<string, unknown> = {
-      where: () => builder,
-      whereRaw: () => builder,
-      andWhere: () => builder,
-      orderBy: () => builder,
-      select: async () => [],
-      forUpdate: () => {
-        isForUpdate = true;
-        return builder;
-      },
-      first: async () => {
-        if (table === 'booking_payment_events') {
-          return undefined;
-        }
-        if (isForUpdate) {
-          clockMs += options.advanceMsOnForUpdate;
-        }
-        if (table === 'bookings') {
-          return options.bookingRow ? { ...options.bookingRow } : undefined;
-        }
-        if (table === 'seat_holds') {
-          return options.holdRow ? { ...options.holdRow } : undefined;
-        }
-        return undefined;
-      },
-      update: async (data: Record<string, unknown>) => {
-        updates.push({ table, data });
-        return 1;
-      },
-      insert: async (data: unknown) => {
-        inserts.push({ table, data });
-        return [];
-      },
-    };
-    return builder;
-  }) as unknown as Knex.Transaction;
-
-  (trxFn as unknown as { raw: Knex['raw'] }).raw = (async (sql: string) => {
-    if (sql.includes('clock_timestamp()')) {
-      return { rows: [{ server_now: new Date(clockMs) }] };
-    }
-    return { rows: [] };
-  }) as unknown as Knex['raw'];
-
-  const db = {
-    transaction: async <T>(cb: (trx: Knex.Transaction) => Promise<T>) =>
-      cb(trxFn),
-  } as unknown as Knex;
-
-  return { db, updates, inserts };
-}
-
-describe('PgBookingsRepository post-lock clock_timestamp (lock-wait TOCTOU)', () => {
-  it('expires booking and requires refund when callback waits on row lock past hold_expires_at', async () => {
-    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
-    const holdExpiresAt = new Date(t0 + 5_000);
-    const bookingId = randomUUID();
-    const mock = createLockWaitMockDb({
-      initialNowMs: t0,
-      holdExpiresAtMs: holdExpiresAt.getTime(),
-      advanceMsOnForUpdate: 10_000, // Lock wait pushes serverNow past holdExpiresAt
-      bookingRow: {
-        id: bookingId,
-        booking_code: 'SKC-20261214-LOCKWAIT',
-        showtime_id: 'demo-showtime-01',
-        status: 'pending_payment',
-        hold_expires_at: holdExpiresAt,
-        total_vnd: 95_000,
-      },
-    });
-
-    const repo = new PgBookingsRepository(mock.db);
-    const ack = await repo.handlePaymentCallbackAtomic({
-      paymentTransactionId: 'tx-lock-1',
-      bookingRef: 'SKC-20261214-LOCKWAIT',
-      paymentEventId: 'evt-lock-1',
-      status: 'succeeded',
-      amountVnd: 95_000,
-      confirmedAtIso: new Date(t0 + 1_000).toISOString(),
-    });
-
-    expect(ack.bookingStatus).toBe('expired');
-    expect(ack.outcome).toBe('late_payment_refund_required');
-    expect(ack.refundRequired).toBe(true);
-    expect(
-      mock.updates.some(
-        (u) => u.table === 'bookings' && u.data.status === 'expired',
-      ),
-    ).toBe(true);
-    expect(
-      mock.updates.some(
-        (u) => u.table === 'bookings' && u.data.status === 'confirmed',
-      ),
-    ).toBe(false);
-  });
-
-  it('expires pending booking in findBookingByIdOrCode and lookupBookingByCodeAndEmail when lock wait passes hold_expires_at', async () => {
-    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
-    const holdExpiresAt = new Date(t0 + 5_000);
-    const baseRow = {
-      id: randomUUID(),
-      booking_code: 'SKC-20261214-LOOKUP',
-      showtime_id: 'demo-showtime-01',
-      user_id: null,
-      guest_session_hash: 'hash-1',
-      customer_name: 'Nguyen Van A',
-      customer_email: 'a@skycinema.vn',
-      customer_phone: '0901234567',
-      seats_subtotal_vnd: 95_000,
-      combos_subtotal_vnd: 0,
-      total_vnd: 95_000,
-      status: 'pending_payment',
-      hold_expires_at: holdExpiresAt,
-      confirmed_at: null,
-      cancelled_at: null,
-      expired_at: null,
-      created_at: new Date(t0 - 60_000),
-      payment_transaction_ref: null,
-    };
-
-    const mockFind = createLockWaitMockDb({
-      initialNowMs: t0,
-      holdExpiresAtMs: holdExpiresAt.getTime(),
-      advanceMsOnForUpdate: 10_000,
-      bookingRow: baseRow,
-    });
-    const found = await new PgBookingsRepository(
-      mockFind.db,
-    ).findBookingByIdOrCode(baseRow.booking_code);
-    expect(found?.status).toBe('expired');
-
-    const mockLookup = createLockWaitMockDb({
-      initialNowMs: t0,
-      holdExpiresAtMs: holdExpiresAt.getTime(),
-      advanceMsOnForUpdate: 10_000,
-      bookingRow: baseRow,
-    });
-    const lookedUp = await new PgBookingsRepository(
-      mockLookup.db,
-    ).lookupBookingByCodeAndEmail(baseRow.booking_code, 'a@skycinema.vn');
-    expect(lookedUp?.status).toBe('expired');
-  });
-
-  it('rejects createBookingFromHold with HOLD_EXPIRED when lock wait passes hold expires_at', async () => {
-    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
-    const holdExpiresAt = new Date(t0 + 5_000);
-    const holdId = randomUUID();
-    const mock = createLockWaitMockDb({
-      initialNowMs: t0,
-      holdExpiresAtMs: holdExpiresAt.getTime(),
-      advanceMsOnForUpdate: 10_000,
-      holdRow: {
-        id: holdId,
-        showtime_id: 'demo-showtime-01',
-        holder_type: 'guest',
-        user_id: null,
-        guest_session_hash: 'guest-hash-1',
-        status: 'active',
-        expires_at: holdExpiresAt,
-      },
-    });
-
-    const repo = new PgBookingsRepository(mock.db);
-    await expect(
-      repo.createBookingFromHold({
-        holdId,
-        startsAt: new Date(t0 + 2 * 60 * 60_000),
-        showtimeSnapshot: {
-          showtimeId: 'demo-showtime-01',
-          movieId: 'movie-dao-pho-piano',
-          movieTitle: 'Đào, Phở và Piano',
-          ageRating: 'T13',
-          formatLabel: '2D Phụ đề',
-          cinemaId: 'cinema-nguyen-trai',
-          cinemaName: 'SkyCinema Nguyễn Trãi',
-          roomName: 'Phòng 03',
-          startsAtIso: new Date(t0 + 2 * 60 * 60_000).toISOString(),
-        },
-        context: {
-          auth: null,
-          guestSessionHash: 'guest-hash-1',
-          lookupBookingIds: [],
-          primaryActor: {
-            holderType: 'guest',
-            guestSessionHash: 'guest-hash-1',
-          },
-        },
-        customerName: 'Nguyen Van A',
-        customerEmail: 'a@skycinema.vn',
-        customerPhone: '0901234567',
-        combos: [],
-      }),
-    ).rejects.toMatchObject({ code: 'HOLD_EXPIRED', status: 409 });
-  });
-});
-
-describe('Historical showtime snapshot & fallback for issued tickets', () => {
-  it('returns 200 on detail, lookup, and payment status after showtime stops selling or starts', async () => {
-    const baseProvider = new SeededSeatLayoutProvider();
-    let showtimeAvailable = true;
-    const revocableLayoutProvider = {
-      async getShowtimeLayout(showtimeId: string) {
-        if (!showtimeAvailable) return null;
-        return baseProvider.getShowtimeLayout(showtimeId);
-      },
-    };
-    const repo = new InMemoryBookingsRepository();
-    const paymentClient = new FakePaymentServiceClient();
-    const app = createApp({
-      bookingsRepository: repo,
-      seatLayoutProvider: revocableLayoutProvider,
-      comboCatalogProvider: new SeededComboCatalogProvider(),
-      paymentServiceClient: paymentClient,
-      paymentCallbackSecret: CALLBACK_SECRET,
-      lookupRateLimitMax: 100,
-    });
-
-    const { guestCookie, booking } = await createGuestBookingViaApi(app);
-
-    const txRes = await request(app)
-      .post(`/api/v1/bookings/${booking.id}/payments`)
-      .set('Cookie', guestCookie);
-    expect(txRes.status).toBe(201);
-    const txId = paymentTransactionResponseSchema.parse(txRes.body).data
-      .paymentTransactionId;
-
-    const rawCb = JSON.stringify({
-      paymentTransactionId: txId,
-      bookingRef: booking.bookingCode,
-      paymentEventId: `evt-hist-${randomUUID()}`,
-      status: 'succeeded',
-      amountVnd: booking.totalVnd,
-      confirmedAtIso: new Date().toISOString(),
-    });
-    const sig = signPaymentCallback(
-      rawCb,
-      Math.floor(Date.now() / 1000),
-      CALLBACK_SECRET,
-    );
-    const cbRes = await request(app)
-      .post('/api/v1/internal/bookings/payment-callback')
-      .set('Content-Type', 'application/json')
-      .set('X-Payment-Timestamp', sig.timestampHeader)
-      .set('X-Payment-Signature', sig.signatureHeader)
-      .send(rawCb);
-    expect(cbRes.status).toBe(200);
-
-    // Simulate showtime stopping sales or starting -> seat-layout API returns 404 (null)
-    showtimeAvailable = false;
-
-    const detailRes = await request(app)
-      .get(`/api/v1/bookings/${booking.id}`)
-      .set('Cookie', guestCookie);
-    expect(detailRes.status).toBe(200);
-    const detail = bookingDetailResponseSchema.parse(detailRes.body).data;
-    expect(detail.status).toBe('confirmed');
-    expect(detail.ticket?.ticketCode).toMatch(/^TKT-/);
-    expect(detail.showtime.movieTitle).toBe(booking.showtime.movieTitle);
-
-    const lookupRes = await request(app).post('/api/v1/bookings/lookup').send({
-      bookingCode: booking.bookingCode,
-      email: 'an.nguyen@skycinema.vn',
-    });
-    expect(lookupRes.status).toBe(200);
-    const summary = lookupBookingResponseSchema.parse(lookupRes.body).data;
-    expect(summary.movieTitle).toBe(booking.showtime.movieTitle);
-    const lookupCookie = extractCookie(lookupRes, 'sky_booking_lookup');
-
-    const maskedDetailRes = await request(app)
-      .get(`/api/v1/bookings/${booking.id}`)
-      .set('Cookie', lookupCookie);
-    expect(maskedDetailRes.status).toBe(200);
-    expect(
-      bookingDetailResponseSchema.parse(maskedDetailRes.body).data.visibility,
-    ).toBe('masked');
-
-    const paymentStatusRes = await request(app)
-      .get(`/api/v1/bookings/${booking.id}/payments/${txId}`)
-      .set('Cookie', guestCookie);
-    expect(paymentStatusRes.status).toBe(200);
-  });
-
-  it('falls back to historical showtime query for legacy bookings without showtimeSnapshot', async () => {
-    const baseProvider = new SeededSeatLayoutProvider();
-    let showtimeAvailable = true;
-    const revocableLayoutProvider = {
-      async getShowtimeLayout(showtimeId: string) {
-        if (!showtimeAvailable) return null;
-        return baseProvider.getShowtimeLayout(showtimeId);
-      },
-    };
-    const repo = new InMemoryBookingsRepository();
-    const app = createApp({
-      bookingsRepository: repo,
-      seatLayoutProvider: revocableLayoutProvider,
-      comboCatalogProvider: new SeededComboCatalogProvider(),
-      paymentServiceClient: new FakePaymentServiceClient(),
-      paymentCallbackSecret: CALLBACK_SECRET,
-      lookupRateLimitMax: 100,
-    });
-
-    const { guestCookie, booking } = await createGuestBookingViaApi(app);
-    repo.clearBookingShowtimeSnapshotForTest(booking.id, {
-      ...booking.showtime,
-    });
-    showtimeAvailable = false;
-
-    const detailRes = await request(app)
-      .get(`/api/v1/bookings/${booking.id}`)
-      .set('Cookie', guestCookie);
-    expect(detailRes.status).toBe(200);
-    expect(
-      bookingDetailResponseSchema.parse(detailRes.body).data.showtime
-        .cinemaName,
-    ).toBe(booking.showtime.cinemaName);
-
-    const lookupRes = await request(app).post('/api/v1/bookings/lookup').send({
-      bookingCode: booking.bookingCode,
-      email: 'an.nguyen@skycinema.vn',
-    });
-    expect(lookupRes.status).toBe(200);
-  });
-});
-
 const pgUrl = process.env.CORE_TEST_DATABASE_URL?.trim();
+const requirePg = process.env.REQUIRE_PG_TESTS === '1';
 
-describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
-  const pgTestShowtimeId = `pg-checkout-showtime-${randomUUID()}`;
-  let pgDb: Knex | null = null;
-  let pgApp: ReturnType<typeof createApp> | null = null;
-
-  beforeAll(async () => {
-    if (!pgUrl) {
-      throw new Error('CORE_TEST_DATABASE_URL is required for PG tests');
-    }
-    pgDb = await createPgTestDb(pgUrl);
-    const baseProvided = await new SeededSeatLayoutProvider().getShowtimeLayout(
-      'demo-showtime-01',
-    );
-    if (!baseProvided) {
-      throw new Error('Missing seeded template layout demo-showtime-01');
-    }
-    const isolatedLayout: ShowtimeLayout = {
-      ...baseProvided.layout,
-      showtimeId: pgTestShowtimeId,
-      startsAtIso: new Date(Date.now() + 2 * 60 * 60_000).toISOString(),
-    };
-    const paymentClient = new FakePaymentServiceClient();
-    pgApp = createApp({
-      database: pgDb,
-      bookingsRepository: new PgBookingsRepository(pgDb),
-      seatLayoutProvider: new SeededSeatLayoutProvider([isolatedLayout]),
-      comboCatalogProvider: new SeededComboCatalogProvider(),
-      paymentServiceClient: paymentClient,
-      paymentCallbackSecret: CALLBACK_SECRET,
+describe.skipIf(!pgUrl && !requirePg)(
+  'Cinema-scoped combos (PostgreSQL, T015)',
+  () => {
+    const db = knex({
+      client: 'pg',
+      connection: pgUrl,
     });
-  });
+    const cinemaA = randomUUID();
+    const cinemaB = randomUUID();
+    const cinemaEmpty = randomUUID();
+    const comboAActive = randomUUID();
+    const comboAInactive = randomUUID();
+    const comboBActive = randomUUID();
 
-  afterAll(async () => {
-    if (pgDb) {
-      const bookingRows = await pgDb('bookings')
-        .where('showtime_id', pgTestShowtimeId)
-        .select('id');
-      const bookingIds = bookingRows.map((row) => String(row.id));
-      if (bookingIds.length > 0) {
-        await pgDb('tickets').whereIn('booking_id', bookingIds).del();
-        await pgDb('bookings').whereIn('id', bookingIds).del();
+    beforeAll(async () => {
+      if (!pgUrl) {
+        throw new Error('CORE_TEST_DATABASE_URL is required for T015 PG tests');
       }
-      await pgDb('seat_holds').where('showtime_id', pgTestShowtimeId).del();
-      await pgDb.destroy();
-    }
-  });
-
-  it('runs full checkout, payment proxy, HMAC callback, and lookup on live PostgreSQL', async () => {
-    if (!pgApp) {
-      throw new Error('PostgreSQL test app was not initialized');
-    }
-    const { guestCookie, booking } = await createGuestBookingViaApi(
-      pgApp,
-      ['seat-A1'],
-      [],
-      pgTestShowtimeId,
-    );
-    const txRes = await request(pgApp)
-      .post(`/api/v1/bookings/${booking.id}/payments`)
-      .set('Cookie', guestCookie);
-    expect(txRes.status).toBe(201);
-    const txId = paymentTransactionResponseSchema.parse(txRes.body).data
-      .paymentTransactionId;
-
-    const rawCb = JSON.stringify({
-      paymentTransactionId: txId,
-      bookingRef: booking.bookingCode,
-      paymentEventId: `evt-pg-${randomUUID()}`,
-      status: 'succeeded',
-      amountVnd: booking.totalVnd,
-      confirmedAtIso: new Date().toISOString(),
-    });
-    const sig = signPaymentCallback(
-      rawCb,
-      Math.floor(Date.now() / 1000),
-      CALLBACK_SECRET,
-    );
-    const cbRes = await request(pgApp)
-      .post('/api/v1/internal/bookings/payment-callback')
-      .set('Content-Type', 'application/json')
-      .set('X-Payment-Timestamp', sig.timestampHeader)
-      .set('X-Payment-Signature', sig.signatureHeader)
-      .send(rawCb);
-    expect(cbRes.status).toBe(200);
-    expect(paymentCallbackAckSchema.parse(cbRes.body).data.outcome).toBe(
-      'confirmed',
-    );
-
-    const lookupRes = await request(pgApp)
-      .post('/api/v1/bookings/lookup')
-      .send({
-        bookingCode: booking.bookingCode,
-        email: 'an.nguyen@skycinema.vn',
+      await db.migrate.latest({
+        directory: 'services/core/migrations',
       });
-    expect(lookupRes.status).toBe(200);
-    const lookupCookie = extractCookie(lookupRes, 'sky_booking_lookup');
-
-    const detailRes = await request(pgApp)
-      .get(`/api/v1/bookings/${booking.id}`)
-      .set('Cookie', lookupCookie);
-    expect(detailRes.status).toBe(200);
-    const detail = bookingDetailResponseSchema.parse(detailRes.body).data;
-    expect(detail.visibility).toBe('masked');
-    expect(detail.status).toBe('confirmed');
-    expect(detail.ticket?.ticketCode).toMatch(/^TKT-/);
-  });
-
-  it('expires booking and requires refund when payment callback waits on row lock past hold_expires_at (Live PG)', async () => {
-    if (!pgApp || !pgDb) {
-      throw new Error('PostgreSQL test app was not initialized');
-    }
-    const { booking } = await createGuestBookingViaApi(
-      pgApp,
-      ['seat-A2'],
-      [],
-      pgTestShowtimeId,
-    );
-
-    // Set hold_expires_at to 300ms in the future so it is valid before the lock wait
-    await pgDb('bookings')
-      .where('id', booking.id)
-      .update({
-        hold_expires_at: pgDb.raw(
-          "clock_timestamp() + interval '300 milliseconds'",
-        ),
-      });
-
-    const rawCb = JSON.stringify({
-      paymentTransactionId: `tx-pg-lock-${randomUUID()}`,
-      bookingRef: booking.bookingCode,
-      paymentEventId: `evt-pg-lock-${randomUUID()}`,
-      status: 'succeeded',
-      amountVnd: booking.totalVnd,
-      confirmedAtIso: new Date().toISOString(),
-    });
-    const sig = signPaymentCallback(
-      rawCb,
-      Math.floor(Date.now() / 1000),
-      CALLBACK_SECRET,
-    );
-
-    let holdLockReleased!: () => void;
-    const lockAcquired = new Promise<void>((resolve) => {
-      holdLockReleased = resolve;
-    });
-
-    const blockerTx = pgDb.transaction(async (trx) => {
-      await trx('bookings').where('id', booking.id).forUpdate().first();
-      holdLockReleased();
-      await new Promise((r) => setTimeout(r, 600));
-    });
-
-    await lockAcquired;
-
-    const cbRes = await request(pgApp)
-      .post('/api/v1/internal/bookings/payment-callback')
-      .set('Content-Type', 'application/json')
-      .set('X-Payment-Timestamp', sig.timestampHeader)
-      .set('X-Payment-Signature', sig.signatureHeader)
-      .send(rawCb);
-
-    await blockerTx;
-
-    expect(cbRes.status).toBe(200);
-    const ack = paymentCallbackAckSchema.parse(cbRes.body).data;
-    expect(ack.bookingStatus).toBe('expired');
-    expect(ack.outcome).toBe('late_payment_refund_required');
-    expect(ack.refundRequired).toBe(true);
-  });
-});
-
-describe('Spec 007: Unavailable seats, expired payment callback & 4-status ticket lookup', () => {
-  it('marks isAvailable=false seats as unavailable and rejects holdSeats with 409 SEAT_UNAVAILABLE', async () => {
-    const repo = new InMemoryBookingsRepository();
-    const showtimeId = randomUUID();
-    const customApp = createApp({
-      bookingsRepository: repo,
-      seatLayoutProvider: new SeededSeatLayoutProvider([
+      await db('cinemas').insert([
         {
-          showtimeId,
-          movieId: 'movie-1',
-          movieTitle: 'Phim Test',
-          ageRating: 'P',
-          formatLabel: '2D',
-          durationMinutes: 100,
-          cinemaId: 'cinema-1',
-          cinemaName: 'SkyCinema Nguyễn Trãi',
-          roomName: 'Phòng 01',
-          startsAtIso: new Date(Date.now() + 3_600_000).toISOString(),
-          rows: ['A'],
-          seats: [
-            {
-              id: 'seat-A1',
-              code: 'A1',
-              row: 'A',
-              col: 1,
-              type: 'standard',
-              priceVnd: 75_000,
-              seatCount: 1,
-              isAvailable: true,
-            },
-            {
-              id: 'seat-A2',
-              code: 'A2',
-              row: 'A',
-              col: 2,
-              type: 'standard',
-              priceVnd: 75_000,
-              seatCount: 1,
-              isAvailable: false,
-            },
-          ],
+          id: cinemaA,
+          code: `CA-${cinemaA.slice(0, 6).toUpperCase()}`,
+          name: 'Rạp A',
+          address: 'Địa chỉ A',
+          is_active: true,
         },
-      ]),
-      paymentCallbackSecret: CALLBACK_SECRET,
+        {
+          id: cinemaB,
+          code: `CB-${cinemaB.slice(0, 6).toUpperCase()}`,
+          name: 'Rạp B',
+          address: 'Địa chỉ B',
+          is_active: true,
+        },
+        {
+          id: cinemaEmpty,
+          code: `CE-${cinemaEmpty.slice(0, 6).toUpperCase()}`,
+          name: 'Rạp Trống',
+          address: 'Địa chỉ E',
+          is_active: true,
+        },
+      ]);
+      await db('combos').insert([
+        {
+          id: comboAActive,
+          cinema_id: cinemaA,
+          code: 'COMBO-A1',
+          name: 'Combo A Active',
+          description: 'Active combo for cinema A',
+          price_vnd: 89_000,
+          is_active: true,
+        },
+        {
+          id: comboAInactive,
+          cinema_id: cinemaA,
+          code: 'COMBO-A2',
+          name: 'Combo A Inactive',
+          description: 'Inactive combo for cinema A',
+          price_vnd: 59_000,
+          is_active: false,
+        },
+        {
+          id: comboBActive,
+          cinema_id: cinemaB,
+          code: 'COMBO-B1',
+          name: 'Combo B Active',
+          description: 'Active combo for cinema B',
+          price_vnd: 99_000,
+          is_active: true,
+        },
+      ]);
     });
 
-    const mapRes = await request(customApp).get(
-      `/api/v1/showtimes/${showtimeId}/seats`,
-    );
-    expect(mapRes.status).toBe(200);
-    const mapData = showtimeSeatsResponseSchema.parse(mapRes.body).data;
-    expect(mapData.seats.find((s) => s.id === 'seat-A2')?.status).toBe(
-      'unavailable',
-    );
-
-    const holdRes = await request(customApp)
-      .post(`/api/v1/showtimes/${showtimeId}/holds`)
-      .send({ seatIds: ['seat-A2'] });
-    expect(holdRes.status).toBe(409);
-    expect(errorSchema.parse(holdRes.body).error.code).toBe('SEAT_UNAVAILABLE');
-  });
-
-  it('handles agreed payment callback status=expired (keeps pending_payment within hold; expires past hold) and supports 4-status lookup', async () => {
-    const repo = new InMemoryBookingsRepository();
-    const app = createApp({
-      bookingsRepository: repo,
-      seatLayoutProvider: new SeededSeatLayoutProvider(),
-      comboCatalogProvider: new SeededComboCatalogProvider(),
-      paymentCallbackSecret: CALLBACK_SECRET,
+    afterAll(async () => {
+      await db('combos')
+        .whereIn('cinema_id', [cinemaA, cinemaB, cinemaEmpty])
+        .del();
+      await db('cinemas').whereIn('id', [cinemaA, cinemaB, cinemaEmpty]).del();
+      await db.destroy();
     });
 
-    const { booking } = await createGuestBookingViaApi(app, ['seat-A1']);
-
-    // 1. Lookup while pending_payment -> allowed, ticket is null
-    const pendingLookup = await request(app)
-      .post('/api/v1/bookings/lookup')
-      .send({
-        bookingCode: booking.bookingCode,
-        email: 'an.nguyen@skycinema.vn',
+    it('lists only active combos belonging to the requested cinema and never falls back for empty cinema', async () => {
+      const app = createApp({
+        database: db,
+        comboCatalogProvider: new KnexComboCatalogProvider(db),
       });
-    expect(pendingLookup.status).toBe(200);
-    expect(pendingLookup.body.data.status).toBe('pending_payment');
 
-    // 2. Payment callback status='expired' while booking still within hold -> stays pending_payment
-    const expiredCbRaw = JSON.stringify({
-      paymentTransactionId: `tx-exp-${randomUUID()}`,
-      bookingRef: booking.bookingCode,
-      paymentEventId: `evt-exp-${randomUUID()}`,
-      status: 'expired',
-      amountVnd: booking.totalVnd,
-      confirmedAtIso: new Date().toISOString(),
+      const resA = await request(app).get(
+        `/api/v1/bookings/combos?cinemaId=${cinemaA}`,
+      );
+      expect(resA.status).toBe(200);
+      const parsedA = bookingCombosResponseSchema.parse(resA.body);
+      expect(parsedA.data.combos.map((c) => c.id)).toEqual([comboAActive]);
+
+      const resEmpty = await request(app).get(
+        `/api/v1/bookings/combos?cinemaId=${cinemaEmpty}`,
+      );
+      expect(resEmpty.status).toBe(200);
+      expect(
+        bookingCombosResponseSchema.parse(resEmpty.body).data.combos,
+      ).toEqual([]);
+
+      const resMissing = await request(app).get('/api/v1/bookings/combos');
+      expect(resMissing.status).toBe(400);
     });
-    const expiredSig = signPaymentCallback(
-      expiredCbRaw,
-      Math.floor(Date.now() / 1000),
-      CALLBACK_SECRET,
-    );
-    const expCbRes = await request(app)
-      .post('/api/v1/internal/bookings/payment-callback')
-      .set('Content-Type', 'application/json')
-      .set('X-Payment-Timestamp', expiredSig.timestampHeader)
-      .set('X-Payment-Signature', expiredSig.signatureHeader)
-      .send(expiredCbRaw);
-    expect(expCbRes.status).toBe(200);
-    const expAck = paymentCallbackAckSchema.parse(expCbRes.body).data;
-    expect(expAck.bookingStatus).toBe('pending_payment');
-    expect(expAck.outcome).toBe('failed_expired_or_cancelled');
-    expect(expAck.refundRequired).toBe(false);
-  });
-});
+
+    it('rejects cross-cinema and inactive combos during booking creation', async () => {
+      const layoutProvider = {
+        async getShowtimeLayout(showtimeId: string) {
+          return {
+            source: 'seeded_fallback' as const,
+            layout: {
+              showtimeId,
+              movieId: randomUUID(),
+              movieTitle: 'Phim Test',
+              ageRating: 'P' as const,
+              formatLabel: '2D',
+              durationMinutes: 100,
+              cinemaId: cinemaA,
+              cinemaName: 'Rạp A',
+              roomName: 'Phòng 01',
+              startsAtIso: new Date(Date.now() + 3_600_000).toISOString(),
+              onlineBookingClosed: false,
+              rows: ['A'],
+              seats: [
+                {
+                  id: 'seat-A1',
+                  code: 'A1',
+                  row: 'A',
+                  col: 1,
+                  type: 'standard' as const,
+                  priceVnd: 75_000,
+                  seatCount: 1 as const,
+                  isAvailable: true,
+                },
+              ],
+            },
+          };
+        },
+      };
+      const repo = new InMemoryBookingsRepository();
+      const app = createApp({
+        database: db,
+        bookingsRepository: repo,
+        seatLayoutProvider: layoutProvider,
+        comboCatalogProvider: new KnexComboCatalogProvider(db),
+      });
+
+      const holdRes = await request(app)
+        .post('/api/v1/showtimes/st-combo-a/holds')
+        .send({ seatIds: ['seat-A1'] });
+      expect(holdRes.status).toBe(201);
+      const guestCookie = extractCookie(holdRes, 'sky_guest_session');
+      const holdId = createSeatHoldResponseSchema.parse(holdRes.body).data
+        .holdId;
+
+      for (const badComboId of [comboBActive, comboAInactive]) {
+        const bookingRes = await request(app)
+          .post('/api/v1/bookings')
+          .set('Cookie', guestCookie)
+          .send({
+            holdId,
+            customerName: 'Test User',
+            customerEmail: 'test@skycinema.vn',
+            customerPhone: '0901234567',
+            combos: [{ comboId: badComboId, quantity: 1 }],
+          });
+        expect(bookingRes.status).toBe(400);
+      }
+    });
+
+    it('enforces refund RBAC (Admin/Manager allowed, Staff denied) and idempotency (T034)', async () => {
+      const repo = new InMemoryBookingsRepository();
+      const fakePayment = new FakePaymentServiceClient();
+      const rbacApp = createApp({
+        bookingsRepository: repo,
+        seatLayoutProvider: new SeededSeatLayoutProvider(),
+        comboCatalogProvider: new SeededComboCatalogProvider(),
+        paymentServiceClient: fakePayment,
+        paymentCallbackSecret: CALLBACK_SECRET,
+      });
+
+      const { guestCookie, booking } = await createGuestBookingViaApi(rbacApp, [
+        'seat-A4',
+      ]);
+      const txRes = await request(rbacApp)
+        .post(`/api/v1/bookings/${booking.id}/payments`)
+        .set('Cookie', guestCookie);
+      expect(txRes.status).toBe(201);
+
+      const staffToken = (
+        await signAccessToken({
+          userId: randomUUID(),
+          role: 'staff',
+          cinemaIds: [cinemaA],
+        })
+      ).accessToken;
+      const otherManagerToken = (
+        await signAccessToken({
+          userId: randomUUID(),
+          role: 'manager',
+          cinemaIds: [randomUUID()],
+        })
+      ).accessToken;
+      const adminToken = (
+        await signAccessToken({
+          userId: randomUUID(),
+          role: 'admin',
+          cinemaIds: [],
+        })
+      ).accessToken;
+
+      const staffRes = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/refund`)
+        .set('Authorization', `Bearer ${staffToken}`)
+        .send({ reason: 'booking_expired' });
+      expect(staffRes.status).toBe(403);
+
+      const otherMgrRes = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/refund`)
+        .set('Authorization', `Bearer ${otherManagerToken}`)
+        .send({ reason: 'booking_expired' });
+      expect(otherMgrRes.status).toBe(403);
+
+      const adminRes1 = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/refund`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ reason: 'booking_expired' });
+      expect(adminRes1.status).toBe(200);
+      const adminRes2 = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/refund`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ reason: 'booking_expired' });
+      expect(adminRes2.status).toBe(200);
+      expect(adminRes2.body.data.refundId).toBe(adminRes1.body.data.refundId);
+    });
+  },
+);

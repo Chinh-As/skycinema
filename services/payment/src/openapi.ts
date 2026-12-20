@@ -12,6 +12,8 @@ import {
   paymentSimulationRequestSchema,
   paymentCallbackPayloadSchema,
   paymentCallbackAckSchema,
+  paymentRefundRequestSchema,
+  paymentRefundResponseSchema,
   paymentTransactionRequestSchema,
   paymentTransactionResponseSchema,
 } from '@skycinema/contracts';
@@ -154,6 +156,38 @@ registry.registerPath({
     400: { description: 'Invalid ID' },
     401: { description: 'Invalid service token' },
     404: { description: 'Event absent' },
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/payments/transactions/{id}/refund',
+  summary: 'Idempotent refund for a succeeded payment transaction',
+  security: [{ CoreServiceSecret: [] }],
+  request: {
+    params: z.object({ id: z.string().uuid() }),
+    body: {
+      content: {
+        'application/json': { schema: paymentRefundRequestSchema.clone() },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: 'Refund executed',
+      content: {
+        'application/json': { schema: paymentRefundResponseSchema.clone() },
+      },
+    },
+    200: {
+      description: 'Idempotent replay',
+      content: {
+        'application/json': { schema: paymentRefundResponseSchema.clone() },
+      },
+    },
+    400: { description: 'Invalid input' },
+    401: { description: 'Invalid service token' },
+    404: { description: 'Payment not found' },
+    409: { description: 'Idempotency conflict or not refundable' },
   },
 });
 export const openapi = new OpenApiGeneratorV31(

@@ -1,82 +1,57 @@
-import express from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
-import cookieParser from 'cookie-parser';
-import compression from 'compression';
-import { rateLimit } from 'express-rate-limit';
-import pinoHttp from 'pino-http';
-import { randomUUID } from 'node:crypto';
-import swaggerUi from 'swagger-ui-express';
+import {
+  createBaseApp,
+  createRedisRateLimitStore,
+} from '@skycinema/service-kit';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
 import { createDemoEmailRouter } from './modules/demo-email/routes';
 import { createDemoEmailService } from './modules/demo-email/service';
 import { createDemoMailer } from './modules/demo-email/mailer';
-export function createApp() {
-  const app = express();
-  app.disable('x-powered-by');
-  app.set('trust proxy', env.TRUST_PROXY_HOPS);
-  app.use(
-    pinoHttp({
-      level: env.LOG_LEVEL,
-      genReqId: () => randomUUID(),
-      redact: [
-        'req.headers.authorization',
-        'req.headers.cookie',
-        'req.headers["x-api-key"]',
-        'res.headers["set-cookie"]',
-      ],
-    }),
-  );
-  app.use((req, res, next) => {
-    res.setHeader('X-Request-Id', String(req.id));
-    res.setHeader('Cache-Control', 'no-store');
-    next();
+import { createNotificationEmailsRouter } from './modules/emails/routes';
+import {
+  createNotificationEmailService,
+  createNotificationMailer,
+} from './modules/emails/service';
+
+export function createAppWithLifecycle() {
+  const base = createBaseApp({
+    service: 'notification',
+    database: db,
+    logLevel: env.LOG_LEVEL,
+    corsOrigin: env.CORS_ORIGIN,
+    trustProxyHops: env.TRUST_PROXY_HOPS,
+    rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
+    rateLimitMax: env.RATE_LIMIT_MAX,
+    ...(env.REDIS_URL
+      ? { rateLimitStore: createRedisRateLimitStore(env.REDIS_URL) }
+      : {}),
+    metricsToken: env.METRICS_TOKEN || undefined,
+    enableApiDocs: env.ENABLE_API_DOCS,
+    openapi: openapi as unknown as Record<string, unknown>,
+    logRedactPaths: [
+      'req.headers.authorization',
+      'req.headers.cookie',
+      'req.headers["x-api-key"]',
+      'req.headers["x-service-secret"]',
+      'res.headers["set-cookie"]',
+    ],
   });
-  app.use(helmet());
-  app.use(
-    cors({
-      origin: env.CORS_ORIGIN.split(',').map((v) => v.trim()),
-      credentials: true,
-    }),
-  );
-  app.use(compression());
-  app.use(express.json({ limit: '100kb' }));
-  app.use(cookieParser());
-  app.use(
-    '/api',
-    rateLimit({
-      windowMs: 60000,
-      limit: 120,
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-      handler: (req, res) => {
-        res.status(429).json({
-          error: { code: 'RATE_LIMITED', message: 'Quá nhiều yêu cầu' },
-          requestId: String(req.id),
-        });
+  const { app, metrics } = base;
+
+  metrics.registerGaugeCollector(async () => {
+    const row = await db('notification_jobs')
+      .whereIn('status', ['pending', 'retry_scheduled'])
+      .count<{ count: string }[]>('* as count')
+      .first();
+    return [
+      {
+        name: 'notification_job_queue_depth',
+        value: Number(row?.count ?? 0),
       },
-    }),
-  );
-  app.get('/api/v1/health', (_req, res) => {
-    res.json({ data: { service: 'notification', status: 'ok' } });
+    ];
   });
-  app.get('/api/v1/ready', async (req, res) => {
-    try {
-      await db.raw('select 1');
-      res.json({ data: { service: 'notification', status: 'ready' } });
-    } catch {
-      res.status(503).json({
-        error: { code: 'NOT_READY', message: 'CSDL chưa sẵn sàng' },
-        requestId: String(req.id),
-      });
-    }
-  });
-  app.get('/openapi.json', (_req, res) => {
-    res.json(openapi);
-  });
-  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+
   if (env.DEMO_EMAIL_ENABLED === 'true')
     app.use(
       '/api/v1/demo-emails',
@@ -94,34 +69,30 @@ export function createApp() {
         }),
       }),
     );
-  // Business mail templates and service-to-service auth remain pending team agreement.
-  app.use((req, res) => {
-    res.status(404).json({
-      error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },
-      requestId: String(req.id),
-    });
-  });
-  const errorHandler: express.ErrorRequestHandler = (err, req, res, _next) => {
-    const status =
-      err?.type === 'entity.too.large'
-        ? 413
-        : err instanceof SyntaxError
-          ? 400
-          : 500;
-    req.log.error({ code: status }, 'Request failed');
-    res.status(status).json({
-      error: {
-        code:
-          status === 500
-            ? 'INTERNAL_ERROR'
-            : status === 413
-              ? 'BODY_TOO_LARGE'
-              : 'INVALID_JSON',
-        message: status === 500 ? 'Lỗi hệ thống' : 'Yêu cầu không hợp lệ',
-      },
-      requestId: String(req.id),
-    });
-  };
-  app.use(errorHandler);
-  return app;
+  if (
+    env.NOTIFICATION_SERVICE_SECRET.length >= 32 &&
+    /^[a-f0-9]{64}$/i.test(env.DEMO_PAYLOAD_KEY)
+  ) {
+    app.use(
+      '/api/v1/notifications/emails',
+      createNotificationEmailsRouter({
+        serviceSecret: env.NOTIFICATION_SERVICE_SECRET,
+        service: createNotificationEmailService({
+          database: db,
+          encryptionKey: env.DEMO_PAYLOAD_KEY,
+          mailer: createNotificationMailer({
+            host: env.SMTP_HOST,
+            port: env.SMTP_PORT,
+            from: env.SMTP_FROM,
+          }),
+        }),
+      }),
+    );
+  }
+  base.finish();
+  return base;
+}
+
+export function createApp() {
+  return createAppWithLifecycle().app;
 }

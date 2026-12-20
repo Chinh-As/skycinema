@@ -137,3 +137,5 @@ export * from './demo-email';
 export * from './payment';
 
 export * from './bookings';
+export * from './reports';
+export * from './notifications';

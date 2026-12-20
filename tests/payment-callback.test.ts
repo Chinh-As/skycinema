@@ -408,3 +408,51 @@ describe('Internal callback endpoints', () => {
     expect(service.record).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Callback resilience: stale timestamp >300s & tampered signature (T077)', () => {
+  it('rejects timestamps older than 300s and tampered signatures or bodies', () => {
+    const staleTimestamp = String(timestampSec - 301);
+    const validForStale = signPaymentCallback(
+      rawBody,
+      Number(staleTimestamp),
+      key,
+    ).signatureHeader;
+    expect(
+      verifyPaymentCallbackSignature({
+        rawBody,
+        timestampHeader: staleTimestamp,
+        signatureHeader: validForStale,
+        secret: key,
+        nowEpochSec: timestampSec,
+      }),
+    ).toMatchObject({ ok: false });
+
+    const validSig = signPaymentCallback(
+      rawBody,
+      timestampSec,
+      key,
+    ).signatureHeader;
+    const tamperedBody = rawBody.replace('succeeded', 'failed');
+    expect(
+      verifyPaymentCallbackSignature({
+        rawBody: tamperedBody,
+        timestampHeader: String(timestampSec),
+        signatureHeader: validSig,
+        secret: key,
+        nowEpochSec: timestampSec,
+      }),
+    ).toMatchObject({ ok: false });
+
+    const tamperedSig =
+      validSig.slice(0, -1) + (validSig.endsWith('a') ? 'b' : 'a');
+    expect(
+      verifyPaymentCallbackSignature({
+        rawBody,
+        timestampHeader: String(timestampSec),
+        signatureHeader: tamperedSig,
+        secret: key,
+        nowEpochSec: timestampSec,
+      }),
+    ).toMatchObject({ ok: false });
+  });
+});

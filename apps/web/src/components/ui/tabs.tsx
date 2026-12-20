@@ -66,7 +66,9 @@ export function Tabs<T extends string>({
     }[event.key];
     if (nextIndex === undefined) return;
     event.preventDefault();
-    const next = items[nextIndex].value;
+    const nextItem = items[nextIndex];
+    if (!nextItem) return;
+    const next = nextItem.value;
     onValueChange(next);
     tabRefs.current.get(next)?.focus();
   }

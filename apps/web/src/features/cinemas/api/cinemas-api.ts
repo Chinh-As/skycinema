@@ -4,7 +4,6 @@ import {
   cinemaRoomSeatsResponseSchema,
   cinemaRoomsListResponseSchema,
   cinemasListResponseSchema,
-  errorSchema,
   type Cinema,
   type CinemaRoom,
   type CinemaRoomSeats,
@@ -13,6 +12,7 @@ import {
   type CreateCinemaRoom,
 } from '@skycinema/contracts';
 import type { z } from 'zod';
+import { ApiError, apiClient } from '../../../lib/api';
 
 export type CinemaAdminApi = {
   listCinemas(
@@ -56,40 +56,36 @@ export function createCoreCinemaApi(token: string): CinemaAdminApi {
     method = 'GET',
     input?: object,
   ): Promise<z.output<S>> {
-    let response: Response;
     try {
-      response = await fetch(
-        `${import.meta.env.VITE_API_URL || '/api/v1'}/cinemas${path}`,
-        {
-          method,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            ...(input ? { 'Content-Type': 'application/json' } : {}),
-          },
-          body: input ? JSON.stringify(input) : undefined,
-          redirect: 'error',
-          signal: AbortSignal.timeout(10_000),
-        },
-      );
-    } catch {
+      return await apiClient.request(`/cinemas${path}`, {
+        method,
+        accessToken: token,
+        body: input,
+        schema,
+        redirect: 'error',
+        timeoutMs: 10_000,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) {
+        if (
+          error.code === 'NETWORK_ERROR' ||
+          error.code === 'REQUEST_TIMEOUT'
+        ) {
+          throw new CinemaAdminError(
+            'Không thể kết nối Core. Hãy kiểm tra dịch vụ rồi thử lại.',
+            503,
+          );
+        }
+        if (error.code === 'INVALID_RESPONSE') {
+          throw new CinemaAdminError('Core trả về dữ liệu không hợp lệ.', 502);
+        }
+        throw new CinemaAdminError(error.message, error.status);
+      }
       throw new CinemaAdminError(
         'Không thể kết nối Core. Hãy kiểm tra dịch vụ rồi thử lại.',
         503,
       );
     }
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const parsed = errorSchema.safeParse(body);
-      throw new CinemaAdminError(
-        parsed.success ? parsed.data.error.message : 'Không thể kết nối Core',
-        response.status,
-      );
-    }
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) {
-      throw new CinemaAdminError('Core trả về dữ liệu không hợp lệ.', 502);
-    }
-    return parsed.data;
   }
 
   const cinemaPath = (id: string) => `/${encodeURIComponent(id)}`;

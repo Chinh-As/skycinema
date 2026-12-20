@@ -78,6 +78,7 @@ function InlineEditRow({
   return (
     <tr>
       <td colSpan={3}>
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
         <form
           onSubmit={submit}
           onKeyDown={(event) => {
@@ -92,6 +93,7 @@ function InlineEditRow({
             <Input
               id={inputId}
               value={value}
+              // eslint-disable-next-line jsx-a11y/no-autofocus
               autoFocus
               maxLength={50}
               onChange={(event) => {

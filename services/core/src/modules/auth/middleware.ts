@@ -21,7 +21,78 @@ function extractBearerToken(headerValue: string | undefined): string | null {
     return null;
   }
   const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
-  return match ? match[1].trim() : null;
+  return match?.[1] ? match[1].trim() : null;
+}
+
+/**
+ * Verifies the JWT and, when a live auth resolver is attached (always in
+ * dev/prod and auth-repo tests), performs an immediate 0-second lookup of
+ * `users.status`, `users.role`, and `user_cinema_assignments.cinema_id`.
+ */
+async function resolveLiveAuth(
+  req: Request,
+  res: Response,
+  token: string,
+): Promise<boolean> {
+  let claims;
+  try {
+    claims = await verifyAccessToken(token);
+  } catch {
+    sendAuthError(
+      req,
+      res,
+      401,
+      'UNAUTHORIZED',
+      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
+    );
+    return false;
+  }
+
+  if (!req.liveAuthResolver) {
+    req.auth = claims;
+    return true;
+  }
+
+  const live = await req.liveAuthResolver(claims.userId);
+  if (!live) {
+    sendAuthError(
+      req,
+      res,
+      401,
+      'UNAUTHORIZED',
+      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
+    );
+    return false;
+  }
+
+  if (live.status === 'locked') {
+    sendAuthError(
+      req,
+      res,
+      403,
+      'ACCOUNT_LOCKED',
+      'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+    );
+    return false;
+  }
+
+  if (live.status === 'pending_verification') {
+    sendAuthError(
+      req,
+      res,
+      403,
+      'EMAIL_NOT_VERIFIED',
+      'Vui lòng xác thực email trước khi sử dụng tài khoản.',
+    );
+    return false;
+  }
+
+  req.auth = {
+    userId: live.userId,
+    role: live.role,
+    cinemaIds: live.cinemaIds,
+  };
+  return true;
 }
 
 /**
@@ -39,16 +110,11 @@ export const requireAuth: RequestHandler = async (
   }
 
   try {
-    req.auth = await verifyAccessToken(token);
-    next();
-  } catch {
-    sendAuthError(
-      req,
-      res,
-      401,
-      'UNAUTHORIZED',
-      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
-    );
+    if (await resolveLiveAuth(req, res, token)) {
+      next();
+    }
+  } catch (err) {
+    next(err);
   }
 };
 
@@ -79,16 +145,11 @@ export const optionalAuth: RequestHandler = async (
   }
 
   try {
-    req.auth = await verifyAccessToken(token);
-    next();
-  } catch {
-    sendAuthError(
-      req,
-      res,
-      401,
-      'UNAUTHORIZED',
-      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn',
-    );
+    if (await resolveLiveAuth(req, res, token)) {
+      next();
+    }
+  } catch (err) {
+    next(err);
   }
 };
 

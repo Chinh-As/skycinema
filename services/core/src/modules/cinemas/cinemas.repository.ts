@@ -118,7 +118,7 @@ async function listPage<TRow extends RoomRow | CinemaRow, TDto>(
   const rows = (await query) as TRow[];
   return {
     data: rows.map(toDto),
-    pagination: { page, pageSize, total: Number(count.total) },
+    pagination: { page, pageSize, total: Number(count?.total ?? 0) },
   };
 }
 
@@ -208,6 +208,7 @@ export function createCinemasRepository(db: Knex) {
       const [row] = await db<CinemaRow>('cinemas')
         .insert(databaseFields(input))
         .returning('*');
+      if (!row) throw new Error('Insert cinema returned no row');
       return cinemaDto(row);
     },
     async updateCinema(cinemaId: string, input: UpdateCinema) {
@@ -236,6 +237,7 @@ export function createCinemasRepository(db: Knex) {
         const [row] = await trx<RoomRow>('rooms')
           .insert({ ...databaseFields(input), cinema_id: cinemaId })
           .returning('*');
+        if (!row) throw new Error('Insert room returned no row');
         return roomDto(row);
       });
     },
