@@ -8,6 +8,7 @@ import {
   type Cinema,
   type CinemaRoom,
   type CinemaRoomSeats,
+  type SaveRoomSeats,
   type CreateCinema,
   type CreateCinemaRoom,
 } from '@skycinema/contracts';
@@ -30,6 +31,11 @@ export type CinemaAdminApi = {
     roomId?: string,
   ): Promise<CinemaRoom>;
   getSeats(cinemaId: string, roomId: string): Promise<CinemaRoomSeats>;
+  saveSeats(
+    cinemaId: string,
+    roomId: string,
+    input: SaveRoomSeats,
+  ): Promise<CinemaRoomSeats>;
 };
 
 export class CinemaAdminError extends Error {
@@ -52,16 +58,19 @@ export function createCoreCinemaApi(token: string): CinemaAdminApi {
   ): Promise<z.output<S>> {
     let response: Response;
     try {
-      response = await fetch(`/api/v1/cinemas${path}`, {
-        method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(input ? { 'Content-Type': 'application/json' } : {}),
+      response = await fetch(
+        `${import.meta.env.VITE_API_URL || '/api/v1'}/cinemas${path}`,
+        {
+          method,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            ...(input ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: input ? JSON.stringify(input) : undefined,
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
         },
-        body: input ? JSON.stringify(input) : undefined,
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
+      );
     } catch {
       throw new CinemaAdminError(
         'Không thể kết nối Core. Hãy kiểm tra dịch vụ rồi thử lại.',
@@ -115,6 +124,15 @@ export function createCoreCinemaApi(token: string): CinemaAdminApi {
           roomPath(cinemaId, id),
           cinemaRoomResponseSchema,
           id ? 'PATCH' : 'POST',
+          input,
+        )
+      ).data,
+    saveSeats: async (cinemaId, id, input) =>
+      (
+        await request(
+          roomPath(cinemaId, id) + '/seats',
+          cinemaRoomSeatsResponseSchema,
+          'PUT',
           input,
         )
       ).data,

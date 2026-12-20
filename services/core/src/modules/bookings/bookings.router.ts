@@ -1,0 +1,331 @@
+import { Router, type Request } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { z } from 'zod';
+import {
+  createBookingRequestSchema,
+  createSeatHoldRequestSchema,
+  lookupBookingRequestSchema,
+} from '@skycinema/contracts';
+import { optionalAuth } from '../auth/middleware';
+import { BookingsError } from './bookings.errors';
+import type { BookingsService } from './bookings.service';
+import {
+  grantBookingLookupAccess,
+  resolveBookingActor,
+  resolveBookingRequestContext,
+} from './guest-session';
+
+const showtimeIdParamsSchema = z.object({
+  showtimeId: z.string().trim().min(1, 'Mã suất chiếu không hợp lệ.'),
+});
+
+const holdIdParamsSchema = z.object({
+  holdId: z.string().uuid('Mã phiên giữ ghế phải là UUID hợp lệ.'),
+});
+
+const bookingIdParamsSchema = z.object({
+  bookingId: z.string().trim().min(1, 'Mã đặt chỗ không hợp lệ.'),
+});
+
+const paymentTxParamsSchema = z.object({
+  bookingId: z.string().trim().min(1, 'Mã đặt chỗ không hợp lệ.'),
+  paymentTransactionId: z.string().trim().min(1, 'Mã giao dịch không hợp lệ.'),
+});
+
+export interface BookingsRouterOptions {
+  lookupRateLimitMax?: number;
+}
+
+export function createBookingsRouter(
+  service: BookingsService,
+  options?: BookingsRouterOptions,
+): Router {
+  const router = Router();
+  const lookupLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: options?.lookupRateLimitMax ?? 15,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: (req, res) => {
+      res.status(429).json({
+        error: {
+          code: 'RATE_LIMITED',
+          message:
+            'Bạn đã tra cứu quá nhiều lần. Vui lòng thử lại sau ít phút.',
+        },
+        requestId: String(req.id),
+      });
+    },
+  });
+
+  router.get(
+    '/showtimes/:showtimeId/seats',
+    optionalAuth,
+    async (req, res, next) => {
+      try {
+        const params = showtimeIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Mã suất chiếu không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+
+        const actor = resolveBookingActor(req, res, { issueIfMissing: true });
+        const data = await service.getShowtimeSeatMap(
+          params.data.showtimeId,
+          actor,
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/showtimes/:showtimeId/holds',
+    optionalAuth,
+    async (req, res, next) => {
+      try {
+        const params = showtimeIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Mã suất chiếu không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+
+        const body = createSeatHoldRequestSchema.safeParse(req.body);
+        if (!body.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            body.error.issues[0]?.message ?? 'Danh sách ghế không hợp lệ.',
+            body.error.flatten(),
+          );
+        }
+
+        const actor = resolveBookingActor(req, res, { issueIfMissing: true });
+        if (!actor) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Không xác định được phiên khách hàng.',
+          );
+        }
+
+        const data = await service.holdSeats(
+          params.data.showtimeId,
+          body.data.seatIds,
+          actor,
+        );
+        res.status(201).json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.get('/holds/:holdId', optionalAuth, async (req, res, next) => {
+    try {
+      const params = holdIdParamsSchema.safeParse(req.params);
+      if (!params.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          params.error.issues[0]?.message ?? 'Mã phiên giữ ghế không hợp lệ.',
+          params.error.flatten(),
+        );
+      }
+
+      const context = resolveBookingRequestContext(req, res, {
+        issueIfMissing: false,
+      });
+      const data = await service.getSeatHoldDetail(params.data.holdId, context);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/holds/:holdId', optionalAuth, async (req, res, next) => {
+    try {
+      const params = holdIdParamsSchema.safeParse(req.params);
+      if (!params.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          params.error.issues[0]?.message ?? 'Mã phiên giữ ghế không hợp lệ.',
+          params.error.flatten(),
+        );
+      }
+
+      const actor = resolveBookingActor(req, res, { issueIfMissing: false });
+      const data = await service.releaseHold(params.data.holdId, actor);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bookings/combos', async (_req, res, next) => {
+    try {
+      const data = await service.listBookingCombos();
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/bookings', optionalAuth, async (req, res, next) => {
+    try {
+      const body = createBookingRequestSchema.safeParse(req.body);
+      if (!body.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          body.error.issues[0]?.message ?? 'Dữ liệu đặt chỗ không hợp lệ.',
+          body.error.flatten(),
+        );
+      }
+
+      const context = resolveBookingRequestContext(req, res, {
+        issueIfMissing: false,
+      });
+      const data = await service.createBooking(body.data, context);
+      res.status(201).json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/bookings/lookup', lookupLimiter, async (req, res, next) => {
+    try {
+      const body = lookupBookingRequestSchema.safeParse(req.body);
+      if (!body.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          body.error.issues[0]?.message ?? 'Thông tin tra cứu không hợp lệ.',
+          body.error.flatten(),
+        );
+      }
+
+      const result = await service.lookupGuestBooking(
+        body.data.bookingCode,
+        body.data.email,
+      );
+      grantBookingLookupAccess(req, res, result.bookingId);
+      res.json({ data: result.summary });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bookings/:bookingId', optionalAuth, async (req, res, next) => {
+    try {
+      const params = bookingIdParamsSchema.safeParse(req.params);
+      if (!params.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          params.error.issues[0]?.message ?? 'Mã đặt chỗ không hợp lệ.',
+          params.error.flatten(),
+        );
+      }
+
+      const context = resolveBookingRequestContext(req, res, {
+        issueIfMissing: false,
+      });
+      const data = await service.getBookingDetail(
+        params.data.bookingId,
+        context,
+      );
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post(
+    '/bookings/:bookingId/payments',
+    optionalAuth,
+    async (req, res, next) => {
+      try {
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            params.error.issues[0]?.message ?? 'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+
+        const context = resolveBookingRequestContext(req, res, {
+          issueIfMissing: false,
+        });
+        const result = await service.createPaymentTransaction(
+          params.data.bookingId,
+          context,
+        );
+        res.status(result.fresh ? 201 : 200).json(result.response);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.get(
+    '/bookings/:bookingId/payments/:paymentTransactionId',
+    optionalAuth,
+    async (req, res, next) => {
+      try {
+        const params = paymentTxParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            params.error.issues[0]?.message ?? 'Tham số không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+
+        const context = resolveBookingRequestContext(req, res, {
+          issueIfMissing: false,
+        });
+        const response = await service.getPaymentTransaction(
+          params.data.bookingId,
+          params.data.paymentTransactionId,
+          context,
+        );
+        res.json(response);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post('/internal/bookings/payment-callback', async (req, res, next) => {
+    try {
+      const reqWithRaw = req as Request & { rawBody?: string };
+      const rawBody = reqWithRaw.rawBody ?? JSON.stringify(req.body ?? {});
+      const ack = await service.processPaymentCallback({
+        rawBody,
+        timestampHeader: req.get('X-Payment-Timestamp'),
+        signatureHeader: req.get('X-Payment-Signature'),
+        body: req.body,
+      });
+      res.json({ data: ack });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  return router;
+}

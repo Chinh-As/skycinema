@@ -1,4 +1,10 @@
 import type { Knex } from 'knex';
+import { screeningDuration } from './screening-duration';
+import {
+  MAX_CINEMA_UNIT_PRICE,
+  numberRoomSeats,
+  type SaveRoomSeats,
+} from '@skycinema/contracts';
 import type {
   Cinema,
   CinemaRoom,
@@ -121,6 +127,65 @@ const readSnapshot = {
   readOnly: true,
 } as const;
 
+export class CinemaInUse extends Error {}
+export class LayoutConflict extends Error {
+  constructor(
+    readonly code: 'LAYOUT_LOCKED' | 'STALE_LAYOUT',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function roomLayout(
+  trx: Knex,
+  cinemaId: string,
+  roomId: string,
+  editing = false,
+): Promise<CinemaRoomSeats | undefined> {
+  const q = trx('rooms').where({ id: roomId, cinema_id: cinemaId });
+  // Same row as the FOR SHARE lock acquired when opening ticket sales.
+  if (editing) q.forUpdate();
+  const room = await q.first('layout_version');
+  if (!room) return undefined;
+  const locked = await trx('showtimes as s')
+    .where('s.room_id', roomId)
+    .andWhere(function () {
+      this.whereIn('s.status', ['on_sale', 'started']).orWhereExists(
+        trx('bookings as b')
+          .select('b.id')
+          .whereRaw('b.showtime_id = s.id::text')
+          .whereIn('b.status', ['pending_payment', 'confirmed']),
+      );
+    })
+    .first('s.id');
+  const seats = (await roomSeats(trx, roomId)).map(seatDto);
+  return {
+    cinemaId,
+    roomId,
+    locked: !!locked,
+    version: room.layout_version,
+    seats,
+    capacity: seats.reduce((sum, seat) => sum + seat.seatCount, 0),
+    rows: [...new Set(seats.map((s) => s.row))],
+  };
+}
+
+// Opening sales locks the same room and cinema FOR SHARE. Check after acquiring
+// the exclusive lock so concurrent opening and deactivation cannot both commit.
+async function checkDeactivation(trx: Knex, cinemaId: string, roomId?: string) {
+  const target = roomId
+    ? trx('rooms').where({ id: roomId, cinema_id: cinemaId })
+    : trx('cinemas').where({ id: cinemaId });
+  if (!(await target.forUpdate().first('id'))) return;
+  const active = trx('showtimes as s')
+    .join('rooms as r', 's.room_id', 'r.id')
+    .where('r.cinema_id', cinemaId)
+    .whereIn('s.status', ['on_sale', 'started']);
+  if (roomId) active.where('s.room_id', roomId);
+  if (await active.first('s.id')) throw new CinemaInUse();
+}
+
 export function createCinemasRepository(db: Knex) {
   const cinema = (database: Knex, cinemaId: string) =>
     database<CinemaRow>('cinemas').where({ id: cinemaId });
@@ -128,11 +193,12 @@ export function createCinemasRepository(db: Knex) {
     database<RoomRow>('rooms').where({ cinema_id: cinemaId });
 
   return {
-    listCinemas(query: CinemasListQuery) {
-      return db.transaction(
-        (trx) => listPage(trx<CinemaRow>('cinemas'), query, cinemaDto),
-        readSnapshot,
-      );
+    listCinemas(query: CinemasListQuery, ids?: string[]) {
+      return db.transaction((trx) => {
+        const rows = trx<CinemaRow>('cinemas');
+        if (ids) rows.whereIn('id', ids);
+        return listPage(rows, query, cinemaDto);
+      }, readSnapshot);
     },
     async getCinema(cinemaId: string) {
       const row = await cinema(db, cinemaId).first();
@@ -145,10 +211,13 @@ export function createCinemasRepository(db: Knex) {
       return cinemaDto(row);
     },
     async updateCinema(cinemaId: string, input: UpdateCinema) {
-      const [row] = await cinema(db, cinemaId)
-        .update({ ...databaseFields(input), updated_at: db.fn.now() })
-        .returning('*');
-      return row && cinemaDto(row);
+      return db.transaction(async (trx) => {
+        if (input.isActive === false) await checkDeactivation(trx, cinemaId);
+        const [row] = await cinema(trx, cinemaId)
+          .update({ ...databaseFields(input), updated_at: db.fn.now() })
+          .returning('*');
+        return row && cinemaDto(row);
+      });
     },
     listRooms(cinemaId: string, query: CinemasListQuery) {
       return db.transaction(async (trx) => {
@@ -175,29 +244,76 @@ export function createCinemasRepository(db: Knex) {
       roomId: string,
       input: UpdateCinemaRoom,
     ) {
-      const [row] = await rooms(db, cinemaId)
-        .where({ id: roomId })
-        .update({ ...databaseFields(input), updated_at: db.fn.now() })
-        .returning('*');
-      return row && roomDto(row);
+      return db.transaction(async (trx) => {
+        if (input.isActive === false)
+          await checkDeactivation(trx, cinemaId, roomId);
+        const [row] = await rooms(trx, cinemaId)
+          .where({ id: roomId })
+          .update({ ...databaseFields(input), updated_at: db.fn.now() })
+          .returning('*');
+        return row && roomDto(row);
+      });
     },
     getRoomSeats(
       cinemaId: string,
       roomId: string,
     ): Promise<CinemaRoomSeats | undefined> {
+      return db.transaction(
+        (trx) => roomLayout(trx, cinemaId, roomId),
+        readSnapshot,
+      );
+    },
+    saveRoomSeats(cinemaId: string, roomId: string, input: SaveRoomSeats) {
       return db.transaction(async (trx) => {
-        if (!(await rooms(trx, cinemaId).where({ id: roomId }).first('id')))
-          return undefined;
-        const rows = await roomSeats(trx, roomId);
-        const seats = rows.map(seatDto);
-        return {
-          cinemaId,
-          roomId,
-          capacity: seats.reduce((sum, seat) => sum + seat.seatCount, 0),
-          rows: [...new Set(seats.map((seat) => seat.row))],
-          seats,
-        };
-      }, readSnapshot);
+        const current = await roomLayout(trx, cinemaId, roomId, true);
+        if (!current) return undefined;
+        if (current.locked)
+          throw new LayoutConflict(
+            'LAYOUT_LOCKED',
+            'Phòng có suất đang mở bán, đang chiếu hoặc đã có đặt chỗ. Không thể sửa sơ đồ.',
+          );
+        if (current.version !== input.version)
+          throw new LayoutConflict(
+            'STALE_LAYOUT',
+            'Sơ đồ đã thay đổi. Hãy tải lại trước khi chỉnh sửa.',
+          );
+        const removed = new Map(
+          current.seats.map((s) => [s.row + ':' + s.col, s]),
+        );
+        const additions = [];
+        for (const seat of numberRoomSeats(input.seats)) {
+          const key = seat.row + ':' + seat.col;
+          const prior = removed.get(key);
+          if (prior?.code === seat.code && prior.type === seat.type)
+            removed.delete(key);
+          else
+            additions.push({
+              room_id: roomId,
+              row_label: seat.row,
+              column_number: seat.col,
+              code: seat.code,
+              seat_type: seat.type,
+            });
+        }
+        // Only replace changed positions. Keep UUIDs for unaffected seats.
+        if (removed.size)
+          await trx('seats')
+            .where({ room_id: roomId })
+            .whereIn(
+              'id',
+              [...removed.values()].map((s) => s.id),
+            )
+            .del();
+        if (additions.length) await trx('seats').insert(additions);
+        if (removed.size || additions.length)
+          await trx('rooms')
+            .where({ id: roomId })
+            .update({
+              layout_version: input.version + 1,
+              updated_at: trx.fn.now(),
+            });
+        return roomLayout(trx, cinemaId, roomId);
+      });
     },
     getShowtimeSeatLayout(
       showtimeId: string,
@@ -222,7 +338,7 @@ export function createCinemasRepository(db: Knex) {
             movie_title: 'm.title',
             age_rating: 'm.age_rating',
             format: 's.format',
-            duration_minutes: 'm.duration_minutes',
+            duration_minutes: screeningDuration(trx),
             cinema_id: 'c.id',
             cinema_name: 'c.name',
             room_name: 'r.name',
@@ -240,7 +356,12 @@ export function createCinemasRepository(db: Knex) {
         const seats: CinemaShowtimeLayout['seats'] = [];
         for (const seat of physicalSeats) {
           const priceVnd = priceByType.get(seat.seat_type);
-          if (priceVnd === undefined) return undefined;
+          if (
+            priceVnd === undefined ||
+            priceVnd < 1 ||
+            priceVnd > MAX_CINEMA_UNIT_PRICE
+          )
+            return undefined;
           seats.push({ ...seatDto(seat), priceVnd });
         }
         if (seats.length === 0) return undefined;

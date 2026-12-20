@@ -1,3 +1,4 @@
+import { formatDateKeyLabel, toDateKey } from '../../lib/format';
 import type { ReleaseState, ShowtimeFormat } from './types';
 
 export const SHOWTIME_FORMATS = [
@@ -126,3 +127,11 @@ export const CLEARED_FILTERS = {
   format: null,
   timeSlot: null,
 } as const satisfies Partial<MovieFilters>;
+
+export function dateOptionLabel(
+  dateKey: string,
+  today = toDateKey(new Date()),
+) {
+  const label = formatDateKeyLabel(dateKey);
+  return dateKey === today ? `Hôm nay, ${label}` : label;
+}

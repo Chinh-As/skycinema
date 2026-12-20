@@ -55,6 +55,7 @@ export type Showtime = {
   startsAt: string;
   priceFrom: number;
   soldOut: boolean;
+  onlineBookingClosed?: boolean;
 };
 
 export type ShowtimeWithMovie = Showtime & {

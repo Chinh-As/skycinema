@@ -15,25 +15,9 @@ export type PlaceholderRoute = {
   note?: string;
 };
 
-export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
-  { path: 'showtimes/:showtimeId/seats', title: 'Chọn ghế', owner: 'thai' },
-  { path: 'checkout/:bookingId', title: 'Combo và thông tin', owner: 'thai' },
-  { path: 'lookup', title: 'Tra cứu vé', owner: 'thai' },
-  { path: 'bookings', title: 'Vé của tôi', owner: 'thai' },
-  { path: 'bookings/:bookingId', title: 'Chi tiết vé', owner: 'thai' },
-];
+export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [];
 
 export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [
   { path: '', title: 'Tổng quan quản trị', owner: 'chinh' },
-  { path: 'showtimes', title: 'Suất chiếu', owner: 'viet' },
-  { path: 'pricing', title: 'Giá vé', owner: 'viet' },
-  { path: 'combos', title: 'Combo', owner: 'viet' },
-  { path: 'bookings', title: 'Đặt chỗ', owner: 'thai' },
-  { path: 'check-in', title: 'Soát vé', owner: 'thai' },
-  {
-    path: 'showtimes/:showtimeId/audience',
-    title: 'Khán giả của suất',
-    owner: 'thai',
-  },
   { path: 'reports', title: 'Báo cáo', owner: 'chinh' },
 ];

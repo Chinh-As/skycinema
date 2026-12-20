@@ -1,3 +1,61 @@
 # movies
 
-Điểm triển khai mô-đun. Chưa có API nghiệp vụ. Bổ sung router/service/repository/schema/test theo hợp đồng nhóm review.
+Mô-đun phim và thể loại của Core (TV2). Thiết kế bảng: [docs/database/movies.md](../../../../../docs/database/movies.md).
+Schema zod dùng chung FE/BE: [packages/contracts/src/movies.ts](../../../../../packages/contracts/src/movies.ts).
+
+## File
+
+| File                   | Vai trò                                                                     |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `movies.router.ts`     | Khai báo route, kiểm tra đầu vào bằng zod, phân quyền admin, đổi lỗi → JSON |
+| `movies.repository.ts` | Truy vấn Knex (tìm kiếm, lọc, phân trang, thêm/sửa/xóa) và đổi dòng → DTO   |
+| `movies.helpers.ts`    | Allowlist sắp xếp, escape `LIKE`, tạo slug, lớp lỗi `MovieError`            |
+| `movies.openapi.ts`    | Đăng ký đường dẫn vào Swagger (`/docs`)                                     |
+
+## API công khai (khách, không cần đăng nhập)
+
+| Phương thức | Đường dẫn                       | Mô tả                                                            |
+| ----------- | ------------------------------- | ---------------------------------------------------------------- |
+| GET         | `/api/v1/movies`                | Danh sách phim `active`, tìm không dấu, lọc, sắp xếp, phân trang |
+| GET         | `/api/v1/movies/featured`       | Phim nổi bật (có `featuredRank`) cho trang chủ                   |
+| GET         | `/api/v1/movies/suggestions?q=` | Gợi ý autocomplete, tối đa 6 phim                                |
+| GET         | `/api/v1/movies/:movieId`       | Chi tiết phim `active` (nháp/ngừng → 404)                        |
+| GET         | `/api/v1/genres`                | Danh sách thể loại                                               |
+
+Tham số của `GET /api/v1/movies` (tham số lạ → 400):
+
+| Tham số                                                                                                             | Giá trị                                                                                                                                 | Mặc định                                           |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `releaseState`                                                                                                      | `now-showing` \| `coming-soon` (so ngày giờ Việt Nam)                                                                                   | `now-showing`                                      |
+| `q`                                                                                                                 | ≤ 100 ký tự, không phân biệt dấu/hoa thường                                                                                             |                                                    |
+| `genreId`                                                                                                           | UUID thể loại                                                                                                                           |                                                    |
+| `cinemaId`, `date` (`YYYY-MM-DD`), `format` (`2D`/`3D`/`IMAX`), `timeSlot` (`morning`/`afternoon`/`evening`/`late`) | Chỉ giữ phim có một suất còn đặt được online khớp mọi điều kiện: đang mở bán, đủ giá, rạp và phòng hoạt động, còn hơn 15 phút mới chiếu |                                                    |
+| `sort`                                                                                                              | `featured` \| `releaseDate` \| `-releaseDate` \| `title`                                                                                | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
+| `page`, `pageSize`                                                                                                  | Số nguyên ≥ 1; `pageSize` ≤ 100                                                                                                         | 1, 12                                              |
+
+`GET /api/v1/showtimes` vẫn trả suất sẽ chiếu trong 15 phút tới với `onlineBookingClosed: true`; trang lịch chiếu hiện
+"Ngừng bán online" và không cho chọn ghế. Bộ lọc phim bỏ qua các suất này.
+
+## API quản trị (`Authorization: Bearer <JWT>`, vai trò `admin`)
+
+| Phương thức        | Đường dẫn                       | Lỗi riêng                                        |
+| ------------------ | ------------------------------- | ------------------------------------------------ |
+| GET, POST          | `/api/v1/admin/movies`          | 400 `GENRE_NOT_FOUND`                            |
+| GET, PATCH, DELETE | `/api/v1/admin/movies/:movieId` | 404 `MOVIE_NOT_FOUND`, 409 `MOVIE_HAS_SHOWTIMES` |
+| GET, POST          | `/api/v1/admin/genres`          | 409 `GENRE_EXISTS`                               |
+| PATCH, DELETE      | `/api/v1/admin/genres/:genreId` | 404 `GENRE_NOT_FOUND`, 409 `GENRE_IN_USE`        |
+
+Thiếu token → 401 `UNAUTHORIZED`; không phải admin → 403 `FORBIDDEN`; dữ liệu sai → 400 `VALIDATION_ERROR`
+(`details.issues` chỉ ra trường lỗi). Phim đã có suất chiếu không xóa được: chuyển `status` sang `inactive`.
+
+## Kiểm thử
+
+```bash
+npx vitest run tests/movies-contracts.test.ts            # unit, không cần DB
+MOVIES_TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/test_db npx vitest run tests/movies.test.ts tests/shared-showtimes-seed.test.ts
+npx playwright test tests/e2e/movies-showtimes-smoke.spec.ts   # cần `docker compose up --build -d --wait`
+```
+
+Bộ test API tạo schema tạm `movies_test_<uuid>`, chạy migration + seed 003/004/006, xong thì xóa schema. Khi có
+`REQUIRE_PG_TESTS=1` (CI), thiếu `MOVIES_TEST_DATABASE_URL` sẽ báo lỗi thay vì bỏ qua test. Smoke test chạy trên
+dữ liệu của seed 009: lọc phim và suất chiếu theo rạp, ngày, định dạng, khung giờ rồi mở sơ đồ ghế.

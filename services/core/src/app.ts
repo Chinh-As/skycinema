@@ -1,4 +1,4 @@
-import express, { type RequestHandler } from 'express';
+import express from 'express';
 import type { Knex } from 'knex';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -20,26 +20,60 @@ import {
   type AuthEmailDispatcher,
   type AuthRepository,
 } from './modules/auth';
-import { createCinemasDevAccess } from './modules/cinemas/cinemas-access';
+import { isBookingsError } from './modules/bookings/bookings.errors';
+import {
+  PgBookingsRepository,
+  type BookingsRepository,
+} from './modules/bookings/bookings.repository';
+import { BookingsService } from './modules/bookings/bookings.service';
+import { createBookingsRouter } from './modules/bookings/bookings.router';
+import {
+  createDefaultSeatLayoutProvider,
+  type SeatLayoutProvider,
+} from './modules/bookings/seat-layout-provider';
+import {
+  createDefaultComboCatalogProvider,
+  KnexComboCatalogProvider,
+  type ComboCatalogProvider,
+} from './modules/bookings/combo-catalog-provider';
+import {
+  HttpPaymentServiceClient,
+  type PaymentServiceClient,
+} from './modules/bookings/payment-client';
+import { createSchedulingRouter } from './modules/cinemas/scheduling.router';
+import { createCinemasRepository } from './modules/cinemas/cinemas.repository';
+import { cinemaShowtimeLayoutParamsSchema } from '@skycinema/contracts';
 import {
   createCinemasRouter,
   createShowtimeLayoutRouter,
 } from './modules/cinemas/cinemas.router';
+import {
+  createAdminMoviesRouter,
+  createMoviesRouter,
+} from './modules/movies/movies.router';
 
-export type CreateAppOptions = {
+export interface CreateAppOptions {
   database?: Knex;
-  authorizeCinemas?: RequestHandler;
   authRepository?: AuthRepository;
   authEmailDispatcher?: AuthEmailDispatcher;
-};
+  bookingsRepository?: BookingsRepository;
+  seatLayoutProvider?: SeatLayoutProvider;
+  comboCatalogProvider?: ComboCatalogProvider;
+  paymentServiceClient?: PaymentServiceClient;
+  paymentCallbackSecret?: string;
+  lookupRateLimitMax?: number;
+}
 
 export function createApp({
   database = db,
-  authorizeCinemas = createCinemasDevAccess(
-    env.NODE_ENV === 'development' ? env.CINEMAS_DEV_TOKEN : undefined,
-  ),
   authRepository,
   authEmailDispatcher,
+  bookingsRepository,
+  seatLayoutProvider,
+  comboCatalogProvider,
+  paymentServiceClient,
+  paymentCallbackSecret,
+  lookupRateLimitMax,
 }: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -68,7 +102,15 @@ export function createApp({
     }),
   );
   app.use(compression());
-  app.use(express.json({ limit: '100kb' }));
+  app.use(
+    express.json({
+      limit: '100kb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody =
+          buf.toString('utf8');
+      },
+    }),
+  );
   app.use(cookieParser());
   app.use(
     '/api',
@@ -115,15 +157,72 @@ export function createApp({
     createUsersRouter(resolvedAuthRepo, resolvedEmailDispatcher),
   );
   app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
-  app.use('/api/v1/cinemas', createCinemasRouter(database, authorizeCinemas));
+  app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
+  app.use('/api/v1', createMoviesRouter(database));
+  app.use('/api/v1/admin', createAdminMoviesRouter(database));
+
+  app.use('/api/v1', createSchedulingRouter(database));
+  const resolvedBookingsRepository =
+    bookingsRepository ?? new PgBookingsRepository(database);
+  const fallback = createDefaultSeatLayoutProvider(env.CINEMAS_API_BASE_URL);
+  const cinemas = createCinemasRepository(database);
+  const resolvedSeatLayoutProvider: SeatLayoutProvider = seatLayoutProvider ?? {
+    async getShowtimeLayout(showtimeId) {
+      if (
+        env.CINEMAS_API_BASE_URL ||
+        !cinemaShowtimeLayoutParamsSchema.safeParse({ showtimeId }).success
+      )
+        return fallback.getShowtimeLayout(showtimeId);
+      const layout = await cinemas.getShowtimeSeatLayout(showtimeId);
+      return layout ? { layout, source: 'cinemas_api' } : null;
+    },
+  };
+  const resolvedComboCatalogProvider =
+    comboCatalogProvider ??
+    (env.CINEMAS_API_BASE_URL
+      ? createDefaultComboCatalogProvider(env.CINEMAS_API_BASE_URL)
+      : new KnexComboCatalogProvider(database));
+  const resolvedPaymentServiceClient =
+    paymentServiceClient ??
+    new HttpPaymentServiceClient({
+      baseUrl: env.PAYMENT_API_BASE_URL,
+      secret: env.PAYMENT_SERVICE_SECRET,
+      timeoutMs: env.PAYMENT_REQUEST_TIMEOUT_MS,
+    });
+  const bookingsService = new BookingsService(
+    resolvedBookingsRepository,
+    resolvedSeatLayoutProvider,
+    resolvedComboCatalogProvider,
+    resolvedPaymentServiceClient,
+    paymentCallbackSecret ?? env.PAYMENT_CALLBACK_SECRET,
+  );
+  app.use(
+    '/api/v1',
+    createBookingsRouter(bookingsService, {
+      lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
+    }),
+  );
   app.use((req, res) => {
     res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },
       requestId: String(req.id),
     });
   });
+
   const errorHandler: express.ErrorRequestHandler = (err, req, res, _next) => {
+    if (isBookingsError(err)) {
+      res.status(err.status).json({
+        error: {
+          code: err.code,
+          message: err.message,
+          ...(err.details !== undefined ? { details: err.details } : {}),
+        },
+        requestId: String(req.id),
+      });
+      return;
+    }
+
     const status =
       err?.type === 'entity.too.large'
         ? 413

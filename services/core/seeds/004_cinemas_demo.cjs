@@ -34,6 +34,12 @@ exports.seed = async function (knex) {
       .onConflict('id')
       .ignore();
 
+    // Do not restore deleted seats after an administrator has edited this room.
+    const room = await trx('rooms')
+      .where({ id: roomId })
+      .forUpdate()
+      .first('layout_version');
+    if (room.layout_version > 0) return;
     await trx('seats')
       .insert(
         seats.map((seat, index) => ({

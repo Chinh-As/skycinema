@@ -33,7 +33,7 @@ export const paymentCallbackPayloadSchema = z.object({
   paymentTransactionId: z.string().trim().min(1),
   bookingRef: z.string().trim().min(6).max(64),
   paymentEventId: z.string().trim().min(8).max(128),
-  status: z.enum(['succeeded', 'failed']),
+  status: z.enum(['succeeded', 'failed', 'expired']),
   amountVnd: z.number().int().nonnegative(),
   confirmedAtIso: z.string().datetime({ offset: true }),
 });

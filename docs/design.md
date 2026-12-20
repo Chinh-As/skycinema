@@ -234,6 +234,7 @@ Dùng variant `day:`, `dawn:`, `dusk:` (ví dụ `dusk:from-[#26244a]`). Chỉ d
 ### Quản trị, manager, staff — [AdminLayout](../apps/web/src/layouts/admin-layout.tsx)
 
 - Sidebar chia nhóm (`layouts/parts/admin-nav.tsx`): Nội dung · Rạp & suất · Vận hành · ... Trên mobile sidebar vào drawer.
+- Dưới breakpoint `lg`, header quản trị dùng nền xanh đậm và logo SkyCinema của trang khách. Logo mở trang chủ khách. Nút bên phải mở menu quản trị, nơi có phần đổi chế độ trời và thông tin tài khoản.
 - Nền là `SkyBackdrop quiet` (không mây, không vật thể) để bảng dễ đọc.
 - Bố cục trang: `AdminPageHeader` (tiêu đề + nút chính) → bộ lọc → bảng → phân trang. Bảng rộng cuộn trong khung (`Table` đã có `overflow-x-auto`), trang không tràn ngang.
 - Ẩn nút theo vai trò không thay thế phân quyền backend. Layout chưa có bảo vệ đăng nhập; phần này chờ mô-đun tài khoản (Nhật).
@@ -347,6 +348,7 @@ Tất cả dùng `Intl` với `vi-VN` và múi giờ `Asia/Ho_Chi_Minh`. API tr�
 
 - Có chú giải; thường/VIP/đôi phân biệt bằng nhãn hoặc hình khối, không chỉ bằng màu.
 - Mỗi ghế chọn được là `<button>` có tên đầy đủ (mã ghế, loại, trạng thái) và `aria-pressed`. Vùng bấm khoảng 44×44px; sơ đồ lớn thì cho vùng cuộn riêng, không thu nhỏ ghế.
+- Nếu cập nhật nền lỗi khi đã có dữ liệu, trang giữ sơ đồ và lựa chọn hiện tại, cảnh báo dữ liệu có thể đã cũ, kèm nút **Thử tải lại**. Chọn/bỏ chọn và giữ ghế/tiếp tục trên cả desktop và mobile tạm khóa đến khi tải mới thành công; vẫn cho giải phóng phiên giữ ghế hiện có. Lỗi tải lần đầu và lỗi suất không tồn tại vẫn hiển thị màn hình lỗi riêng.
 - Vé: gợi ý dạng **thẻ lên máy bay** (hợp chủ đề Sky): phim, rạp, phòng, suất, ghế bằng chữ, mã vé và QR. QR không chứa dữ liệu nhạy cảm. Trạng thái trên client không phải bằng chứng đã mua hay đã check-in; server xác nhận.
 
 ## 13. Accessibility

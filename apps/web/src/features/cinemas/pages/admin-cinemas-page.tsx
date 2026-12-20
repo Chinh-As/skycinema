@@ -53,17 +53,20 @@ function RecordActions({
   record: CinemaRecord;
   onEdit: () => void;
 }) {
+  const { isAdmin } = useCinemaAdmin();
   const destination = managementLink(record);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Button
-        type="button"
-        variant="link"
-        className="min-h-11"
-        onClick={onEdit}
-      >
-        Sửa<span className="sr-only"> {record.name}</span>
-      </Button>
+      {isAdmin && (
+        <Button
+          type="button"
+          variant="link"
+          className="min-h-11"
+          onClick={onEdit}
+        >
+          Sửa<span className="sr-only"> {record.name}</span>
+        </Button>
+      )}
       <Button asChild variant="link" className="min-h-11">
         <Link to={destination.href}>
           {destination.label}
@@ -158,7 +161,7 @@ export default function AdminCinemasPage() {
   const roomMode = cinemaId !== undefined;
   const validCinema =
     !roomMode || cinemaParamsSchema.safeParse({ cinemaId }).success;
-  const { api, sampleData, queryKey } = useCinemaAdmin();
+  const { api, isAdmin, queryKey } = useCinemaAdmin();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const entity = roomMode ? 'phòng' : 'rạp';
@@ -212,11 +215,15 @@ export default function AdminCinemasPage() {
   async function save(input: CinemaFormInput) {
     if ('address' in input) await api.saveCinema(input, drawer.record?.id);
     else if (cinemaId) await api.saveRoom(cinemaId, input, drawer.record?.id);
-    await queryClient.invalidateQueries({ queryKey });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: ['cinemas'] }),
+      queryClient.invalidateQueries({ queryKey: ['showtimes'] }),
+      queryClient.invalidateQueries({ queryKey: ['movies'] }),
+    ]);
     toast({
       variant: 'success',
       title: drawer.record ? `Đã cập nhật ${entity}` : `Đã thêm ${entity}`,
-      description: sampleData ? 'Dữ liệu mẫu trong phiên xem trước' : undefined,
     });
   }
 
@@ -283,19 +290,32 @@ export default function AdminCinemasPage() {
   return (
     <div className="grid min-w-0 gap-6">
       <title>{heading} · SkyCinema</title>
-      {roomMode && <div>{roomsBack}</div>}
+      {roomMode && (
+        <div className="flex flex-wrap gap-2">
+          {roomsBack}
+          {cinema.data && (
+            <Button asChild variant="secondary">
+              <Link to={'/admin/showtimes?cinemaId=' + cinema.data.id}>
+                Lịch chiếu của rạp
+              </Link>
+            </Button>
+          )}
+        </div>
+      )}
       <AdminPageHeader
         title={heading}
-        sampleData={sampleData}
+        sampleData={false}
         actions={
-          <Button
-            type="button"
-            onClick={() => showDrawer(null)}
-            disabled={roomMode && !cinema.data}
-          >
-            <Plus aria-hidden="true" />
-            Thêm {entity}
-          </Button>
+          isAdmin && (
+            <Button
+              type="button"
+              onClick={() => showDrawer(null)}
+              disabled={roomMode && !cinema.data}
+            >
+              <Plus aria-hidden="true" />
+              Thêm {entity}
+            </Button>
+          )
         }
       />
       <div className="min-w-0 overflow-hidden rounded-panel border border-border bg-card shadow-panel">

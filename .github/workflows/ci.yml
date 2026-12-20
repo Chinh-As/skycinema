@@ -4,6 +4,19 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     services:
+      core-db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: sky_core
+          POSTGRES_USER: sky_core
+          POSTGRES_PASSWORD: ci_core_test_only
+        ports:
+          - 5541:5432
+        options: >-
+          --health-cmd="pg_isready -U sky_core -d sky_core"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
       cinemas-test-db:
         image: postgres:17-alpine
         env:
@@ -25,9 +38,20 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - name: Prepare PostgreSQL extensions for parallel API tests
+        run: >-
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1
+          -c 'CREATE EXTENSION IF NOT EXISTS unaccent'
+          -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'
+          -c 'CREATE EXTENSION IF NOT EXISTS btree_gist'
+        env:
+          TEST_DATABASE_URL: postgresql://test:test@localhost:${{ job.services.cinemas-test-db.ports[5432] }}/cinemas_test
       - run: npm run test:coverage
         env:
+          CORE_TEST_DATABASE_URL: postgresql://sky_core:ci_core_test_only@127.0.0.1:5541/sky_core
+          REQUIRE_PG_TESTS: '1'
           CINEMAS_TEST_DATABASE_URL: postgresql://test:test@localhost:${{ job.services.cinemas-test-db.ports[5432] }}/cinemas_test
+          MOVIES_TEST_DATABASE_URL: postgresql://test:test@localhost:${{ job.services.cinemas-test-db.ports[5432] }}/cinemas_test
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
       - uses: actions/upload-artifact@v4
@@ -42,13 +66,30 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: docker compose up --build -d --wait
+        env:
+          PAYMENT_SERVICE_SECRET: local-payment-service-secret-change-me
+      - run: docker compose exec -T core-db createdb -U sky_core sky_core_test
+      - run: docker compose exec -T core-db createdb -U sky_core sky_movies_test
       - run: docker compose exec -T notification-db createdb -U sky_notification sky_notification_test
       - run: docker compose exec -T payment-db createdb -U sky_payment sky_payment_test
       - run: npm run test:week1:coverage
+        env:
+          CORE_TEST_DATABASE_URL: postgresql://sky_core:local_core_only@127.0.0.1:5541/sky_core_test
+          MOVIES_TEST_DATABASE_URL: postgresql://sky_core:local_core_only@127.0.0.1:5541/sky_movies_test
+          REQUIRE_PG_TESTS: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: week1-integration-coverage, path: coverage/week1 }
-      - run: npm run test:e2e
+      - name: Run all browser tests within Core's per-IP request limit
+        shell: bash
+        run: |
+          npm run test:e2e -- --shard=1/2
+          # Both shards share the runner's IP. Wait for Core's current window to end.
+          quota=$(curl -sS -o /dev/null -w '%header{ratelimit}' http://localhost:8080/api/v1/health)
+          if [[ "$quota" =~ reset=([0-9]+) ]]; then
+            sleep "$((BASH_REMATCH[1] + 1))"
+          fi
+          npm run test:e2e -- --shard=2/2
       - run: docker compose logs
         if: failure()
       - run: docker compose down

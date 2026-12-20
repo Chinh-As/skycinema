@@ -1,0 +1,458 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import {
+  SeatConflictError,
+  SeatUnavailableError,
+  ShowtimeNotFoundError,
+  createSeatHold,
+  fetchOnSaleShowtimes,
+  fetchSeatHoldById,
+  fetchShowtimeSeatMap,
+  releaseSeatHold,
+} from '../apps/web/src/features/bookings/seat-map-api';
+import {
+  MAX_SEAT_UNITS,
+  calculateSeatsSubtotalVnd,
+  computeRemainingHoldSeconds,
+  computeServerClockOffsetMs,
+  countSelectedSeatUnits,
+  formatCountdown,
+  formatShowtimeDateTime,
+  formatVnd,
+  isOnlineBookingClosed,
+  toggleSeatSelection,
+  type SeatItem,
+} from '../apps/web/src/features/bookings/seat-map-logic';
+
+const sampleSeats: SeatItem[] = [
+  ...Array.from({ length: 10 }, (_, idx) => ({
+    id: `seat-A${idx + 1}`,
+    code: `A${idx + 1}`,
+    row: 'A',
+    col: idx + 1,
+    type: 'standard' as const,
+    status: 'available' as const,
+    priceVnd: 75_000,
+    seatCount: 1 as const,
+  })),
+  {
+    id: 'seat-D4',
+    code: 'D4',
+    row: 'D',
+    col: 4,
+    type: 'vip',
+    status: 'held_by_other',
+    priceVnd: 95_000,
+    seatCount: 1,
+  },
+  {
+    id: 'seat-E3',
+    code: 'E3',
+    row: 'E',
+    col: 3,
+    type: 'vip',
+    status: 'sold',
+    priceVnd: 95_000,
+    seatCount: 1,
+  },
+  {
+    id: 'seat-E5',
+    code: 'E5',
+    row: 'E',
+    col: 5,
+    type: 'vip',
+    status: 'available',
+    priceVnd: 95_000,
+    seatCount: 1,
+  },
+  {
+    id: 'seat-H3-H4',
+    code: 'H3-H4',
+    row: 'H',
+    col: 2,
+    type: 'couple',
+    status: 'available',
+    priceVnd: 210_000,
+    seatCount: 2,
+    pairId: 'pair-H3-H4',
+  },
+];
+
+describe('bookings seat-map logic', () => {
+  it('selects and deselects an available seat', () => {
+    const first = toggleSeatSelection(sampleSeats, [], 'seat-E5');
+    expect(first.error).toBeUndefined();
+    expect(first.nextSelectedIds).toEqual(['seat-E5']);
+
+    const second = toggleSeatSelection(
+      sampleSeats,
+      first.nextSelectedIds,
+      'seat-E5',
+    );
+    expect(second.error).toBeUndefined();
+    expect(second.nextSelectedIds).toEqual([]);
+  });
+
+  it('rejects sold seats', () => {
+    const res = toggleSeatSelection(sampleSeats, [], 'seat-E3');
+    expect(res.nextSelectedIds).toEqual([]);
+    expect(res.error).toContain('đã được bán');
+  });
+
+  it('rejects seats held by another user', () => {
+    const res = toggleSeatSelection(sampleSeats, [], 'seat-D4');
+    expect(res.nextSelectedIds).toEqual([]);
+    expect(res.error).toContain('khách khác giữ');
+  });
+
+  it('counts a couple seat unit as 2 seats and toggles as one item', () => {
+    const res = toggleSeatSelection(sampleSeats, ['seat-E5'], 'seat-H3-H4');
+    expect(res.error).toBeUndefined();
+    expect(countSelectedSeatUnits(sampleSeats, res.nextSelectedIds)).toBe(3);
+
+    const deselected = toggleSeatSelection(
+      sampleSeats,
+      res.nextSelectedIds,
+      'seat-H3-H4',
+    );
+    expect(deselected.nextSelectedIds).toEqual(['seat-E5']);
+  });
+
+  it('enforces the 8-seat limit including couple seats', () => {
+    const sevenSeats = [
+      'seat-A1',
+      'seat-A2',
+      'seat-A3',
+      'seat-A4',
+      'seat-A5',
+      'seat-A6',
+      'seat-A7',
+    ];
+    expect(countSelectedSeatUnits(sampleSeats, sevenSeats)).toBe(7);
+
+    // Adding a couple seat (2 units) would exceed MAX_SEAT_UNITS (8)
+    const blocked = toggleSeatSelection(sampleSeats, sevenSeats, 'seat-H3-H4');
+    expect(blocked.error).toContain(`${MAX_SEAT_UNITS}`);
+    expect(blocked.nextSelectedIds).toEqual(sevenSeats);
+
+    // Adding a single seat (1 unit) fits exactly at 8
+    const allowed = toggleSeatSelection(sampleSeats, sevenSeats, 'seat-A8');
+    expect(allowed.error).toBeUndefined();
+    expect(countSelectedSeatUnits(sampleSeats, allowed.nextSelectedIds)).toBe(
+      8,
+    );
+  });
+
+  it('calculates VND subtotal accurately', () => {
+    const subtotal = calculateSeatsSubtotalVnd(sampleSeats, [
+      'seat-A1',
+      'seat-E5',
+      'seat-H3-H4',
+    ]);
+    expect(subtotal).toBe(75_000 + 95_000 + 210_000);
+  });
+
+  it('computes remaining hold seconds and clamps expired holds to 0', () => {
+    const now = Date.parse('2026-12-20T12:00:00.000Z');
+    const expires = '2026-12-20T12:04:38.000Z';
+    expect(computeRemainingHoldSeconds(expires, now)).toBe(278);
+
+    const expired = '2026-12-20T11:59:55.000Z';
+    expect(computeRemainingHoldSeconds(expired, now)).toBe(0);
+    expect(computeRemainingHoldSeconds(null, now)).toBe(0);
+  });
+
+  it('detects the 15-minute online booking cutoff before showtime', () => {
+    const showtime = '2026-12-20T19:30:00+07:00';
+    const sixteenMinBefore = Date.parse('2026-12-20T19:14:00+07:00');
+    const fifteenMinBefore = Date.parse('2026-12-20T19:15:00+07:00');
+    expect(isOnlineBookingClosed(showtime, sixteenMinBefore)).toBe(false);
+    expect(isOnlineBookingClosed(showtime, fifteenMinBefore)).toBe(true);
+  });
+
+  it('formats VND currency, Asia/Ho_Chi_Minh date/time, and MM:SS countdown', () => {
+    expect(formatVnd(400_000)).toBe('400.000\u00A0₫');
+    expect(formatShowtimeDateTime('2026-12-20T19:30:00+07:00')).toEqual({
+      date: '20/12/2026',
+      time: '19:30',
+    });
+    expect(formatCountdown(278)).toBe('04:38');
+    expect(formatCountdown(-5)).toBe('00:00');
+  });
+});
+
+describe('bookings seat-map-api client (T016)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('fetches showtime seat map with credentials: include and does not fallback to mocks on API errors', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'SHOWTIME_NOT_FOUND',
+              message: 'Không tìm thấy suất chiếu "missing-st".',
+            },
+            requestId: 'req-404',
+          }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Lỗi hệ thống',
+            },
+            requestId: 'req-500',
+          }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    await expect(fetchShowtimeSeatMap('missing-st')).rejects.toBeInstanceOf(
+      ShowtimeNotFoundError,
+    );
+    await expect(fetchShowtimeSeatMap('demo-showtime-01')).rejects.toThrow(
+      'Lỗi hệ thống',
+    );
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/v1/showtimes/demo-showtime-01/seats',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+  });
+
+  it('parses 409 SEAT_CONFLICT details and executes release hold with credentials: include', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'SEAT_CONFLICT',
+              message: 'Ghế E5 vừa được khách khác giữ.',
+              details: {
+                conflictSeatCodes: ['E5'],
+                conflictSeatIds: ['seat-E5'],
+              },
+            },
+            requestId: 'req-409',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: {
+              released: true,
+              holdId: '11111111-1111-4111-8111-111111111111',
+              status: 'released',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    try {
+      await createSeatHold('demo-showtime-01', ['seat-E5']);
+      expect.unreachable('Should throw SeatConflictError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(SeatConflictError);
+      expect((err as SeatConflictError).conflictSeatCodes).toEqual(['E5']);
+    }
+
+    const released = await releaseSeatHold(
+      '11111111-1111-4111-8111-111111111111',
+    );
+    expect(released).toEqual({
+      released: true,
+      holdId: '11111111-1111-4111-8111-111111111111',
+      status: 'released',
+    });
+  });
+
+  it('compensates client clock skew via computeServerClockOffsetMs and preserves serverNowIso (T033)', async () => {
+    const serverNowIso = '2026-12-20T12:00:00.000Z';
+    const expiresAtIso = '2026-12-20T12:05:00.000Z';
+    const skewedFastClientMs = Date.parse('2026-12-20T12:10:00.000Z');
+    const skewedSlowClientMs = Date.parse('2026-12-20T11:50:00.000Z');
+
+    const fastOffset = computeServerClockOffsetMs(
+      serverNowIso,
+      skewedFastClientMs,
+    );
+    const slowOffset = computeServerClockOffsetMs(
+      serverNowIso,
+      skewedSlowClientMs,
+    );
+
+    expect(
+      computeRemainingHoldSeconds(
+        expiresAtIso,
+        skewedFastClientMs + fastOffset,
+      ),
+    ).toBe(300);
+    expect(
+      computeRemainingHoldSeconds(
+        expiresAtIso,
+        skewedSlowClientMs + slowOffset,
+      ),
+    ).toBe(300);
+    expect(computeServerClockOffsetMs(undefined, skewedFastClientMs)).toBe(0);
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: {
+              showtimeId: 'demo-showtime-01',
+              movieId: 'movie-1',
+              movieTitle: 'Phim Test',
+              ageRating: 'P',
+              formatLabel: '2D',
+              durationMinutes: 100,
+              cinemaId: 'cinema-1',
+              cinemaName: 'Rạp Test',
+              roomName: 'Phòng 01',
+              startsAtIso: '2026-12-20T19:30:00+07:00',
+              onlineBookingClosed: false,
+              serverNowIso,
+              layoutSource: 'seeded_fallback',
+              rows: ['A'],
+              seats: [
+                {
+                  id: 'seat-A1',
+                  code: 'A1',
+                  row: 'A',
+                  col: 1,
+                  type: 'standard',
+                  status: 'available',
+                  priceVnd: 75_000,
+                  seatCount: 1,
+                },
+              ],
+              activeHold: null,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: {
+              holdId: '11111111-1111-4111-8111-111111111111',
+              showtimeId: 'demo-showtime-01',
+              seatIds: ['seat-A1'],
+              seatCodes: ['A1'],
+              expiresAtIso,
+              serverNowIso,
+              subtotalVnd: 75_000,
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const mapData = await fetchShowtimeSeatMap('demo-showtime-01');
+    expect(mapData.serverNowIso).toBe(serverNowIso);
+
+    const hold = await createSeatHold('demo-showtime-01', ['seat-A1']);
+    expect(hold.serverNowIso).toBe(serverNowIso);
+  });
+
+  it('sends Authorization Bearer header when accessToken is provided and parses fetchSeatHoldById', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: {
+            holdId: '11111111-1111-4111-8111-111111111111',
+            showtimeId: 'demo-showtime-01',
+            movieId: 'movie-1',
+            movieTitle: 'Đào, Phở và Piano',
+            ageRating: 'T13',
+            formatLabel: '2D Phụ đề',
+            cinemaId: 'cinema-nguyen-trai',
+            cinemaName: 'SkyCinema Nguyễn Trãi',
+            roomName: 'Phòng 03',
+            startsAtIso: '2026-12-20T19:30:00+07:00',
+            seats: [
+              {
+                id: 'seat-A1',
+                code: 'A1',
+                type: 'standard',
+                seatCount: 1,
+                unitPriceVnd: 75_000,
+              },
+            ],
+            seatsSubtotalVnd: 75_000,
+            expiresAtIso: '2026-12-20T19:05:00+07:00',
+            serverNowIso: '2026-12-20T19:00:00+07:00',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const detail = await fetchSeatHoldById(
+      '11111111-1111-4111-8111-111111111111',
+      { accessToken: 'test-jwt-token' },
+    );
+    expect(detail.seatsSubtotalVnd).toBe(75_000);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/v1/holds/11111111-1111-4111-8111-111111111111',
+      expect.objectContaining({
+        credentials: 'include',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer test-jwt-token',
+        }),
+      }),
+    );
+  });
+
+  it('parses SeatUnavailableError (409 SEAT_UNAVAILABLE) and fetches real on-sale showtimes', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'SEAT_UNAVAILABLE',
+              message:
+                'Ghế "A2" hiện không khả dụng (đang bảo trì hoặc tạm khóa).',
+            },
+            requestId: 'req-unavail-1',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: '22222222-2222-4222-8222-222222222222',
+                movieTitle: 'Đào, Phở và Piano',
+                cinemaName: 'SkyCinema Nguyễn Trãi',
+                roomName: 'Phòng 01',
+                startsAt: '2026-12-20T19:30:00+07:00',
+                format: '2D',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    await expect(
+      createSeatHold('22222222-2222-4222-8222-222222222222', ['seat-A2']),
+    ).rejects.toBeInstanceOf(SeatUnavailableError);
+
+    const showtimes = await fetchOnSaleShowtimes({ movieId: 'movie-1' });
+    expect(showtimes).toHaveLength(1);
+    expect(showtimes[0]?.id).toBe('22222222-2222-4222-8222-222222222222');
+    expect(showtimes[0]?.roomName).toBe('Phòng 01');
+  });
+});

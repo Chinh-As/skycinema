@@ -127,6 +127,50 @@ export const routes: RouteObject[] = [
         }),
       },
       {
+        path: 'showtimes/:showtimeId/seats',
+        handle: { title: 'Chọn ghế' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/seat-selection-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'checkout/:bookingId',
+        handle: { title: 'Combo và thông tin' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (await import('./features/bookings/pages/checkout-page'))
+            .default,
+        }),
+      },
+      {
+        path: 'lookup',
+        handle: { title: 'Tra cứu vé' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/ticket-lookup-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'bookings',
+        handle: { title: 'Vé của tôi' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/booking-history-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'bookings/:bookingId',
+        handle: { title: 'Chi tiết vé' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/booking-detail-page')
+          ).default,
+        }),
+      },
+      {
         path: 'payments',
         handle: { title: 'Thanh toán' } satisfies RouteHandle,
         lazy: async () => ({
@@ -204,6 +248,33 @@ export const routes: RouteObject[] = [
         }),
         children: [
           {
+            path: 'showtimes',
+            handle: { title: 'Suất chiếu' },
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/scheduling-page')
+              ).default,
+            }),
+          },
+          {
+            path: 'pricing',
+            handle: { title: 'Giá vé' },
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/scheduling-page')
+              ).default,
+            }),
+          },
+          {
+            path: 'combos',
+            handle: { title: 'Combo' },
+            lazy: async () => ({
+              Component: (
+                await import('./features/cinemas/pages/scheduling-page')
+              ).default,
+            }),
+          },
+          {
             path: 'cinemas',
             handle: { title: 'Rạp' } satisfies RouteHandle,
             lazy: async () => ({
@@ -231,6 +302,33 @@ export const routes: RouteObject[] = [
             }),
           },
         ],
+      },
+      {
+        path: 'bookings',
+        handle: { title: 'Đặt chỗ' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/admin-bookings-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'check-in',
+        handle: { title: 'Soát vé' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/admin-checkin-page')
+          ).default,
+        }),
+      },
+      {
+        path: 'showtimes/:showtimeId/audience',
+        handle: { title: 'Khán giả của suất' } satisfies RouteHandle,
+        lazy: async () => ({
+          Component: (
+            await import('./features/bookings/pages/admin-audience-page')
+          ).default,
+        }),
       },
       ...ADMIN_PLACEHOLDERS.map((route) => placeholderRoute(route, 'admin')),
     ],

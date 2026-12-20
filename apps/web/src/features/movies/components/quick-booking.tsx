@@ -62,7 +62,10 @@ export function QuickBooking({
   );
 
   const selected = movieShowtimes.find(
-    (showtime) => showtime.id === showtimeId && !showtime.soldOut,
+    (showtime) =>
+      showtime.id === showtimeId &&
+      !showtime.soldOut &&
+      !showtime.onlineBookingClosed,
   );
   const loadingShowtimes = cinemaId !== '' && !showtimesReady;
   const failed = cinemas.isError || showtimes.isError;
@@ -171,11 +174,15 @@ export function QuickBooking({
                   <option
                     key={showtime.id}
                     value={showtime.id}
-                    disabled={showtime.soldOut}
+                    disabled={showtime.soldOut || showtime.onlineBookingClosed}
                   >
                     {formatTime(showtime.startsAt)} · {showtime.format} ·{' '}
                     {showtime.roomName}
-                    {showtime.soldOut ? ' · Hết chỗ' : ''}
+                    {showtime.onlineBookingClosed
+                      ? ' · Ngừng bán online'
+                      : showtime.soldOut
+                        ? ' · Hết chỗ'
+                        : ''}
                   </option>
                 ))}
               </optgroup>

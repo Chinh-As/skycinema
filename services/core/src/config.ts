@@ -1,6 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const optionalNonEmptyUrl = z.preprocess(
+  (value) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  z.string().url().optional(),
+);
+
 const DEV_FALLBACK_JWT_SECRET =
   'local-dev-only-jwt-secret-change-in-production';
 
@@ -13,13 +19,28 @@ const rawEnv = z
     DATABASE_URL: z.string().url(),
     CORS_ORIGIN: z.string().default('http://localhost:5173'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
-    CINEMAS_DEV_TOKEN: z
-      .string()
-      .regex(/^[A-Za-z0-9_-]{32,}$/)
-      .optional(),
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
+    CINEMAS_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_API_BASE_URL: optionalNonEmptyUrl,
+    PAYMENT_SERVICE_SECRET: z
+      .string()
+      .trim()
+      .min(32, 'PAYMENT_SERVICE_SECRET phải có ít nhất 32 ký tự.')
+      .optional()
+      .or(z.literal(''))
+      .transform((v) => (v ? v : undefined)),
+    PAYMENT_REQUEST_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(5000),
+    LOOKUP_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(15),
+    PAYMENT_CALLBACK_SECRET: z
+      .string()
+      .min(16)
+      .default('local_dev_payment_callback_secret_only'),
     JWT_ACCESS_SECRET: z.string().min(32).optional(),
     JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
     REFRESH_TOKEN_TTL_SECONDS: z.coerce

@@ -1,8 +1,12 @@
-import { Router, type ErrorRequestHandler, type RequestHandler } from 'express';
+import { requireCurrentCinemaAccess } from './cinema-permissions';
+import { CinemaInUse, LayoutConflict } from './cinemas.repository';
+import { Router, type ErrorRequestHandler } from 'express';
+import { requireAuth, requireRole } from '../auth';
 import type { Knex } from 'knex';
 import { ZodError } from 'zod';
 import {
   cinemaParamsSchema,
+  saveRoomSeatsSchema,
   cinemaRoomParamsSchema,
   cinemaShowtimeLayoutParamsSchema,
   cinemasListQuerySchema,
@@ -51,6 +55,25 @@ const handleCinemaError: ErrorRequestHandler = (
     return;
   }
 
+  if (error instanceof LayoutConflict) {
+    res
+      .status(409)
+      .json({ error: { code: error.code, message: error.message }, requestId });
+    return;
+  }
+
+  if (error instanceof CinemaInUse) {
+    res.status(409).json({
+      error: {
+        code: 'CINEMA_IN_USE',
+        message:
+          'Không thể ngừng hoạt động khi còn suất đang mở bán hoặc đang chiếu.',
+      },
+      requestId,
+    });
+    return;
+  }
+
   if (error instanceof CinemaResourceNotFound) {
     res.status(404).json({
       error: { code: `${error.resource}_NOT_FOUND`, message: error.message },
@@ -86,14 +109,43 @@ const handleCinemaError: ErrorRequestHandler = (
   next(error);
 };
 
-export function createCinemasRouter(db: Knex, authorize: RequestHandler) {
+export function createCinemasRouter(db: Knex) {
   const router = Router();
   const cinemas = createCinemasRepository(db);
-  router.use(authorize);
+  router.use(
+    requireAuth,
+    requireRole('admin', 'manager'),
+    requireCurrentCinemaAccess(db),
+  );
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.auth?.role === 'manager' && !['GET', 'HEAD'].includes(req.method)) {
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Chỉ quản trị viên được sửa rạp và phòng',
+        },
+        requestId: String(req.id),
+      });
+      return;
+    }
+    next();
+  });
+  router.param('cinemaId', (req, _res, next, id: string) => {
+    if (
+      req.auth?.role === 'manager' &&
+      !req.auth.cinemaIds.includes(id.toLowerCase())
+    )
+      return next(new CinemaResourceNotFound('CINEMA'));
+    next();
+  });
 
   router.get('/', async (req, res) => {
     res.json(
-      await cinemas.listCinemas(cinemasListQuerySchema.parse(req.query)),
+      await cinemas.listCinemas(
+        cinemasListQuerySchema.parse(req.query),
+        req.auth?.role === 'manager' ? req.auth.cinemaIds : undefined,
+      ),
     );
   });
   router.post('/', async (req, res) => {
@@ -155,6 +207,17 @@ export function createCinemasRouter(db: Knex, authorize: RequestHandler) {
     const { cinemaId, roomId } = cinemaRoomParamsSchema.parse(req.params);
     res.json({
       data: requireFound(await cinemas.getRoomSeats(cinemaId, roomId), 'ROOM'),
+    });
+  });
+
+  router.put('/:cinemaId/rooms/:roomId/seats', async (req, res) => {
+    const { cinemaId, roomId } = cinemaRoomParamsSchema.parse(req.params);
+    const input = saveRoomSeatsSchema.parse(req.body);
+    res.json({
+      data: requireFound(
+        await cinemas.saveRoomSeats(cinemaId, roomId, input),
+        'ROOM',
+      ),
     });
   });
 
