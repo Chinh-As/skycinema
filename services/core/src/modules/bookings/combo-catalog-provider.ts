@@ -13,7 +13,7 @@ export interface ComboCatalogResult {
 }
 
 export interface ComboCatalogProvider {
-  listActiveCombos(): Promise<ComboCatalogResult>;
+  listActiveCombos(cinemaId: string): Promise<ComboCatalogResult>;
 }
 
 const DEFAULT_SEEDED_COMBOS: readonly ComboCatalogItem[] = [
@@ -49,7 +49,7 @@ export class SeededComboCatalogProvider implements ComboCatalogProvider {
     }));
   }
 
-  async listActiveCombos(): Promise<ComboCatalogResult> {
+  async listActiveCombos(_cinemaId: string): Promise<ComboCatalogResult> {
     return {
       source: 'seeded_fallback',
       combos: this.combos
@@ -81,8 +81,8 @@ export class CinemasApiComboCatalogProvider implements ComboCatalogProvider {
     this.fetchFn = fetchFn;
   }
 
-  async listActiveCombos(): Promise<ComboCatalogResult> {
-    const url = `${this.baseUrl}/api/v1/combos`;
+  async listActiveCombos(cinemaId: string): Promise<ComboCatalogResult> {
+    const url = `${this.baseUrl}/api/v1/combos?cinemaId=${encodeURIComponent(cinemaId)}`;
     try {
       const response = await this.fetchFn(url, {
         headers: { Accept: 'application/json' },
@@ -90,13 +90,13 @@ export class CinemasApiComboCatalogProvider implements ComboCatalogProvider {
       });
 
       if (!response.ok) {
-        return this.fallback.listActiveCombos();
+        return this.fallback.listActiveCombos(cinemaId);
       }
 
       const json: unknown = await response.json();
       const parsed = upstreamCombosPayloadSchema.safeParse(json);
       if (!parsed.success) {
-        return this.fallback.listActiveCombos();
+        return this.fallback.listActiveCombos(cinemaId);
       }
 
       const rawCombos = Array.isArray(parsed.data.data)
@@ -108,47 +108,39 @@ export class CinemasApiComboCatalogProvider implements ComboCatalogProvider {
         combos: active,
       };
     } catch {
-      return this.fallback.listActiveCombos();
+      return this.fallback.listActiveCombos(cinemaId);
     }
   }
 }
 
 export class KnexComboCatalogProvider implements ComboCatalogProvider {
   private readonly db: Knex;
-  private readonly fallback: ComboCatalogProvider;
 
-  constructor(
-    db: Knex,
-    fallback: ComboCatalogProvider = new SeededComboCatalogProvider(),
-  ) {
+  constructor(db: Knex) {
     this.db = db;
-    this.fallback = fallback;
   }
 
-  async listActiveCombos(): Promise<ComboCatalogResult> {
-    try {
-      const rows = await this.db('combos')
-        .where({ is_active: true })
-        .orderBy('code', 'asc')
-        .select('id', 'name', 'description', 'price_vnd', 'is_active');
+  async listActiveCombos(cinemaId: string): Promise<ComboCatalogResult> {
+    const rows = await this.db('combos as c')
+      .join('cinemas as ci', 'ci.id', 'c.cinema_id')
+      .where({
+        'c.cinema_id': cinemaId,
+        'c.is_active': true,
+        'ci.is_active': true,
+      })
+      .orderBy('c.code', 'asc')
+      .select('c.id', 'c.name', 'c.description', 'c.price_vnd', 'c.is_active');
 
-      if (!rows || rows.length === 0) {
-        return this.fallback.listActiveCombos();
-      }
-
-      return {
-        source: 'cinemas_api',
-        combos: rows.map((row) => ({
-          id: String(row.id),
-          name: String(row.name),
-          description: String(row.description ?? ''),
-          priceVnd: Number(row.price_vnd),
-          isActive: Boolean(row.is_active),
-        })),
-      };
-    } catch {
-      return this.fallback.listActiveCombos();
-    }
+    return {
+      source: 'cinemas_api',
+      combos: rows.map((row) => ({
+        id: String(row.id),
+        name: String(row.name),
+        description: String(row.description ?? ''),
+        priceVnd: Number(row.price_vnd),
+        isActive: Boolean(row.is_active),
+      })),
+    };
   }
 }
 
