@@ -23,7 +23,7 @@ export async function listAdminUsers(
 ): Promise<AdminUsersListResponse> {
   const search = new URLSearchParams();
   if (params.page) search.set('page', String(params.page));
-  if (params.pageSize) search.set('pageSize', String(params.pageSize));
+  if (params.pageSize) search.set('limit', String(params.pageSize));
   if (params.search?.trim()) search.set('search', params.search.trim());
   if (params.role) search.set('role', params.role);
   if (params.status) search.set('status', params.status);
@@ -40,7 +40,7 @@ export async function updateAdminUserRole(
   accessToken?: string | null,
 ) {
   return apiClient.patch(
-    `/admin/users/${encodeURIComponent(userId)}/role`,
+    `/admin/users/${encodeURIComponent(userId)}`,
     payload,
     {
       schema: adminUserResponseSchema,

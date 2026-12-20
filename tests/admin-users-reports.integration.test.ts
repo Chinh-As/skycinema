@@ -201,24 +201,24 @@ describe.skipIf(!pgUrl && !requirePg)(
       ).toBeGreaterThanOrEqual(1);
 
       const badFk = await request(app)
-        .patch(`/api/v1/admin/users/${targetUserId}/role`)
+        .patch(`/api/v1/admin/users/${targetUserId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ role: 'staff', cinemaIds: [randomUUID()] });
       expect(badFk.status).toBe(400);
 
       const okRole = await request(app)
-        .patch(`/api/v1/admin/users/${targetUserId}/role`)
+        .patch(`/api/v1/admin/users/${targetUserId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ role: 'staff', cinemaIds: [cinemaA] });
       expect(okRole.status).toBe(200);
-      expect(okRole.body.data.user.cinemaIds).toEqual([cinemaA]);
+      expect(okRole.body.data.cinemaIds).toEqual([cinemaA]);
 
       const lockRes = await request(app)
         .patch(`/api/v1/admin/users/${targetUserId}/status`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ status: 'locked', reason: 'policy' });
+        .send({ status: 'locked', lockedReason: 'policy' });
       expect(lockRes.status).toBe(200);
-      expect(lockRes.body.data.user.status).toBe('locked');
+      expect(lockRes.body.data.status).toBe('locked');
     });
 
     it('computes integer VND reports, scopes managers to assigned cinemas, and exports UTF-8 BOM CSV', async () => {
