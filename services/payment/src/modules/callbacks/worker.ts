@@ -3,8 +3,11 @@ import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { sendPaymentCallback, type DeliveryResult } from './sender';
 const BACKOFF_MS = [10000, 30000, 120000, 300000];
-export function retryDelayMs(attempt: number) {
-  return BACKOFF_MS[Math.min(Math.max(attempt - 1, 0), BACKOFF_MS.length - 1)];
+export function retryDelayMs(attempt: number): number {
+  return (
+    BACKOFF_MS[Math.min(Math.max(attempt - 1, 0), BACKOFF_MS.length - 1)] ??
+    300000
+  );
 }
 export function createCallbackWorker(options: {
   database: Knex;
