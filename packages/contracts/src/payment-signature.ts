@@ -70,7 +70,7 @@ export function verifyPaymentCallbackSignature(
   if (Math.abs(nowEpochSec - timestampSec) > toleranceSeconds)
     return { ok: false, reason: 'TIMESTAMP_OUT_OF_WINDOW' };
   const match = /^sha256=([0-9a-f]{64})$/.exec(signatureHeader);
-  if (!match) return { ok: false, reason: 'INVALID_SIGNATURE_FORMAT' };
+  if (!match?.[1]) return { ok: false, reason: 'INVALID_SIGNATURE_FORMAT' };
   const expected = createHmac('sha256', secret)
     .update(timestampHeader + '.' + rawBody, 'utf8')
     .digest();
