@@ -1,8 +1,14 @@
 import { defineConfig } from 'vitest/config';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./apps/web/src', import.meta.url)),
+    },
+  },
   test: {
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.{ts,tsx}'],
     exclude: ['tests/integration/**'],
     env: {
       NODE_ENV: 'test',
@@ -16,6 +22,12 @@ export default defineConfig({
       include: ['services/*/src/**/*.ts', 'packages/contracts/src/**/*.ts'],
       exclude: ['services/*/src/server.ts'],
       reporter: ['text', 'html', 'lcov'],
+      thresholds: {
+        statements: 60,
+        lines: 60,
+        functions: 55,
+        branches: 50,
+      },
     },
   },
 });

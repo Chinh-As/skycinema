@@ -3,6 +3,7 @@ import type { ShowtimeSeatsResponse } from '@skycinema/contracts';
 
 const NOW = new Date('2026-12-14T10:00:00.000Z');
 const SEATS_URL = '**/api/v1/showtimes/demo-showtime-01/seats';
+const STREAM_URL = '**/api/v1/showtimes/demo-showtime-01/seats/stream';
 const ROUTE = '/showtimes/demo-showtime-01/seats';
 
 function seatMap(withHold = false): ShowtimeSeatsResponse {
@@ -48,6 +49,7 @@ function seatMap(withHold = false): ShowtimeSeatsResponse {
 test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: NOW });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route(STREAM_URL, (route) => route.abort('failed'));
 });
 
 test('keeps selected seats on background failure and restores controls only after recovery', async ({
