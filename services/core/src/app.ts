@@ -12,8 +12,12 @@ import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
 import {
+  createAdminUsersRouter,
+  createAuthEmailDispatcher,
   createAuthRouter,
   createKnexAuthRepository,
+  createUsersRouter,
+  type AuthEmailDispatcher,
   type AuthRepository,
 } from './modules/auth';
 import { isBookingsError } from './modules/bookings/bookings.errors';
@@ -51,6 +55,7 @@ import {
 export interface CreateAppOptions {
   database?: Knex;
   authRepository?: AuthRepository;
+  authEmailDispatcher?: AuthEmailDispatcher;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
   comboCatalogProvider?: ComboCatalogProvider;
@@ -62,6 +67,7 @@ export interface CreateAppOptions {
 export function createApp({
   database = db,
   authRepository,
+  authEmailDispatcher,
   bookingsRepository,
   seatLayoutProvider,
   comboCatalogProvider,
@@ -139,10 +145,18 @@ export function createApp({
     res.json(openapi);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+  const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
+  const resolvedEmailDispatcher =
+    authEmailDispatcher ?? createAuthEmailDispatcher();
   app.use(
     '/api/v1/auth',
-    createAuthRouter(authRepository ?? createKnexAuthRepository(database)),
+    createAuthRouter(resolvedAuthRepo, resolvedEmailDispatcher),
   );
+  app.use(
+    '/api/v1/users',
+    createUsersRouter(resolvedAuthRepo, resolvedEmailDispatcher),
+  );
+  app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
   app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use('/api/v1', createMoviesRouter(database));

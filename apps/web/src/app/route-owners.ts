@@ -15,15 +15,9 @@ export type PlaceholderRoute = {
   note?: string;
 };
 
-export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [
-  { path: 'verify-email', title: 'Xác minh email', owner: 'nhat' },
-  { path: 'forgot-password', title: 'Quên mật khẩu', owner: 'nhat' },
-  { path: 'reset-password', title: 'Đặt lại mật khẩu', owner: 'nhat' },
-  { path: 'profile', title: 'Hồ sơ', owner: 'nhat' },
-];
+export const CUSTOMER_PLACEHOLDERS: PlaceholderRoute[] = [];
 
 export const ADMIN_PLACEHOLDERS: PlaceholderRoute[] = [
   { path: '', title: 'Tổng quan quản trị', owner: 'chinh' },
-  { path: 'users', title: 'Người dùng', owner: 'nhat' },
   { path: 'reports', title: 'Báo cáo', owner: 'chinh' },
 ];

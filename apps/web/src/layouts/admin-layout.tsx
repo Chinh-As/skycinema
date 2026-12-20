@@ -1,3 +1,4 @@
+import { Button } from '../components/ui/button';
 import { Menu } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -63,7 +64,7 @@ const roleLabels = {
 };
 
 function AdminAccountSummary() {
-  const { user } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   if (!user) return null;
   return (
     <div className="flex min-w-0 items-center gap-3">
@@ -79,6 +80,16 @@ function AdminAccountSummary() {
           {roleLabels[user.role]}
         </span>
       </span>
+      {isAuthenticated ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => void logout()}
+        >
+          Đăng xuất
+        </Button>
+      ) : null}
     </div>
   );
 }
