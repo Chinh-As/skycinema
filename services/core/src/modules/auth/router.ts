@@ -44,7 +44,7 @@ function parseSchema<T extends z.ZodTypeAny>(
 function createAuthRateLimiter(limit: number) {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit,
+    limit: env.AUTH_RATE_LIMIT_MAX ?? limit,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     skip: () => env.NODE_ENV === 'test',

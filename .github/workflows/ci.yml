@@ -102,6 +102,7 @@ jobs:
           PAYMENT_SERVICE_SECRET: local-payment-service-secret-change-me
           RATE_LIMIT_MAX: '1000'
           RATE_LIMIT_WINDOW_MS: '60000'
+          AUTH_RATE_LIMIT_MAX: '1000'
       - run: docker compose exec -T core npm run db:migrate -w @skycinema/core
       - run: docker compose exec -T core npm run db:seed -w @skycinema/core
       - run: docker compose exec -T payment npm run db:migrate -w @skycinema/payment
