@@ -3,8 +3,11 @@ import {
   adminUserResponseSchema,
   adminUsersListResponseSchema,
   authMeResponseSchema,
+  authProvidersResponseSchema,
   authSessionResponseSchema,
+  googleLinkUrlResponseSchema,
   messageResponseSchema,
+  oauthAccountsResponseSchema,
   registerResponseSchema,
   type AdminCreateUserRequest,
   type AdminUpdateUserRequest,
@@ -13,11 +16,15 @@ import {
   type AdminUsersListResponse,
   type AdminUsersQuery,
   type AuthMeResponse,
+  type AuthProvidersResponse,
   type AuthSessionResponse,
   type ChangePasswordRequest,
   type ForgotPasswordRequest,
+  type GoogleLinkUrlResponse,
   type LoginRequest,
   type MessageResponse,
+  type OAuthAccountsResponse,
+  type OAuthProvider,
   type RegisterRequest,
   type RegisterResponse,
   type ResendVerificationRequest,
@@ -214,4 +221,40 @@ export async function listCinemasForAssignment(
   } catch {
     return [];
   }
+}
+
+export async function getAuthProviders(): Promise<AuthProvidersResponse> {
+  const data = await apiRequest('/auth/providers', { method: 'GET' });
+  return authProvidersResponseSchema.parse(data);
+}
+
+export async function getOAuthAccounts(
+  authenticatedRequest: AuthenticatedRequestFn,
+): Promise<OAuthAccountsResponse> {
+  const data = await authenticatedRequest('/users/me/oauth-accounts', {
+    method: 'GET',
+  });
+  return oauthAccountsResponseSchema.parse(data);
+}
+
+export async function createGoogleLinkUrl(
+  authenticatedRequest: AuthenticatedRequestFn,
+): Promise<GoogleLinkUrlResponse> {
+  const data = await authenticatedRequest('/auth/google/link-url', {
+    method: 'POST',
+  });
+  return googleLinkUrlResponseSchema.parse(data);
+}
+
+export async function unlinkOAuthAccount(
+  authenticatedRequest: AuthenticatedRequestFn,
+  provider: OAuthProvider,
+): Promise<MessageResponse> {
+  const data = await authenticatedRequest(
+    `/users/me/oauth-accounts/${provider}`,
+    {
+      method: 'DELETE',
+    },
+  );
+  return messageResponseSchema.parse(data);
 }

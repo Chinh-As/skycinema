@@ -9,9 +9,11 @@ import {
   changePasswordRequestSchema,
   forgotPasswordRequestSchema,
   loginRequestSchema,
+  oauthProviderParamSchema,
   registerRequestSchema,
   resendVerificationRequestSchema,
   resetPasswordRequestSchema,
+  sanitizeReturnTo,
   updateProfileRequestSchema,
   uuidParamSchema,
   verifyEmailRequestSchema,
@@ -19,11 +21,21 @@ import {
 import { env } from '../../config';
 import { createAdminUsersService } from './admin-users.service';
 import type { AuthEmailDispatcher } from './email-dispatcher';
+import {
+  createGoogleOAuthProvider,
+  createOAuthStateValue,
+  createPkcePair,
+  signOAuthStateCookie,
+  verifyOAuthStateCookie,
+  type GoogleOAuthProvider,
+} from './google-oauth';
 import { requireAllowedOrigin, requireAuth, requireRole } from './middleware';
 import type { AuthRepository } from './repository';
 import { AuthHttpError, createAuthService } from './service';
 
 export const REFRESH_COOKIE_NAME = 'sky_refresh_token';
+export const OAUTH_STATE_COOKIE_NAME = 'sky_oauth_state';
+const OAUTH_STATE_TTL_SECONDS = 600;
 
 function parseSchema<T extends z.ZodTypeAny>(
   schema: T,
@@ -91,10 +103,48 @@ function getSessionMeta(req: Request) {
   };
 }
 
-function getCookieToken(req: Request): string | undefined {
+function getCookieValue(req: Request, name: string): string | undefined {
   const cookies = req.cookies as Record<string, unknown> | undefined;
-  const raw = cookies?.[REFRESH_COOKIE_NAME];
+  const raw = cookies?.[name];
   return typeof raw === 'string' && raw.length > 0 ? raw : undefined;
+}
+
+function getCookieToken(req: Request): string | undefined {
+  return getCookieValue(req, REFRESH_COOKIE_NAME);
+}
+
+function setOAuthStateCookie(res: Response, signedValue: string): void {
+  res.cookie(OAUTH_STATE_COOKIE_NAME, signedValue, {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    // Must be Lax so Google's cross-site top-level GET callback includes the state cookie.
+    sameSite: 'lax',
+    path: '/api/v1/auth/google',
+    maxAge: OAUTH_STATE_TTL_SECONDS * 1000,
+  });
+}
+
+function clearOAuthStateCookie(res: Response): void {
+  res.clearCookie(OAUTH_STATE_COOKIE_NAME, {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/api/v1/auth/google',
+  });
+}
+
+function buildFrontendRedirect(
+  path: string,
+  params?: Record<string, string>,
+): string {
+  const base = env.APP_BASE_URL.replace(/\/$/, '');
+  const url = new URL(`${base}${path}`);
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      url.searchParams.set(key, value);
+    }
+  }
+  return url.toString();
 }
 
 const authErrorHandler: express.ErrorRequestHandler = (err, req, res, next) => {
@@ -115,6 +165,7 @@ const authErrorHandler: express.ErrorRequestHandler = (err, req, res, next) => {
 export function createAuthRouter(
   repo: AuthRepository,
   emailDispatcher: AuthEmailDispatcher,
+  googleOAuth: GoogleOAuthProvider = createGoogleOAuthProvider(),
 ): express.Router {
   const router = express.Router();
   const service = createAuthService(repo, emailDispatcher);
@@ -122,6 +173,156 @@ export function createAuthRouter(
   const verificationLimiter = createAuthRateLimiter(5);
   const forgotPasswordLimiter = createAuthRateLimiter(5);
   const loginLimiter = createAuthRateLimiter(10);
+
+  router.get('/providers', (_req, res) => {
+    res.status(200).json({ data: { google: googleOAuth.isConfigured() } });
+  });
+
+  router.get('/google', (req, res) => {
+    if (!googleOAuth.isConfigured()) {
+      res.status(503).json({
+        error: {
+          code: 'OAUTH_NOT_CONFIGURED',
+          message: 'Đăng nhập Google chưa được cấu hình trên máy chủ',
+        },
+        requestId: String(req.id),
+      });
+      return;
+    }
+
+    const rawReturnTo =
+      typeof req.query.returnTo === 'string' ? req.query.returnTo : '/';
+    const state = createOAuthStateValue();
+    const { codeVerifier, codeChallenge } = createPkcePair();
+    setOAuthStateCookie(
+      res,
+      signOAuthStateCookie({
+        state,
+        codeVerifier,
+        returnTo: sanitizeReturnTo(rawReturnTo),
+        mode: 'login',
+        exp: Math.floor(Date.now() / 1000) + OAUTH_STATE_TTL_SECONDS,
+      }),
+    );
+
+    res.redirect(
+      302,
+      googleOAuth.buildAuthorizationUrl({ state, codeChallenge }),
+    );
+  });
+
+  router.post('/google/link-url', requireAuth, (req, res) => {
+    if (!googleOAuth.isConfigured()) {
+      throw new AuthHttpError(
+        503,
+        'OAUTH_NOT_CONFIGURED',
+        'Đăng nhập Google chưa được cấu hình trên máy chủ',
+      );
+    }
+
+    const state = createOAuthStateValue();
+    const { codeVerifier, codeChallenge } = createPkcePair();
+    setOAuthStateCookie(
+      res,
+      signOAuthStateCookie({
+        state,
+        codeVerifier,
+        returnTo: '/profile',
+        mode: 'link',
+        userId: req.auth!.userId,
+        exp: Math.floor(Date.now() / 1000) + OAUTH_STATE_TTL_SECONDS,
+      }),
+    );
+
+    res.status(200).json({
+      data: {
+        url: googleOAuth.buildAuthorizationUrl({ state, codeChallenge }),
+      },
+    });
+  });
+
+  router.get('/google/callback', async (req, res) => {
+    const cookieValue = getCookieValue(req, OAUTH_STATE_COOKIE_NAME);
+    const queryState =
+      typeof req.query.state === 'string' ? req.query.state : undefined;
+    const oauthState = verifyOAuthStateCookie(cookieValue, queryState);
+    clearOAuthStateCookie(res);
+
+    if (!oauthState) {
+      res.redirect(
+        302,
+        buildFrontendRedirect('/login', { oauthError: 'invalid_state' }),
+      );
+      return;
+    }
+
+    const errorPath = oauthState.mode === 'link' ? '/profile' : '/login';
+    if (!googleOAuth.isConfigured()) {
+      res.redirect(
+        302,
+        buildFrontendRedirect(errorPath, {
+          oauthError: 'oauth_not_configured',
+        }),
+      );
+      return;
+    }
+
+    if (typeof req.query.error === 'string') {
+      res.redirect(
+        302,
+        buildFrontendRedirect(errorPath, { oauthError: 'cancelled' }),
+      );
+      return;
+    }
+
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    if (!code) {
+      res.redirect(
+        302,
+        buildFrontendRedirect(errorPath, { oauthError: 'missing_code' }),
+      );
+      return;
+    }
+
+    try {
+      const identity = await googleOAuth.exchangeCodeForIdentity({
+        code,
+        codeVerifier: oauthState.codeVerifier,
+      });
+
+      if (oauthState.mode === 'link') {
+        await service.linkGoogleAccount(oauthState.userId!, identity);
+        res.redirect(
+          302,
+          buildFrontendRedirect('/profile', { oauth: 'linked' }),
+        );
+        return;
+      }
+
+      const session = await service.handleGoogleLogin(
+        identity,
+        getSessionMeta(req),
+      );
+      setRefreshCookie(res, session.refreshToken, session.refreshTtlSeconds);
+      res.redirect(
+        302,
+        buildFrontendRedirect(sanitizeReturnTo(oauthState.returnTo)),
+      );
+    } catch (error) {
+      if (error instanceof AuthHttpError) {
+        const mapped = error.code.toLowerCase();
+        res.redirect(
+          302,
+          buildFrontendRedirect(errorPath, { oauthError: mapped }),
+        );
+        return;
+      }
+      res.redirect(
+        302,
+        buildFrontendRedirect(errorPath, { oauthError: 'google_failed' }),
+      );
+    }
+  });
 
   router.post('/register', registerLimiter, async (req, res) => {
     const input = parseSchema(registerRequestSchema, req.body);
@@ -205,6 +406,7 @@ export function createAuthRouter(
 export function createUsersRouter(
   repo: AuthRepository,
   emailDispatcher: AuthEmailDispatcher,
+  googleOAuth: GoogleOAuthProvider = createGoogleOAuthProvider(),
 ): express.Router {
   const router = express.Router();
   const service = createAuthService(repo, emailDispatcher);
@@ -226,6 +428,25 @@ export function createUsersRouter(
     const input = parseSchema(changePasswordRequestSchema, req.body);
     const result = await service.changePassword(req.auth!.userId, input);
     clearRefreshCookie(res);
+    res.status(200).json({ data: result });
+  });
+
+  router.get('/me/oauth-accounts', async (req, res) => {
+    const result = await service.getOAuthAccounts(req.auth!.userId);
+    res.status(200).json({
+      data: {
+        ...result,
+        googleEnabled: googleOAuth.isConfigured(),
+      },
+    });
+  });
+
+  router.delete('/me/oauth-accounts/:provider', async (req, res) => {
+    const params = parseSchema(oauthProviderParamSchema, req.params);
+    const result = await service.unlinkOAuthAccount(
+      req.auth!.userId,
+      params.provider,
+    );
     res.status(200).json({ data: result });
   });
 

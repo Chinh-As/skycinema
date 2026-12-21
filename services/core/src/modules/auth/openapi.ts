@@ -7,12 +7,16 @@ import {
   adminUsersListResponseSchema,
   adminUsersQuerySchema,
   authMeResponseSchema,
+  authProvidersResponseSchema,
   authSessionResponseSchema,
   changePasswordRequestSchema,
   errorSchema,
   forgotPasswordRequestSchema,
+  googleLinkUrlResponseSchema,
   loginRequestSchema,
   messageResponseSchema,
+  oauthAccountsResponseSchema,
+  oauthProviderParamSchema,
   registerRequestSchema,
   registerResponseSchema,
   resendVerificationRequestSchema,
@@ -352,6 +356,108 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
       },
       401: { description: 'Chưa đăng nhập', content: errorJsonContent },
       403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/auth/providers',
+    tags: ['Auth'],
+    summary: 'Kiểm tra các phương thức đăng nhập OAuth được cấu hình',
+    responses: {
+      200: {
+        description: 'Trạng thái bật/tắt nhà cung cấp OAuth',
+        content: {
+          'application/json': { schema: authProvidersResponseSchema },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/auth/google',
+    tags: ['Auth'],
+    summary: 'Khởi tạo luồng đăng nhập Google OAuth 2.0 (PKCE + state)',
+    responses: {
+      302: { description: 'Chuyển hướng tới trang xác thực Google' },
+      503: {
+        description: 'Google OAuth chưa được cấu hình',
+        content: errorJsonContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/auth/google/link-url',
+    tags: ['Auth'],
+    summary: 'Sinh liên kết liên kết tài khoản Google cho người dùng hiện tại',
+    security: [{ [bearerAuth.name]: [] }],
+    responses: {
+      200: {
+        description: 'URL xác thực Google OAuth',
+        content: {
+          'application/json': { schema: googleLinkUrlResponseSchema },
+        },
+      },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      503: {
+        description: 'Google OAuth chưa được cấu hình',
+        content: errorJsonContent,
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/auth/google/callback',
+    tags: ['Auth'],
+    summary: 'Callback Google OAuth: tạo/liên kết user và cấp Refresh Cookie',
+    responses: {
+      302: { description: 'Chuyển hướng về ứng dụng frontend' },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/users/me/oauth-accounts',
+    tags: ['Users'],
+    summary: 'Xem danh sách tài khoản OAuth đã liên kết',
+    security: [{ [bearerAuth.name]: [] }],
+    responses: {
+      200: {
+        description: 'Danh sách liên kết OAuth',
+        content: {
+          'application/json': { schema: oauthAccountsResponseSchema },
+        },
+      },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      403: { description: 'Tài khoản đã bị khóa', content: errorJsonContent },
+    },
+  });
+
+  registry.registerPath({
+    method: 'delete',
+    path: '/api/v1/users/me/oauth-accounts/{provider}',
+    tags: ['Users'],
+    summary: 'Hủy liên kết tài khoản OAuth (chặn nếu chưa có mật khẩu)',
+    security: [{ [bearerAuth.name]: [] }],
+    request: { params: oauthProviderParamSchema },
+    responses: {
+      200: {
+        description: 'Đã hủy liên kết tài khoản',
+        content: messageJsonContent,
+      },
+      400: {
+        description: 'Không thể hủy phương thức đăng nhập duy nhất',
+        content: errorJsonContent,
+      },
+      401: { description: 'Chưa đăng nhập', content: errorJsonContent },
+      404: {
+        description: 'Chưa liên kết tài khoản',
+        content: errorJsonContent,
+      },
     },
   });
 

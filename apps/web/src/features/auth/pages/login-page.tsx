@@ -4,7 +4,7 @@ import {
   useNavigate,
   useSearchParams,
 } from 'react-router-dom';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -15,10 +15,26 @@ import {
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { ApiError } from '../../../lib/api';
-import { loginAccount } from '../api';
+import { getAuthProviders, loginAccount } from '../api';
 import { useAuth } from '../auth-context';
 import { AuthCard } from '../components/auth-card';
 import { PasswordField } from '../components/password-field';
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: 'Bạn đã hủy đăng nhập bằng Google.',
+  invalid_state: 'Phiên xác thực Google không hợp lệ hoặc đã hết hạn.',
+  missing_code: 'Thiếu mã xác thực từ Google.',
+  google_email_not_verified: 'Email Google của bạn chưa được xác minh.',
+  account_locked: 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+  oauth_email_unverified_conflict:
+    'Email này đã đăng ký nhưng chưa xác thực. Vui lòng xác thực email trước khi đăng nhập bằng Google.',
+  oauth_account_already_linked:
+    'Tài khoản Google này đã được liên kết với một tài khoản khác.',
+  oauth_not_configured: 'Đăng nhập Google chưa được cấu hình trên máy chủ.',
+  google_failed: 'Không thể hoàn tất đăng nhập Google. Vui lòng thử lại.',
+};
+
+const apiBaseUrl = import.meta.env.VITE_API_URL || '/api/v1';
 
 type LoginLocationState = {
   registeredEmail?: string;
@@ -32,6 +48,20 @@ export function LoginPage() {
   const { setSession } = useAuth();
   const locationState = (location.state as LoginLocationState) ?? null;
   const safeReturnTo = sanitizeReturnTo(searchParams.get('returnTo'));
+  const oauthErrorCode = searchParams.get('oauthError');
+  const oauthErrorMessage = oauthErrorCode
+    ? (OAUTH_ERROR_MESSAGES[oauthErrorCode] ??
+      'Không thể đăng nhập bằng Google lúc này.')
+    : null;
+
+  const providersQuery = useQuery({
+    queryKey: ['auth-providers'],
+    queryFn: getAuthProviders,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  const googleEnabled = providersQuery.data?.data.google === true;
+  const googleLoginUrl = `${apiBaseUrl}/auth/google?returnTo=${encodeURIComponent(safeReturnTo)}`;
 
   const {
     register,
@@ -139,12 +169,12 @@ export function LoginPage() {
           </Link>
         </div>
 
-        {serverError ? (
+        {serverError || oauthErrorMessage ? (
           <div
             role="alert"
             className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
           >
-            {serverError}
+            {serverError ?? oauthErrorMessage}
           </div>
         ) : null}
 
@@ -157,21 +187,29 @@ export function LoginPage() {
             {loginMutation.isPending ? 'Đang đăng nhập…' : 'Đăng nhập'}
           </Button>
 
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full"
-            disabled
-            aria-describedby="google-login-note"
-          >
-            Đăng nhập với Google (Sắp ra mắt)
-          </Button>
-          <p
-            id="google-login-note"
-            className="text-center text-xs text-muted-foreground"
-          >
-            Tính năng mở rộng Google Login sẽ được tích hợp ở Tuần 4.
-          </p>
+          {googleEnabled ? (
+            <Button asChild variant="outline" className="w-full">
+              <a href={googleLoginUrl}>Đăng nhập với Google</a>
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled
+                aria-describedby="google-login-note"
+              >
+                Đăng nhập với Google
+              </Button>
+              <p
+                id="google-login-note"
+                className="text-center text-xs text-muted-foreground"
+              >
+                Đăng nhập Google chưa được cấu hình trên môi trường này.
+              </p>
+            </>
+          )}
         </div>
       </form>
     </AuthCard>

@@ -1,5 +1,5 @@
-import { Link, useNavigate } from 'react-router-dom';
-import { useMutation } from '@tanstack/react-query';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -15,6 +15,11 @@ import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { useToast } from '../../../components/ui/toast-context';
 import { ApiError } from '../../../lib/api';
+import {
+  createGoogleLinkUrl,
+  getOAuthAccounts,
+  unlinkOAuthAccount,
+} from '../api';
 import { getUserInitials, useAuth } from '../auth-context';
 import { PasswordField } from '../components/password-field';
 import { RequireAuth } from '../components/route-guards';
@@ -47,13 +52,73 @@ const changePasswordFormSchema = changePasswordRequestSchema
   });
 type ChangePasswordFormValues = z.infer<typeof changePasswordFormSchema>;
 
+const PROFILE_OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: 'Bạn đã hủy liên kết tài khoản Google.',
+  invalid_state: 'Phiên liên kết Google không hợp lệ hoặc đã hết hạn.',
+  google_email_not_verified: 'Email Google chưa được xác minh.',
+  oauth_account_already_linked:
+    'Tài khoản Google này đã được liên kết với một người dùng khác.',
+  oauth_not_configured: 'Google OAuth chưa được cấu hình trên máy chủ.',
+  google_failed: 'Không thể liên kết tài khoản Google. Vui lòng thử lại.',
+};
+
 function ProfileContent() {
   const { user, authenticatedRequest, updateUser, logout } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
 
   const currentUser = user!;
   const isAdminStaff = currentUser.role !== 'customer';
+  const oauthStatus = searchParams.get('oauth');
+  const oauthError = searchParams.get('oauthError');
+
+  const oauthQuery = useQuery({
+    queryKey: ['oauth-accounts', currentUser.id],
+    queryFn: () => getOAuthAccounts(authenticatedRequest),
+  });
+  const googleAccount =
+    oauthQuery.data?.data.accounts.find((acc) => acc.provider === 'google') ??
+    null;
+  const hasPassword = oauthQuery.data?.data.hasPassword ?? true;
+  const googleEnabled = oauthQuery.data?.data.googleEnabled ?? false;
+
+  const linkGoogleMutation = useMutation({
+    mutationFn: () => createGoogleLinkUrl(authenticatedRequest),
+    onSuccess: (response) => {
+      window.location.assign(response.data.url);
+    },
+    onError: (error) => {
+      toast({
+        variant: 'error',
+        title: 'Không thể liên kết Google',
+        description:
+          error instanceof ApiError ? error.message : 'Vui lòng thử lại sau.',
+      });
+    },
+  });
+
+  const unlinkGoogleMutation = useMutation({
+    mutationFn: () => unlinkOAuthAccount(authenticatedRequest, 'google'),
+    onSuccess: (response) => {
+      void queryClient.invalidateQueries({
+        queryKey: ['oauth-accounts', currentUser.id],
+      });
+      toast({
+        variant: 'success',
+        title: response.data.message,
+      });
+    },
+    onError: (error) => {
+      toast({
+        variant: 'error',
+        title: 'Không thể hủy liên kết Google',
+        description:
+          error instanceof ApiError ? error.message : 'Vui lòng thử lại sau.',
+      });
+    },
+  });
 
   const profileForm = useForm<ProfileFormValues>({
     resolver: zodResolver(profileFormSchema),
@@ -358,19 +423,78 @@ function ProfileContent() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-panel border border-border bg-card p-6 shadow-card">
-        <div className="space-y-1">
-          <h2 className="font-display text-lg text-foreground">
-            Liên kết tài khoản Google
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Cho phép đăng nhập nhanh bằng Google sau khi xác minh email tài
-            khoản. Tính năng mở rộng sẽ được hoàn thiện ở Tuần 4.
-          </p>
+      <div className="space-y-3 rounded-panel border border-border bg-card p-6 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-lg text-foreground">
+              Liên kết tài khoản Google
+            </h2>
+            {googleAccount ? (
+              <p className="text-sm text-muted-foreground">
+                Đã liên kết với{' '}
+                <strong className="text-foreground">
+                  {googleAccount.providerEmail}
+                </strong>
+                {!hasPassword
+                  ? ' (vui lòng đặt mật khẩu qua Quên mật khẩu trước khi hủy liên kết).'
+                  : '.'}
+              </p>
+            ) : googleEnabled ? (
+              <p className="text-sm text-muted-foreground">
+                Liên kết tài khoản Google để đăng nhập nhanh bằng một chạm.
+              </p>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Google OAuth chưa được cấu hình trên môi trường này.
+              </p>
+            )}
+          </div>
+
+          {googleAccount ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!hasPassword}
+              loading={unlinkGoogleMutation.isPending}
+              onClick={() => unlinkGoogleMutation.mutate()}
+            >
+              {unlinkGoogleMutation.isPending
+                ? 'Đang hủy liên kết…'
+                : 'Hủy liên kết Google'}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!googleEnabled}
+              loading={linkGoogleMutation.isPending}
+              onClick={() => linkGoogleMutation.mutate()}
+            >
+              {linkGoogleMutation.isPending
+                ? 'Đang chuyển hướng…'
+                : 'Liên kết Google'}
+            </Button>
+          )}
         </div>
-        <Button type="button" variant="outline" disabled>
-          Liên kết Google (Sắp ra mắt)
-        </Button>
+
+        {oauthStatus === 'linked' ? (
+          <div
+            role="status"
+            className="rounded-control border border-success/30 bg-success-soft p-3 text-sm text-success"
+          >
+            Đã liên kết tài khoản Google thành công.
+          </div>
+        ) : null}
+
+        {oauthError ? (
+          <div
+            role="alert"
+            className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
+          >
+            {PROFILE_OAUTH_ERROR_MESSAGES[oauthError] ??
+              'Không thể liên kết tài khoản Google lúc này.'}
+          </div>
+        ) : null}
       </div>
     </section>
   );
