@@ -716,24 +716,11 @@ export function createAuthService(
           );
         }
 
-        try {
-          await repo.linkOAuthAccount({
-            userId: existingByEmail.id,
-            provider: 'google',
-            providerUserId: identity.sub,
-            providerEmail: normalizedEmail,
-          });
-        } catch (error) {
-          if (error instanceof OAuthAccountConflictError) {
-            throw new AuthHttpError(
-              409,
-              'OAUTH_ACCOUNT_ALREADY_LINKED',
-              'Tài khoản này đã được liên kết với một tài khoản Google khác',
-            );
-          }
-          throw error;
-        }
-        return createSessionForUser(existingByEmail, meta);
+        throw new AuthHttpError(
+          409,
+          'OAUTH_LINK_REQUIRED',
+          'Email này đã được đăng ký tài khoản SkyCinema. Vui lòng đăng nhập bằng tài khoản hiện có rồi liên kết Google trong trang Hồ sơ cá nhân.',
+        );
       }
 
       try {

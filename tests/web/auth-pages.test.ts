@@ -440,7 +440,7 @@ describe('Auth Pages & Route Guards (Milestone 3)', () => {
     );
 
     renderWithProviders(
-      ['/login?oauthError=cancelled&returnTo=%2Fprofile'],
+      ['/login?oauthError=oauth_link_required&returnTo=%2Fprofile'],
       createElement(
         Routes,
         null,
@@ -452,7 +452,9 @@ describe('Auth Pages & Route Guards (Milestone 3)', () => {
     );
 
     expect(
-      await screen.findByText('Bạn đã hủy đăng nhập bằng Google.'),
+      await screen.findByText(
+        'Email này đã được đăng ký tài khoản SkyCinema. Vui lòng đăng nhập bằng tài khoản hiện có rồi liên kết Google trong trang Hồ sơ cá nhân.',
+      ),
     ).toBeTruthy();
     const googleLink = (await screen.findByRole('link', {
       name: 'Đăng nhập với Google',

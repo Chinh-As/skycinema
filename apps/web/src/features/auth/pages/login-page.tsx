@@ -28,6 +28,8 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   account_locked: 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
   oauth_email_unverified_conflict:
     'Email này đã đăng ký nhưng chưa xác thực. Vui lòng xác thực email trước khi đăng nhập bằng Google.',
+  oauth_link_required:
+    'Email này đã được đăng ký tài khoản SkyCinema. Vui lòng đăng nhập bằng tài khoản hiện có rồi liên kết Google trong trang Hồ sơ cá nhân.',
   oauth_account_already_linked:
     'Tài khoản Google này đã được liên kết với một tài khoản khác.',
   oauth_not_configured: 'Đăng nhập Google chưa được cấu hình trên máy chủ.',

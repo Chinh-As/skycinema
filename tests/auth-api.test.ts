@@ -1812,7 +1812,7 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       expect(unlinkRes.body.error.code).toBe('CANNOT_UNLINK_LAST_LOGIN_METHOD');
     });
 
-    it('auto-links verified email, blocks unverified email conflict/unverified Google email/locked, and supports explicit link/unlink', async () => {
+    it('blocks auto-linking on matching verified email, blocks unverified/locked conflicts, and supports explicit link/login/unlink', async () => {
       const googleOAuth = new FakeGoogleOAuthProvider();
       const oauthApp = createApp({
         authRepository: repo,
@@ -1865,6 +1865,26 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         .set('Cookie', lockedCookie.cookie);
       expect(lockedRes.headers.location).toContain('oauthError=account_locked');
 
+      // Existing active local account with matching verified Google email MUST NOT auto-link
+      googleOAuth.nextIdentity = {
+        sub: 'google-sub-customer-same-email',
+        email: 'customer@skycinema.demo',
+        emailVerified: true,
+        name: 'Customer Same Email',
+      };
+      const sameEmailCookie = makeOAuthCookie();
+      const sameEmailRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${sameEmailCookie.state}&code=c-same`,
+        )
+        .set('Cookie', sameEmailCookie.cookie);
+      expect(sameEmailRes.status).toBe(302);
+      expect(sameEmailRes.headers.location).toContain(
+        'oauthError=oauth_link_required',
+      );
+      expect(cookiePair(sameEmailRes.headers['set-cookie'])).toBe('');
+      expect(repo.oauthAccounts.size).toBe(0);
+
       // Explicit link & unlink for active customer with password
       const { accessToken } = await loginAs('customer@skycinema.demo');
       const linkUrlRes = await request(oauthApp)
@@ -1891,6 +1911,19 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         .get(`/api/v1/auth/google/callback?state=${linkState}&code=c4`)
         .set('Cookie', linkCookieHeader);
       expect(linkCallbackRes.headers.location).toContain('oauth=linked');
+
+      // Once explicitly linked, Google login succeeds for that linked sub
+      const linkedLoginCookie = makeOAuthCookie({ returnTo: '/profile' });
+      const linkedLoginRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${linkedLoginCookie.state}&code=c5`,
+        )
+        .set('Cookie', linkedLoginCookie.cookie);
+      expect(linkedLoginRes.status).toBe(302);
+      expect(linkedLoginRes.headers.location).toMatch(/\/profile$/);
+      expect(cookiePair(linkedLoginRes.headers['set-cookie'])).toContain(
+        'sky_refresh_token=',
+      );
 
       // Customer has password so unlinking succeeds
       const unlinkOk = await request(oauthApp)

@@ -413,7 +413,8 @@ export function registerAuthOpenApi(registry: OpenAPIRegistry): void {
     method: 'get',
     path: '/api/v1/auth/google/callback',
     tags: ['Auth'],
-    summary: 'Callback Google OAuth: tạo/liên kết user và cấp Refresh Cookie',
+    summary:
+      'Callback Google OAuth: đăng nhập tài khoản đã liên kết hoặc tạo user mới (không tự liên kết theo email)',
     responses: {
       302: { description: 'Chuyển hướng về ứng dụng frontend' },
     },
