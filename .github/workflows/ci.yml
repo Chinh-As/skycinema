@@ -83,13 +83,21 @@ jobs:
       - name: Run all browser tests within Core's per-IP request limit
         shell: bash
         run: |
-          npm run test:e2e -- --shard=1/2
-          # Both shards share the runner's IP. Wait for Core's current window to end.
-          quota=$(curl -sS -o /dev/null -w '%header{ratelimit}' http://localhost:8080/api/v1/health)
-          if [[ "$quota" =~ reset=([0-9]+) ]]; then
-            sleep "$((BASH_REMATCH[1] + 1))"
-          fi
-          npm run test:e2e -- --shard=2/2
+          wait_for_rate_limit_reset() {
+            local quota
+            quota=$(curl -sS -o /dev/null -w '%header{ratelimit}' http://localhost:8080/api/v1/health)
+            if [[ "$quota" =~ reset=([0-9]+) ]]; then
+              sleep "$((BASH_REMATCH[1] + 1))"
+            fi
+          }
+
+          # Isolate admin-cinemas in its own Core 120 req/min window so later live specs do not hit 429.
+          npm run test:e2e -- tests/e2e/admin-cinemas.spec.ts
+          wait_for_rate_limit_reset
+          mapfile -t remaining_specs < <(find tests/e2e -maxdepth 1 -name '*.spec.ts' ! -name 'admin-cinemas.spec.ts' | sort)
+          npm run test:e2e -- "${remaining_specs[@]}" --shard=1/2
+          wait_for_rate_limit_reset
+          npm run test:e2e -- "${remaining_specs[@]}" --shard=2/2
       - run: docker compose logs
         if: failure()
       - run: docker compose down

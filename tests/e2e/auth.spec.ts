@@ -56,10 +56,10 @@ test.describe('Auth & Users E2E Flow', () => {
   test('renders auth screens cleanly across 360/768/1280px and enforces Guest/Admin routes', async ({
     page,
   }) => {
-    for (const width of [360, 768, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      for (const path of ['/login', '/register', '/forgot-password']) {
-        await page.goto(path);
+    for (const path of ['/login', '/register', '/forgot-password']) {
+      await page.goto(path);
+      for (const width of [360, 768, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
         const scrollWidth = await page.evaluate(
           () => document.documentElement.scrollWidth,
         );
@@ -91,7 +91,7 @@ test.describe('Auth & Users E2E Flow', () => {
     await page.getByLabel('Họ và tên').fill('Nguyễn Kiểm Thử E2E');
     await page.getByLabel('Email').fill(uniqueEmail);
     await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
-    await page.getByLabel('Xác nhận mật khẩu').fill(password);
+    await page.getByLabel('Xác nhận mật khẩu', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Tạo tài khoản' }).click();
 
     await expect(page).toHaveURL(/\/verify-email/);
