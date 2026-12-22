@@ -39,7 +39,12 @@ function PhysicalSeatMap({ data }: { data: CinemaRoomSeats }) {
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-2xl">Sơ đồ phòng</h2>
-        <Badge tone="highlight">Sức chứa {data.capacity} chỗ</Badge>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone="highlight">Sức chứa {data.capacity} chỗ</Badge>
+          {data.sellableCapacity < data.capacity && (
+            <Badge>Mở bán được {data.sellableCapacity} chỗ</Badge>
+          )}
+        </div>
       </div>
       <ul aria-label="Loại ghế" className="flex flex-wrap gap-3">
         {Object.values(seatTypes).map((type) => (
@@ -80,13 +85,16 @@ function PhysicalSeatMap({ data }: { data: CinemaRoomSeats }) {
                       style={{ gridColumnStart: seat.col }}
                       className={cn(
                         'grid min-h-12 place-content-center rounded-control border px-1 text-center text-xs font-semibold tabular-nums',
-                        seatTypes[seat.type].colors,
+                        seat.isAvailable
+                          ? seatTypes[seat.type].colors
+                          : 'border-destructive bg-card text-destructive',
                       )}
                     >
                       <span>{seat.code}</span>
                       <span className="text-[11px] font-normal">
                         {seatTypes[seat.type].label}
                       </span>
+                      {!seat.isAvailable && <span>Bảo trì</span>}
                     </li>
                   ))}
               </ul>

@@ -8,6 +8,7 @@ import {
   Plus,
   Trash2,
   Footprints,
+  Wrench,
 } from 'lucide-react';
 import {
   MAX_LAYOUT_SEATS,
@@ -46,15 +47,25 @@ const tools = {
   },
 };
 type Tool = keyof typeof tools;
-type Row = { label: string; cells: Tool[] };
+type Brush = Tool | 'maintenance';
+type Cell = { type: Tool; isAvailable: boolean };
+type Row = { label: string; cells: Cell[] };
+
+function applyBrush(cell: Cell, brush: Brush): Cell {
+  if (brush === 'maintenance')
+    return { ...cell, isAvailable: !cell.isAvailable };
+  return { type: brush, isAvailable: brush === 'aisle' || cell.isAvailable };
+}
 
 function initialRows(layout: CinemaRoomSeats): Row[] {
   return layout.rows.map((label) => {
     const items = layout.seats.filter((s) => s.row === label);
-    const cells = Array<Tool>(Math.max(...items.map((s) => s.col))).fill(
-      'aisle',
-    );
-    for (const item of items) cells[item.col - 1] = item.type;
+    const cells = Array<Cell>(Math.max(...items.map((s) => s.col))).fill({
+      type: 'aisle',
+      isAvailable: true,
+    });
+    for (const { col, type, isAvailable } of items)
+      cells[col - 1] = { type, isAvailable };
     return { label, cells };
   });
 }
@@ -80,12 +91,16 @@ export function SeatEditor({
   const [rows, setRows] = useState(() => initialRows(layout));
   const [label, setLabel] = useState(() => nextLabel(rows));
   const [width, setWidth] = useState('8');
-  const [brush, paint] = useState<Tool>('standard');
+  const [brush, paint] = useState<Brush>('standard');
+  const newCell: Cell = {
+    type: brush === 'maintenance' ? 'standard' : brush,
+    isAvailable: true,
+  };
   const [confirm, setConfirm] = useState<'save' | 'cancel'>();
   const [error, setError] = useState('');
   const seats = rows.flatMap(({ label, cells }) =>
-    cells.flatMap<SeatPosition>((type, i) =>
-      type === 'aisle' ? [] : [{ row: label, col: i + 1, type }],
+    cells.flatMap<SeatPosition>(({ type, isAvailable }, i) =>
+      type === 'aisle' ? [] : [{ row: label, col: i + 1, type, isAvailable }],
     ),
   );
   const codes = new Map(
@@ -93,6 +108,10 @@ export function SeatEditor({
   );
   const capacity = seats.reduce(
     (sum, s) => sum + (s.type === 'couple' ? 2 : 1),
+    0,
+  );
+  const sellable = seats.reduce(
+    (sum, s) => sum + (s.isAvailable ? (s.type === 'couple' ? 2 : 1) : 0),
     0,
   );
   const count = rows.reduce((n, row) => n + row.cells.length, 0);
@@ -110,14 +129,14 @@ export function SeatEditor({
   });
   const conflict =
     save.error instanceof CinemaAdminError && save.error.status === 409;
-  function replace(row: Row, cells: Tool[]) {
+  function replace(row: Row, cells: Cell[]) {
     const next = cells.length
       ? rows.map((r) => (r === row ? { ...row, cells } : r))
       : rows.filter((r) => r !== row);
     setRows(next);
     setError('');
   }
-  const invalid = rows.some((r) => r.cells.every((c) => c === 'aisle'));
+  const invalid = rows.some((r) => r.cells.every((c) => c.type === 'aisle'));
   return (
     <section
       aria-label="Chỉnh sửa sơ đồ ghế"
@@ -135,8 +154,10 @@ export function SeatEditor({
             ...rows,
             {
               label,
-              cells: Array<Tool>(Number(width)).fill(
-                brush === 'aisle' ? 'standard' : brush,
+              cells: Array<Cell>(Number(width)).fill(
+                brush === 'aisle'
+                  ? { type: 'standard', isAvailable: true }
+                  : newCell,
               ),
             },
           ].sort(
@@ -204,7 +225,19 @@ export function SeatEditor({
               </Button>
             );
           })}
+          <Button
+            aria-pressed={brush === 'maintenance'}
+            variant={brush === 'maintenance' ? 'default' : 'secondary'}
+            onClick={() => paint('maintenance')}
+          >
+            <Wrench aria-hidden /> Bảo trì
+          </Button>
         </div>
+        {brush === 'maintenance' && (
+          <p className="text-sm text-muted-foreground">
+            Bấm vào ghế để ngừng bán. Bấm lại để đưa ghế vào bán.
+          </p>
+        )}
       </div>
       <div
         role="region"
@@ -224,8 +257,9 @@ export function SeatEditor({
           {rows.map((row) => (
             <div key={row.label} className="flex items-center gap-2">
               <strong className="w-9 text-center text-sm">{row.label}</strong>
-              {row.cells.map((type, i) => {
-                const { name, icon: Icon, style } = tools[type];
+              {row.cells.map(({ type, isAvailable }, i) => {
+                const { name, icon, style } = tools[type];
+                const Icon = isAvailable ? icon : Wrench;
                 const code = codes.get(row.label + (i + 1));
                 return (
                   <button
@@ -233,7 +267,10 @@ export function SeatEditor({
                     type="button"
                     className={cn(
                       'grid h-16 w-20 cursor-pointer place-items-center rounded-control border p-1 text-xs font-semibold hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-primary',
-                      style,
+                      isAvailable
+                        ? style
+                        : 'border-destructive bg-card text-destructive',
+                      'disabled:cursor-not-allowed disabled:opacity-50',
                     )}
                     aria-label={
                       'Hàng ' +
@@ -242,12 +279,16 @@ export function SeatEditor({
                       (i + 1) +
                       ', ' +
                       name +
-                      (code ? ', ' + code : '')
+                      (code ? ', ' + code : '') +
+                      (isAvailable ? '' : ', bảo trì')
                     }
+                    disabled={brush === 'maintenance' && type === 'aisle'}
                     onClick={() =>
                       replace(
                         row,
-                        row.cells.map((c, j) => (i === j ? brush : c)),
+                        row.cells.map((c, j) =>
+                          i === j ? applyBrush(c, brush) : c,
+                        ),
                       )
                     }
                   >
@@ -261,7 +302,7 @@ export function SeatEditor({
                 size="icon"
                 disabled={row.cells.length >= 100 || count >= MAX_LAYOUT_SEATS}
                 aria-label={'Thêm ô hàng ' + row.label}
-                onClick={() => replace(row, [...row.cells, brush])}
+                onClick={() => replace(row, [...row.cells, newCell])}
               >
                 <Plus aria-hidden />
               </Button>
@@ -303,6 +344,7 @@ export function SeatEditor({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <strong role="status">
           {rows.length} hàng · {capacity} chỗ
+          {sellable < capacity && ` · Mở bán được ${sellable} chỗ`}
         </strong>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setConfirm('cancel')}>
