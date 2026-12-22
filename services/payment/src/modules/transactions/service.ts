@@ -155,132 +155,170 @@ export function createPaymentService(options: {
         )
         .digest('hex');
 
-      const existingByKey = await options
-        .database('payment_refunds')
-        .where({
-          caller_service: params.callerService,
-          idempotency_key: params.idempotencyKey,
-        })
-        .first<{
-          id: string;
-          payment_id: string;
-          request_hash: string;
-          amount_vnd: number;
-          reason: PaymentRefundRequest['reason'];
-          status: 'pending' | 'succeeded' | 'failed';
-          completed_at: Date | string | null;
-        }>();
-
-      if (existingByKey) {
-        if (
-          existingByKey.request_hash !== refundHash ||
-          existingByKey.payment_id !== params.paymentId
-        ) {
+      const refund = await options.database.transaction(async (trx) => {
+        const payment = await trx<PaymentRow>('payment_transactions')
+          .where({ id: params.paymentId, caller_service: 'core' })
+          .forUpdate()
+          .first();
+        if (!payment) {
           throw new PaymentError(
-            409,
-            'IDEMPOTENCY_CONFLICT',
-            'Mã yêu cầu hoàn tiền đã được dùng với dữ liệu khác.',
+            404,
+            'PAYMENT_NOT_FOUND',
+            'Không tìm thấy giao dịch thanh toán.',
           );
         }
-        return {
-          fresh: false,
-          response: paymentRefundResponseSchema.parse({
-            data: {
-              refundId: existingByKey.id,
-              paymentId: existingByKey.payment_id,
-              amountVnd: existingByKey.amount_vnd,
-              reason: existingByKey.reason,
-              status: existingByKey.status,
-              completedAtIso: existingByKey.completed_at
-                ? new Date(existingByKey.completed_at).toISOString()
-                : null,
-            },
-          }),
-        };
-      }
-
-      const payment = await options
-        .database<PaymentRow>('payment_transactions')
-        .where({ id: params.paymentId, caller_service: 'core' })
-        .first();
-      if (!payment) {
-        throw new PaymentError(
-          404,
-          'PAYMENT_NOT_FOUND',
-          'Không tìm thấy giao dịch thanh toán.',
-        );
-      }
-      if (payment.status !== 'succeeded') {
-        throw new PaymentError(
-          409,
-          'PAYMENT_NOT_REFUNDABLE',
-          'Chỉ có thể hoàn tiền cho giao dịch đã thanh toán thành công.',
-        );
-      }
-      const amountVnd = params.input.amountVnd ?? payment.amount_vnd;
-      if (amountVnd <= 0 || amountVnd > payment.amount_vnd) {
-        throw new PaymentError(
-          400,
-          'INVALID_REFUND_AMOUNT',
-          'Số tiền hoàn phải lớn hơn 0 và không vượt quá số tiền giao dịch.',
-        );
-      }
-
-      const existingForPayment = await options
-        .database('payment_refunds')
-        .where({ payment_id: payment.id })
-        .first<{ id: string }>();
-      if (existingForPayment) {
-        throw new PaymentError(
-          409,
-          'REFUND_ALREADY_EXISTS',
-          'Giao dịch này đã được tạo yêu cầu hoàn tiền trước đó.',
-        );
-      }
-
-      const refundId = randomUUID();
-      const gatewayResult = await gateway.refundCharge({
-        paymentId: payment.id,
-        refundId,
-        amountVnd,
-        reason: params.input.reason,
-      });
-      const completedAt = now();
-      const finalStatus = gatewayResult.status;
-
-      await options.database.transaction(async (trx) => {
-        await trx('payment_refunds').insert({
-          id: refundId,
+        const existing = await trx('payment_refunds')
+          .where({
+            caller_service: params.callerService,
+            idempotency_key: params.idempotencyKey,
+          })
+          .forUpdate()
+          .first<{
+            id: string;
+            payment_id: string;
+            request_hash: string;
+            amount_vnd: number;
+            reason: PaymentRefundRequest['reason'];
+            status: 'pending' | 'succeeded' | 'failed';
+            completed_at: Date | string | null;
+          }>();
+        if (existing) {
+          if (
+            existing.request_hash !== refundHash ||
+            existing.payment_id !== params.paymentId
+          ) {
+            throw new PaymentError(
+              409,
+              'IDEMPOTENCY_CONFLICT',
+              'Mã yêu cầu hoàn tiền đã được dùng với dữ liệu khác.',
+            );
+          }
+          return { payment, refund: existing, fresh: false };
+        }
+        if (payment.status !== 'succeeded') {
+          throw new PaymentError(
+            409,
+            'PAYMENT_NOT_REFUNDABLE',
+            'Chỉ có thể hoàn tiền cho giao dịch đã thanh toán thành công.',
+          );
+        }
+        const existingForPayment = await trx('payment_refunds')
+          .where({ payment_id: payment.id })
+          .forUpdate()
+          .first<{ id: string }>();
+        if (existingForPayment) {
+          throw new PaymentError(
+            409,
+            'REFUND_ALREADY_EXISTS',
+            'Giao dịch này đã được tạo yêu cầu hoàn tiền trước đó.',
+          );
+        }
+        const amountVnd = params.input.amountVnd ?? payment.amount_vnd;
+        if (amountVnd <= 0 || amountVnd > payment.amount_vnd) {
+          throw new PaymentError(
+            400,
+            'INVALID_REFUND_AMOUNT',
+            'Số tiền hoàn phải lớn hơn 0 và không vượt quá số tiền giao dịch.',
+          );
+        }
+        const newRefund = {
+          id: randomUUID(),
           payment_id: payment.id,
           caller_service: params.callerService,
           idempotency_key: params.idempotencyKey,
           request_hash: refundHash,
           amount_vnd: amountVnd,
           reason: params.input.reason,
-          status: finalStatus,
-          failure_code: gatewayResult.failureCode ?? null,
-          completed_at: completedAt,
+          status: 'pending' as const,
+          failure_code: null,
+          completed_at: null,
           created_at: at,
-          updated_at: completedAt,
-        });
+          updated_at: at,
+        };
+        await trx('payment_refunds').insert(newRefund);
+        return { payment, refund: newRefund, fresh: true };
+      });
 
+      const { payment, refund: stableRefund, fresh } = refund;
+      if (stableRefund.status === 'succeeded') {
+        return {
+          fresh: false,
+          response: paymentRefundResponseSchema.parse({
+            data: {
+              refundId: stableRefund.id,
+              paymentId: stableRefund.payment_id,
+              amountVnd: stableRefund.amount_vnd,
+              reason: stableRefund.reason,
+              status: stableRefund.status,
+              completedAtIso: stableRefund.completed_at
+                ? new Date(stableRefund.completed_at).toISOString()
+                : null,
+            },
+          }),
+        };
+      }
+
+      const gatewayResult = await options.database.transaction(async (trx) => {
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [
+          `refund:${stableRefund.id}`,
+        ]);
+        const current = await trx('payment_refunds')
+          .where({ id: stableRefund.id })
+          .forUpdate()
+          .first<{
+            status: 'pending' | 'succeeded' | 'failed';
+            completed_at: Date | string | null;
+          }>();
+        if (current?.status === 'succeeded')
+          return {
+            status: 'succeeded' as const,
+            failureCode: null,
+            completedAt: current.completed_at
+              ? new Date(current.completed_at)
+              : at,
+          };
+        let result: Awaited<ReturnType<PaymentGatewayAdapter['refundCharge']>>;
+        try {
+          result = await gateway.refundCharge({
+            paymentId: payment.id,
+            refundId: stableRefund.id,
+            amountVnd: stableRefund.amount_vnd,
+            reason: stableRefund.reason,
+          });
+        } catch {
+          return {
+            status: 'pending' as const,
+            failureCode: null,
+            completedAt: null,
+          };
+        }
+        const completedAt = now();
+        await trx('payment_refunds')
+          .where({ id: stableRefund.id })
+          .update({
+            status: result.status,
+            failure_code: result.failureCode ?? null,
+            completed_at: completedAt,
+            updated_at: now(),
+          });
+        const finalStatus = result.status;
         const webhookEventId = randomUUID();
         const webhookPayload = {
           paymentTransactionId: payment.id,
-          refundId,
+          refundId: stableRefund.id,
           bookingRef: payment.booking_ref,
           paymentEventId: webhookEventId,
           eventType: 'payment.refunded',
           status: finalStatus,
-          amountVnd,
-          reason: params.input.reason,
+          amountVnd: stableRefund.amount_vnd,
+          reason: stableRefund.reason,
           confirmedAtIso: completedAt.toISOString(),
         };
         await trx('payment_webhook_events')
           .insert({
             id: webhookEventId,
             payment_id: payment.id,
-            refund_id: refundId,
+            refund_id: stableRefund.id,
             event_type: 'payment.refunded',
             payload: webhookPayload,
             raw_body: JSON.stringify(webhookPayload),
@@ -296,19 +334,35 @@ export function createPaymentService(options: {
             updated_at: completedAt,
           })
           .onConflict(['payment_id', 'event_type'])
-          .ignore();
+          .merge({
+            payload: webhookPayload,
+            raw_body: JSON.stringify(webhookPayload),
+            delivery_status: 'pending',
+            attempt_count: 0,
+            next_attempt_at: completedAt,
+            delivered_at: null,
+            updated_at: completedAt,
+          });
+        return {
+          status: result.status,
+          failureCode: result.failureCode ?? null,
+          completedAt,
+        };
       });
 
+      const finalStatus = gatewayResult.status;
+      const completedAt = gatewayResult.completedAt;
+
       return {
-        fresh: true,
+        fresh,
         response: paymentRefundResponseSchema.parse({
           data: {
-            refundId,
+            refundId: stableRefund.id,
             paymentId: payment.id,
-            amountVnd,
-            reason: params.input.reason,
+            amountVnd: stableRefund.amount_vnd,
+            reason: stableRefund.reason,
             status: finalStatus,
-            completedAtIso: completedAt.toISOString(),
+            completedAtIso: completedAt?.toISOString() ?? null,
           },
         }),
       };

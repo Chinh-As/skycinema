@@ -35,6 +35,7 @@ const envSchema = z
     PAYMENT_FRONTEND_URL: z.string().url().default('http://localhost:8080'),
     PAYMENT_CALLBACK_ENABLED: z.enum(['true', 'false']).default('false'),
     PAYMENT_CALLBACK_URL: z.string().default(''),
+    PAYMENT_REFUND_CALLBACK_URL: z.string().default(''),
     PAYMENT_CALLBACK_SECRET: z.string().default(''),
     PAYMENT_CALLBACK_TIMEOUT_MS: z.coerce
       .number()
@@ -104,6 +105,31 @@ const envSchema = z
           code: 'custom',
           path: ['PAYMENT_CALLBACK_SECRET'],
           message: 'Callback secret must have at least 32 characters',
+        });
+      const refundCallbackUrl =
+        value.PAYMENT_REFUND_CALLBACK_URL ||
+        value.PAYMENT_CALLBACK_URL.replace(
+          /payment-callback$/,
+          'refund-callback',
+        );
+      let refundValid = false;
+      try {
+        const url = new URL(refundCallbackUrl);
+        refundValid =
+          ['http:', 'https:'].includes(url.protocol) &&
+          !url.username &&
+          !url.password &&
+          !url.hash &&
+          !url.search &&
+          url.pathname === '/api/v1/internal/bookings/refund-callback';
+      } catch {
+        /* invalid config */
+      }
+      if (!refundValid)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['PAYMENT_REFUND_CALLBACK_URL'],
+          message: 'Configured Core refund callback URL must match agreed path',
         });
     }
   })
