@@ -22,12 +22,14 @@ export async function reapExpiredHoldsAndBookings(options: {
 }): Promise<HoldReaperResult> {
   const batchSize = options.batchSize ?? 50;
   const releasedByShowtime = new Map<string, Set<string>>();
+  let serverNowIso: string;
 
   const result = await options.database.transaction(async (trx) => {
     const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
       'SELECT clock_timestamp() AS server_now',
     );
     const serverNow = new Date(nowRes.rows[0]?.server_now ?? Date.now());
+    serverNowIso = serverNow.toISOString();
 
     // 1. Expire overdue active seat holds
     const holdsRes = await trx.raw<{
@@ -108,27 +110,24 @@ export async function reapExpiredHoldsAndBookings(options: {
       );
     }
 
-    if (options.seatEventBus) {
-      for (const [showtimeId, seatIds] of releasedByShowtime) {
-        await options.seatEventBus.publish(
-          {
-            showtimeId,
-            changedSeats: [...seatIds].map((seatId) => ({
-              seatId,
-              status: 'available',
-            })),
-            serverNowIso: serverNow.toISOString(),
-          },
-          trx,
-        );
-      }
-    }
-
     return {
       expiredHolds: holdsRes.rows.length,
       expiredBookings: bookingsRes.rows.length,
     };
   });
+
+  if (options.seatEventBus) {
+    for (const [showtimeId, seatIds] of releasedByShowtime) {
+      await options.seatEventBus.publish({
+        showtimeId,
+        changedSeats: [...seatIds].map((seatId) => ({
+          seatId,
+          status: 'available',
+        })),
+        serverNowIso: serverNowIso!,
+      });
+    }
+  }
 
   return result;
 }

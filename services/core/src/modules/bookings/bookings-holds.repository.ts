@@ -243,7 +243,18 @@ export async function createOrReplaceHoldAtomic(
         ['id'],
       );
 
+      let releasedSeatIds: string[] = [];
       if (releasedActorHolds.length > 0) {
+        const releasedRows = await trx('seat_hold_items')
+          .whereIn(
+            'hold_id',
+            releasedActorHolds.map((r) => r.id),
+          )
+          .andWhere('is_active', true)
+          .select('seat_id');
+        releasedSeatIds = releasedRows
+          .map((r) => String(r.seat_id))
+          .filter((id) => !seatIds.includes(id));
         await trx('seat_hold_items')
           .whereIn(
             'hold_id',
@@ -329,6 +340,7 @@ export async function createOrReplaceHoldAtomic(
         expiresAt,
         serverNow,
         subtotalVnd,
+        releasedSeatIds,
       };
     });
   } catch (err) {

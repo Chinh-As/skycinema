@@ -125,6 +125,9 @@ export async function handlePaymentCallbackAtomic(
     const holdExpiresAt = new Date(booking.hold_expires_at);
     const isWithinHold = holdExpiresAt.getTime() > serverNow.getTime();
     let currentStatus = booking.status as BookingStatusDto;
+    const preservesCancellationRefund =
+      currentStatus === 'cancelled' &&
+      ['pending', 'failed', 'refunded'].includes(String(booking.refund_status));
 
     if (currentStatus === 'pending_payment' && !isWithinHold) {
       await trx('bookings').where('id', bookingId).update({
@@ -172,10 +175,12 @@ export async function handlePaymentCallbackAtomic(
 
     // payload.status === 'succeeded'
     if (currentStatus !== 'pending_payment') {
-      await trx('bookings').where('id', bookingId).update({
-        refund_status: 'required',
-        updated_at: serverNow,
-      });
+      if (!preservesCancellationRefund) {
+        await trx('bookings').where('id', bookingId).update({
+          refund_status: 'required',
+          updated_at: serverNow,
+        });
+      }
       await trx('booking_payment_events').insert({
         booking_id: bookingId,
         booking_code: bookingCode,
@@ -197,7 +202,9 @@ export async function handlePaymentCallbackAtomic(
           payload: JSON.stringify({
             bookingCode,
             refundAmountVnd: payload.amountVnd,
-            refundStatus: 'required',
+            refundStatus: preservesCancellationRefund
+              ? String(booking.refund_status)
+              : 'required',
           }),
           status: 'pending',
         })
@@ -214,10 +221,12 @@ export async function handlePaymentCallbackAtomic(
     }
 
     if (payload.amountVnd !== Number(booking.total_vnd)) {
-      await trx('bookings').where('id', bookingId).update({
-        refund_status: 'required',
-        updated_at: serverNow,
-      });
+      if (!preservesCancellationRefund) {
+        await trx('bookings').where('id', bookingId).update({
+          refund_status: 'required',
+          updated_at: serverNow,
+        });
+      }
       await trx('booking_payment_events').insert({
         booking_id: bookingId,
         booking_code: bookingCode,
@@ -239,7 +248,9 @@ export async function handlePaymentCallbackAtomic(
           payload: JSON.stringify({
             bookingCode,
             refundAmountVnd: payload.amountVnd,
-            refundStatus: 'required',
+            refundStatus: preservesCancellationRefund
+              ? String(booking.refund_status)
+              : 'required',
           }),
           status: 'pending',
         })
@@ -255,7 +266,7 @@ export async function handlePaymentCallbackAtomic(
       };
     }
 
-    // Succeeded within hold window & exact amount match -> confirm + issue 1 ticket (Q4)
+    // Succeeded within hold window & exact amount match -> issue one ticket per admission.
     await trx('bookings').where('id', bookingId).update({
       status: 'confirmed',
       confirmed_at: serverNow,
@@ -263,23 +274,26 @@ export async function handlePaymentCallbackAtomic(
       updated_at: serverNow,
     });
 
-    const ticketCode = generateTicketCode();
-    const qrPayload = JSON.stringify({
-      v: 1,
-      ticketCode,
-      bookingCode,
-    });
-
-    await trx('tickets')
-      .insert({
-        booking_id: bookingId,
-        ticket_code: ticketCode,
-        qr_payload: qrPayload,
-        status: 'valid',
-        issued_at: serverNow,
-      })
-      .onConflict('booking_id')
-      .ignore();
+    const bookingSeats = await trx('booking_seats')
+      .where({ booking_id: bookingId })
+      .orderBy('seat_code', 'asc')
+      .select('id', 'seat_code', 'seat_count');
+    const ticketRows = bookingSeats.flatMap((seat) =>
+      Array.from({ length: Number(seat.seat_count) }, () => {
+        const ticketCode = generateTicketCode();
+        return {
+          booking_id: bookingId,
+          booking_seat_id: seat.id,
+          ticket_code: ticketCode,
+          qr_payload: JSON.stringify({ v: 1, ticketCode, bookingCode }),
+          status: 'valid',
+          issued_at: serverNow,
+        };
+      }),
+    );
+    if (ticketRows.length === 0)
+      throw new Error('Confirmed booking has no seats');
+    await trx('tickets').insert(ticketRows);
 
     await trx('booking_status_history').insert({
       booking_id: bookingId,
@@ -303,10 +317,7 @@ export async function handlePaymentCallbackAtomic(
       received_at: serverNow,
     });
 
-    const seatRows = await trx('booking_seats')
-      .where({ booking_id: bookingId })
-      .orderBy('seat_code', 'asc')
-      .select('seat_code');
+    const seatRows = bookingSeats;
     const comboRows = await trx('booking_combos')
       .where({ booking_id: bookingId })
       .select('combo_name', 'quantity');
@@ -315,7 +326,7 @@ export async function handlePaymentCallbackAtomic(
       : serverNow.toISOString();
     await trx('core_notification_outbox')
       .insert({
-        idempotency_key: `booking_ticket:${bookingId}`,
+        idempotency_key: `booking_ticket:v2:${bookingId}`,
         template_key: 'booking_ticket',
         recipient_email: String(booking.customer_email),
         reference_type: 'booking',
@@ -332,7 +343,15 @@ export async function handlePaymentCallbackAtomic(
             quantity: Number(c.quantity),
           })),
           totalVnd: Number(booking.total_vnd),
-          qrContent: qrPayload,
+          qrContent: ticketRows[0]!.qr_payload,
+          tickets: ticketRows.map((ticket) => ({
+            ticketCode: ticket.ticket_code,
+            seatCode: String(
+              bookingSeats.find((seat) => seat.id === ticket.booking_seat_id)
+                ?.seat_code ?? '',
+            ),
+            qrContent: ticket.qr_payload,
+          })),
         }),
         status: 'pending',
       })

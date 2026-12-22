@@ -188,12 +188,12 @@ export function createAppWithLifecycle({
     resolvedPaymentServiceClient,
     paymentCallbackSecret ?? env.PAYMENT_CALLBACK_SECRET,
     seatEventBus,
+    database,
   );
   app.use(
     '/api/v1',
     createBookingsRouter(bookingsService, {
       lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
-      seatEventBus,
     }),
   );
 

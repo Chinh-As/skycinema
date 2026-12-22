@@ -1,5 +1,4 @@
 import { EventEmitter } from 'node:events';
-import type { Request, Response } from 'express';
 import type { Knex } from 'knex';
 import { createClient, type RedisClientType } from 'redis';
 
@@ -13,7 +12,6 @@ export interface SeatDeltaEvent {
 }
 
 const SEAT_EVENTS_CHANNEL = 'seat_events';
-const HEARTBEAT_INTERVAL_MS = 25_000;
 
 export class SeatEventBus {
   private readonly emitter = new EventEmitter();
@@ -139,54 +137,4 @@ export class SeatEventBus {
       this.emitter.off(showtimeId, listener);
     };
   }
-}
-
-export function createSeatStreamHandler(bus: SeatEventBus) {
-  return (req: Request, res: Response) => {
-    const showtimeId = String(req.params.showtimeId ?? '').trim();
-    if (!showtimeId) {
-      res.status(400).json({
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Mã suất chiếu không hợp lệ.',
-        },
-        requestId: String(req.id),
-      });
-      return;
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders?.();
-
-    const writeEvent = (eventName: string, data: unknown) => {
-      res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
-    };
-
-    writeEvent('heartbeat', {
-      showtimeId,
-      serverNowIso: new Date().toISOString(),
-    });
-
-    const unsubscribe = bus.subscribe(showtimeId, (delta) => {
-      writeEvent('seat_delta', delta);
-    });
-
-    const heartbeat = setInterval(() => {
-      writeEvent('heartbeat', {
-        showtimeId,
-        serverNowIso: new Date().toISOString(),
-      });
-    }, HEARTBEAT_INTERVAL_MS);
-    heartbeat.unref?.();
-
-    const cleanup = () => {
-      clearInterval(heartbeat);
-      unsubscribe();
-    };
-    req.on('close', cleanup);
-    res.on('close', cleanup);
-  };
 }

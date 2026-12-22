@@ -35,6 +35,8 @@ export interface CreateHoldResult {
   expiresAt: Date;
   serverNow: Date;
   subtotalVnd: number;
+  /** Seats freed by replacing the actor's previous active hold. */
+  releasedSeatIds?: string[];
 }
 
 export interface ReleaseHoldResult {
@@ -129,6 +131,9 @@ export interface BookingDetailRecord {
     lineTotalVnd: number;
   }>;
   ticket: BookingTicketDto | null;
+  tickets?: Array<BookingTicketDto & { seatCode: string }>;
+  refundStatus?: 'none' | 'required' | 'pending' | 'failed' | 'refunded';
+  refundAmountVnd?: number;
   statusHistory: Array<{
     fromStatus: BookingStatusDto | null;
     toStatus: BookingStatusDto;
@@ -137,6 +142,30 @@ export interface BookingDetailRecord {
       'user' | 'guest' | 'staff' | 'admin' | 'system' | 'payment_callback';
     createdAtIso: string;
   }>;
+}
+
+export interface AudienceTicketRecord {
+  ticketCode: string;
+  bookingCode: string;
+  customerName: string;
+  seatCodes: string[];
+  ticketStatus: 'valid' | 'used' | 'voided';
+  checkInStatus: 'not_checked_in' | 'checked_in';
+  checkedInAtIso: string | null;
+}
+
+export interface TicketValidationRecord {
+  valid: boolean;
+  reasonCode: string | null;
+  ticket: AudienceTicketRecord | null;
+}
+
+export interface ConfirmedCheckInRecord {
+  ticketCode: string;
+  bookingCode: string;
+  seatCodes: string[];
+  checkInStatus: 'checked_in';
+  checkedInAtIso: string;
 }
 
 export interface BookingsRepository {

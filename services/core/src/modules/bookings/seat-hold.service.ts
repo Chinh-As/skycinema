@@ -78,6 +78,7 @@ export class SeatHoldService {
     showtimeId: string,
     rawSeatIds: readonly string[],
     actor: BookingActor,
+    expectedTicketCount?: number,
   ): Promise<CreateSeatHoldResponse['data']> {
     const provided = await this.layoutProvider.getShowtimeLayout(showtimeId);
     if (!provided) {
@@ -143,6 +144,17 @@ export class SeatHoldService {
       (sum, seat) => sum + seat.seatCount,
       0,
     );
+    if (
+      expectedTicketCount !== undefined &&
+      expectedTicketCount !== totalUnits
+    ) {
+      throw new BookingsError(
+        400,
+        'SEAT_COUNT_MISMATCH',
+        `Số chỗ đã chọn (${totalUnits}) chưa khớp số vé đã chọn (${expectedTicketCount}).`,
+        { expectedTicketCount, actualTicketCount: totalUnits },
+      );
+    }
     if (totalUnits > MAX_SEAT_UNITS) {
       throw new BookingsError(
         400,
@@ -160,10 +172,16 @@ export class SeatHoldService {
 
     await this.seatEventBus?.publish({
       showtimeId,
-      changedSeats: hold.seatIds.map((seatId) => ({
-        seatId,
-        status: 'held_by_other' as const,
-      })),
+      changedSeats: [
+        ...(hold.releasedSeatIds ?? []).map((seatId) => ({
+          seatId,
+          status: 'available' as const,
+        })),
+        ...hold.seatIds.map((seatId) => ({
+          seatId,
+          status: 'held_by_other' as const,
+        })),
+      ],
       serverNowIso: hold.serverNow.toISOString(),
     });
 
