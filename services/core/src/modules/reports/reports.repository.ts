@@ -105,11 +105,19 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
         capBindings.push(filter.cinemaIds);
       }
       const capRes = await knex.raw<{
-        rows: Array<{ total_capacity: string }>;
+        rows: Array<{ total_capacity: string; occupied_seats: string }>;
       }>(
         `
-        SELECT COALESCE(SUM(rs.capacity_at_sale)::bigint, 0)::text AS total_capacity
+        SELECT COALESCE(SUM(rs.capacity_at_sale), 0)::text AS total_capacity,
+               COALESCE(SUM(occupied.seat_units), 0)::text AS occupied_seats
         FROM cinema_report_showtimes rs
+        -- Aggregate per screening so each capacity contributes exactly once.
+        CROSS JOIN LATERAL (
+          SELECT SUM(bs.seat_count) AS seat_units
+          FROM bookings b
+          JOIN booking_seats bs ON bs.booking_id = b.id AND bs.is_active
+          WHERE b.showtime_id = rs.showtime_id::text AND b.status = 'confirmed'
+        ) occupied
         WHERE rs.capacity_at_sale IS NOT NULL
           AND rs.status IN ('on_sale', 'started', 'completed')
           AND rs.starts_at >= (?::date::timestamp AT TIME ZONE '${REPORT_TZ}')
@@ -126,9 +134,13 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
       const comboBookingsCount = Number(k?.combo_bookings_count ?? 0);
       const ticketsSold = Number(k?.tickets_sold ?? 0);
       const totalCapacity = Number(capRes.rows[0]?.total_capacity ?? 0);
+      const occupiedSeats = Number(capRes.rows[0]?.occupied_seats ?? 0);
       const occupancyRatePct =
         totalCapacity > 0
-          ? Math.min(100, Math.round((ticketsSold / totalCapacity) * 1000) / 10)
+          ? Math.min(
+              100,
+              Math.round((occupiedSeats / totalCapacity) * 1000) / 10,
+            )
           : 0;
       const comboAttachRatePct =
         bookingsCount > 0

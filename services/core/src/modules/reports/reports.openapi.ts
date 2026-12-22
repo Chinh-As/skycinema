@@ -16,6 +16,8 @@ export function registerReportsOpenApi(registry: OpenAPIRegistry): void {
     tags: ['Reports'],
     summary: 'Tổng hợp KPI doanh thu, lấp đầy và combo theo phạm vi rạp',
     security: [{ bearerAuth: [] }],
+    description:
+      'Doanh thu và số vé bán tính theo ngày xác nhận thanh toán. Tỷ lệ lấp đầy tính theo ngày bắt đầu suất chiếu, dựa trên số chỗ còn hiệu lực của đơn đã xác nhận và sức chứa lúc mở bán. Các ngày tính theo giờ Việt Nam.',
     request: { query: reportsSummaryQuerySchema },
     responses: {
       200: {

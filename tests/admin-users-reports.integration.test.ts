@@ -250,6 +250,7 @@ describe.skipIf(!pgUrl && !requirePg)(
       expect(parsed.data.kpis.revenueVnd).toBe(229_000);
       expect(parsed.data.kpis.comboRevenueVnd).toBe(79_000);
       expect(parsed.data.kpis.ticketsSold).toBe(2);
+      expect(parsed.data.kpis.occupancyRatePct).toBe(100);
       expect(parsed.data.kpis.comboAttachRatePct).toBe(100);
 
       const csvRes = await request(app)
@@ -261,6 +262,62 @@ describe.skipIf(!pgUrl && !requirePg)(
       expect(csvRes.headers['content-type']).toContain('text/csv');
       expect(csvRes.text.startsWith('\uFEFF')).toBe(true);
       expect(csvRes.text).toContain('229000');
+    });
+
+    it('counts occupancy on the screening date and sales on the confirmation date', async () => {
+      const token = (
+        await signAccessToken({ userId: adminId, role: 'admin', cinemaIds: [] })
+      ).accessToken;
+      async function kpis(day: string) {
+        const response = await request(app)
+          .get('/api/v1/admin/reports/summary')
+          .query({ from: day, to: day, cinemaId: cinemaA })
+          .set('Authorization', 'Bearer ' + token)
+          .expect(200);
+        return reportsSummaryResponseSchema.parse(response.body).data.kpis;
+      }
+
+      const emptyShowtime = randomUUID();
+      await db('showtimes').insert({
+        id: emptyShowtime,
+        room_id: roomA,
+        movie_id: movieId,
+        starts_at: new Date('2026-12-19T12:00:00Z'),
+        ends_at: new Date('2026-12-19T13:50:00Z'),
+        format: '2D',
+        status: 'on_sale',
+      });
+      try {
+        await db('bookings')
+          .where({ id: bookingId })
+          .update({
+            confirmed_at: new Date('2026-12-19T10:02:00Z'),
+          });
+        expect(await kpis('2026-12-19')).toMatchObject({
+          revenueVnd: 229_000,
+          ticketsSold: 2,
+          occupancyRatePct: 0,
+        });
+        expect(await kpis('2026-12-20')).toMatchObject({
+          revenueVnd: 0,
+          ticketsSold: 0,
+          occupancyRatePct: 100,
+        });
+        await db('booking_seats')
+          .where({ booking_id: bookingId })
+          .update({ is_active: false });
+        expect((await kpis('2026-12-20')).occupancyRatePct).toBe(0);
+      } finally {
+        await db('booking_seats')
+          .where({ booking_id: bookingId })
+          .update({ is_active: true });
+        await db('bookings')
+          .where({ id: bookingId })
+          .update({
+            confirmed_at: new Date('2026-12-20T10:02:00Z'),
+          });
+        await db('showtimes').where({ id: emptyShowtime }).del();
+      }
     });
 
     it('revokes report and CSV access immediately for stale manager JWTs', async () => {
