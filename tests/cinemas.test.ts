@@ -1076,7 +1076,50 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       }
     });
 
-    it('runs an elapsed screening once, keeps capacity and releases its unsold room', async () => {
+    it('rejects overlapping running states and prevents finishing early', async () => {
+      const room = await createRoom(demoCinemaId, 'RUNNING');
+      await api(
+        'put',
+        root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats',
+        adminToken,
+      )
+        .send({ version: 0, seats: [{ row: 'A', col: 1, type: 'standard' }] })
+        .expect(200);
+      const now = Date.now();
+      const [previous, current] = await database('showtimes')
+        .insert(
+          [-120, -10].map((offset) => ({
+            movie_id: movieId,
+            room_id: room.id,
+            format: '2D',
+            status: 'on_sale',
+            starts_at: new Date(now + offset * 60000),
+            ends_at: new Date(now + (offset + 98) * 60000),
+          })),
+        )
+        .returning('id');
+      await database('showtimes')
+        .where({ id: previous.id })
+        .update({ status: 'started' });
+      const url = path + '/' + current.id;
+      const busy = await api('patch', url)
+        .send({ status: 'started' })
+        .expect(409);
+      expect(busy.body.error.code).toBe('ROOM_IN_USE');
+      await api('patch', path + '/' + previous.id)
+        .send({ status: 'completed' })
+        .expect(200);
+      const results = await Promise.all(
+        [1, 2].map(() => api('patch', url).send({ status: 'started' })),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const early = await api('patch', url)
+        .send({ status: 'completed' })
+        .expect(409);
+      expect(early.body.error.code).toBe('TOO_EARLY');
+    });
+
+    it('confirms a missed screening after its end without starting it or changing capacity', async () => {
       const room = await createRoom(demoCinemaId, 'LIFECYCLE');
       const seatUrl =
         root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
@@ -1095,10 +1138,11 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         .returning('id');
       const url = path + '/' + screening.id;
       await api('patch', url, other).send({ status: 'started' }).expect(404);
-      const results = await Promise.all(
-        [1, 2].map(() => api('patch', url).send({ status: 'started' })),
-      );
-      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const late = await api('patch', url)
+        .send({ status: 'started' })
+        .expect(409);
+      expect(late.body.error.code).toBe('SHOWTIME_ENDED');
+      await api('patch', url, other).send({ status: 'completed' }).expect(404);
       expect((await api('get', seatUrl)).body.data.locked).toBe(true);
       await api('patch', url).send({ status: 'cancelled' }).expect(409);
       const end = await api('patch', url)
