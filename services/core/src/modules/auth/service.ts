@@ -4,6 +4,8 @@ import type {
   AuthUser,
   ChangePasswordRequest,
   LoginRequest,
+  OAuthAccount,
+  OAuthProvider,
   RegisterRequest,
   UpdateProfileRequest,
 } from '@skycinema/contracts';
@@ -15,10 +17,12 @@ import {
 import { signAccessToken } from './jwt';
 import {
   DuplicateEmailError,
+  OAuthAccountConflictError,
   toAuthUser,
   type AuthRepository,
 } from './repository';
 import { generateOpaqueToken, hashOpaqueToken } from './tokens';
+import type { GoogleIdentity, UserRecord } from './types';
 
 const BCRYPT_SALT_ROUNDS = 10;
 // Pre-computed valid bcrypt hash used to keep timing consistent when email is missing.
@@ -86,6 +90,37 @@ export function createAuthService(
   repo: AuthRepository,
   emailDispatcher: AuthEmailDispatcher,
 ) {
+  async function createSessionForUser(
+    user: UserRecord,
+    meta: SessionMetadata,
+  ): Promise<LoginSessionResult> {
+    await repo.updateLastLoginAt(user.id);
+    const tokenPayload = await signAccessToken({
+      userId: user.id,
+      role: user.role,
+      cinemaIds: user.cinemaIds,
+    });
+
+    const refreshToken = generateOpaqueToken();
+    const refreshTtlSeconds = env.REFRESH_TOKEN_TTL_SECONDS;
+    await repo.createRefreshToken({
+      userId: user.id,
+      familyId: randomUUID(),
+      tokenHash: hashOpaqueToken(refreshToken),
+      expiresAt: addSeconds(new Date(), refreshTtlSeconds),
+      userAgent: meta.userAgent,
+      ipAddress: meta.ipAddress,
+    });
+
+    return {
+      accessToken: tokenPayload.accessToken,
+      expiresInSeconds: tokenPayload.expiresInSeconds,
+      user: toAuthUser(user),
+      refreshToken,
+      refreshTtlSeconds,
+    };
+  }
+
   async function issueEmailVerification(user: {
     id: string;
     email: string;
@@ -275,31 +310,7 @@ export function createAuthService(
         );
       }
 
-      await repo.updateLastLoginAt(user.id);
-      const tokenPayload = await signAccessToken({
-        userId: user.id,
-        role: user.role,
-        cinemaIds: user.cinemaIds,
-      });
-
-      const refreshToken = generateOpaqueToken();
-      const refreshTtlSeconds = env.REFRESH_TOKEN_TTL_SECONDS;
-      await repo.createRefreshToken({
-        userId: user.id,
-        familyId: randomUUID(),
-        tokenHash: hashOpaqueToken(refreshToken),
-        expiresAt: addSeconds(new Date(), refreshTtlSeconds),
-        userAgent: meta.userAgent,
-        ipAddress: meta.ipAddress,
-      });
-
-      return {
-        accessToken: tokenPayload.accessToken,
-        expiresInSeconds: tokenPayload.expiresInSeconds,
-        user: toAuthUser(user),
-        refreshToken,
-        refreshTtlSeconds,
-      };
+      return createSessionForUser(user, meta);
     },
 
     async refresh(
@@ -649,6 +660,226 @@ export function createAuthService(
       return {
         message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.',
       };
+    },
+
+    async handleGoogleLogin(
+      identity: GoogleIdentity,
+      meta: SessionMetadata,
+    ): Promise<LoginSessionResult> {
+      if (!identity.emailVerified) {
+        throw new AuthHttpError(
+          403,
+          'GOOGLE_EMAIL_NOT_VERIFIED',
+          'Email Google chưa được xác minh',
+        );
+      }
+
+      const normalizedEmail = identity.email.trim().toLowerCase();
+      const existingOAuth = await repo.findOAuthAccount('google', identity.sub);
+
+      if (existingOAuth) {
+        const linkedUser = await repo.findById(existingOAuth.userId);
+        if (!linkedUser) {
+          throw new AuthHttpError(
+            401,
+            'UNAUTHORIZED',
+            'Tài khoản liên kết không tồn tại',
+          );
+        }
+        if (linkedUser.status === 'locked') {
+          throw new AuthHttpError(
+            403,
+            'ACCOUNT_LOCKED',
+            'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+          );
+        }
+        return createSessionForUser(linkedUser, meta);
+      }
+
+      const existingByEmail = await repo.findByEmail(normalizedEmail);
+      if (existingByEmail) {
+        if (existingByEmail.status === 'locked') {
+          throw new AuthHttpError(
+            403,
+            'ACCOUNT_LOCKED',
+            'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+          );
+        }
+        if (
+          existingByEmail.status !== 'active' ||
+          !existingByEmail.emailVerifiedAt
+        ) {
+          throw new AuthHttpError(
+            403,
+            'OAUTH_EMAIL_UNVERIFIED_CONFLICT',
+            'Email này đã đăng ký nhưng chưa xác thực. Vui lòng xác thực email trước khi đăng nhập bằng Google.',
+          );
+        }
+
+        throw new AuthHttpError(
+          409,
+          'OAUTH_LINK_REQUIRED',
+          'Email này đã được đăng ký tài khoản SkyCinema. Vui lòng đăng nhập bằng tài khoản hiện có rồi liên kết Google trong trang Hồ sơ cá nhân.',
+        );
+      }
+
+      try {
+        const created = await repo.createOAuthUserAndLink({
+          email: normalizedEmail,
+          fullName: identity.name.trim().slice(0, 120) || 'Khách hàng',
+          provider: 'google',
+          providerUserId: identity.sub,
+          providerEmail: normalizedEmail,
+        });
+        return createSessionForUser(created, meta);
+      } catch (error) {
+        if (error instanceof DuplicateEmailError) {
+          throw new AuthHttpError(
+            409,
+            'EMAIL_ALREADY_EXISTS',
+            'Email đã được đăng ký. Vui lòng thử đăng nhập lại.',
+          );
+        }
+        throw error;
+      }
+    },
+
+    async linkGoogleAccount(
+      userId: string,
+      identity: GoogleIdentity,
+    ): Promise<OAuthAccount> {
+      if (!identity.emailVerified) {
+        throw new AuthHttpError(
+          403,
+          'GOOGLE_EMAIL_NOT_VERIFIED',
+          'Email Google chưa được xác minh',
+        );
+      }
+
+      const user = await repo.findById(userId);
+      if (!user) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+      if (user.status === 'locked') {
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+
+      const existingOAuth = await repo.findOAuthAccount('google', identity.sub);
+      if (existingOAuth) {
+        if (existingOAuth.userId === userId) {
+          return {
+            id: existingOAuth.id,
+            provider: existingOAuth.provider,
+            providerEmail: existingOAuth.providerEmail,
+            linkedAt: existingOAuth.linkedAt.toISOString(),
+          };
+        }
+        throw new AuthHttpError(
+          409,
+          'OAUTH_ACCOUNT_ALREADY_LINKED',
+          'Tài khoản Google này đã được liên kết với người dùng khác',
+        );
+      }
+
+      try {
+        const linked = await repo.linkOAuthAccount({
+          userId,
+          provider: 'google',
+          providerUserId: identity.sub,
+          providerEmail: identity.email.trim().toLowerCase(),
+        });
+        return {
+          id: linked.id,
+          provider: linked.provider,
+          providerEmail: linked.providerEmail,
+          linkedAt: linked.linkedAt.toISOString(),
+        };
+      } catch (error) {
+        if (error instanceof OAuthAccountConflictError) {
+          throw new AuthHttpError(
+            409,
+            'OAUTH_ACCOUNT_ALREADY_LINKED',
+            'Tài khoản SkyCinema đã liên kết với một tài khoản Google khác',
+          );
+        }
+        throw error;
+      }
+    },
+
+    async getOAuthAccounts(userId: string): Promise<{
+      accounts: OAuthAccount[];
+      hasPassword: boolean;
+    }> {
+      const user = await repo.findById(userId);
+      if (!user) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+      if (user.status === 'locked') {
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+      const rows = await repo.findOAuthAccountsByUserId(userId);
+      return {
+        accounts: rows.map((row) => ({
+          id: row.id,
+          provider: row.provider,
+          providerEmail: row.providerEmail,
+          linkedAt: row.linkedAt.toISOString(),
+        })),
+        hasPassword: Boolean(user.passwordHash),
+      };
+    },
+
+    async unlinkOAuthAccount(
+      userId: string,
+      provider: OAuthProvider,
+    ): Promise<{ message: string }> {
+      const user = await repo.findById(userId);
+      if (!user) {
+        throw new AuthHttpError(
+          401,
+          'UNAUTHORIZED',
+          'Phiên đăng nhập không hợp lệ',
+        );
+      }
+      if (user.status === 'locked') {
+        throw new AuthHttpError(
+          403,
+          'ACCOUNT_LOCKED',
+          'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.',
+        );
+      }
+      if (!user.passwordHash) {
+        throw new AuthHttpError(
+          400,
+          'CANNOT_UNLINK_LAST_LOGIN_METHOD',
+          'Tài khoản chưa có mật khẩu. Vui lòng dùng chức năng Quên mật khẩu để thiết lập mật khẩu trước khi hủy liên kết Google.',
+        );
+      }
+      const deleted = await repo.unlinkOAuthAccount(userId, provider);
+      if (!deleted) {
+        throw new AuthHttpError(
+          404,
+          'OAUTH_ACCOUNT_NOT_FOUND',
+          'Chưa liên kết tài khoản Google',
+        );
+      }
+      return { message: 'Đã hủy liên kết tài khoản Google' };
     },
   };
 }

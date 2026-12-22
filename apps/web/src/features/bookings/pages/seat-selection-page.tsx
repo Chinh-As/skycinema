@@ -522,7 +522,7 @@ export default function SeatSelectionPage() {
       <title>Chọn ghế · {data.movieTitle} · SkyCinema</title>
       <SkyBand title="Chọn ghế" />
 
-      <div className="page-container grid gap-6 py-6 pb-28 md:gap-8 md:py-8 lg:pb-12">
+      <div className="page-container grid grid-cols-1 gap-6 pt-6 pb-28 md:gap-8 md:pt-8 lg:pb-12">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Button
             asChild

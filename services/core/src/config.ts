@@ -91,6 +91,17 @@ const envSchema = z
     APP_BASE_URL: z.string().url().default('http://localhost:5173'),
     NOTIFICATION_API_URL: optionalNonEmptyUrl,
     NOTIFICATION_SERVICE_TOKEN: optionalSecret('NOTIFICATION_SERVICE_TOKEN'),
+    GOOGLE_CLIENT_ID: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v ? v : undefined)),
+    GOOGLE_CLIENT_SECRET: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v ? v : undefined)),
+    GOOGLE_REDIRECT_URI: optionalNonEmptyUrl,
   })
   .superRefine((val, ctx) => {
     if (val.DB_POOL_MAX < val.DB_POOL_MIN) {

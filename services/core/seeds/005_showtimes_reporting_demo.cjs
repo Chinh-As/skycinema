@@ -37,6 +37,18 @@ exports.seed = async function (knex) {
       (showtime) => !existingIds.has(showtime.id),
     );
     if (missing.length === 0) return;
+    const room = await trx('rooms as r')
+      .join('cinemas as c', 'r.cinema_id', 'c.id')
+      .where({ 'r.id': roomId, 'r.is_active': true, 'c.is_active': true })
+      .forUpdate('r')
+      .first('r.id');
+    if (
+      !room ||
+      !(await trx('seats')
+        .where({ room_id: roomId, is_available: true })
+        .first('id'))
+    )
+      return;
 
     const movies = await trx('movies')
       .whereIn(

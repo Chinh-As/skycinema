@@ -11,10 +11,12 @@ import {
   createAdminUsersRouter,
   createAuthEmailDispatcher,
   createAuthRouter,
+  createGoogleOAuthProvider,
   createKnexAuthRepository,
   createUsersRouter,
   type AuthEmailDispatcher,
   type AuthRepository,
+  type GoogleOAuthProvider,
 } from './modules/auth';
 import { createKnexReportsRepository } from './modules/reports/reports.repository';
 import { createReportsRouter } from './modules/reports/reports.router';
@@ -53,6 +55,7 @@ export interface CreateAppOptions {
   database?: Knex;
   authRepository?: AuthRepository;
   authEmailDispatcher?: AuthEmailDispatcher;
+  googleOAuthProvider?: GoogleOAuthProvider;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
   comboCatalogProvider?: ComboCatalogProvider;
@@ -66,6 +69,7 @@ export function createAppWithLifecycle({
   database = db,
   authRepository,
   authEmailDispatcher,
+  googleOAuthProvider,
   bookingsRepository,
   seatLayoutProvider,
   comboCatalogProvider,
@@ -135,13 +139,23 @@ export function createAppWithLifecycle({
   const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
   const resolvedEmailDispatcher =
     authEmailDispatcher ?? createAuthEmailDispatcher();
+  const resolvedGoogleOAuth =
+    googleOAuthProvider ?? createGoogleOAuthProvider();
   app.use(
     '/api/v1/auth',
-    createAuthRouter(resolvedAuthRepo, resolvedEmailDispatcher),
+    createAuthRouter(
+      resolvedAuthRepo,
+      resolvedEmailDispatcher,
+      resolvedGoogleOAuth,
+    ),
   );
   app.use(
     '/api/v1/users',
-    createUsersRouter(resolvedAuthRepo, resolvedEmailDispatcher),
+    createUsersRouter(
+      resolvedAuthRepo,
+      resolvedEmailDispatcher,
+      resolvedGoogleOAuth,
+    ),
   );
   app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
   app.use(

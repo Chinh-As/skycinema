@@ -50,6 +50,22 @@ export type ActionTokenRecord = {
   createdAt: Date;
 };
 
+export type OAuthAccountRecord = {
+  id: string;
+  userId: string;
+  provider: 'google';
+  providerUserId: string;
+  providerEmail: string;
+  linkedAt: Date;
+};
+
+export type GoogleIdentity = {
+  sub: string;
+  email: string;
+  emailVerified: boolean;
+  name: string;
+};
+
 declare module 'express-serve-static-core' {
   interface Request {
     auth?: AuthenticatedUser;

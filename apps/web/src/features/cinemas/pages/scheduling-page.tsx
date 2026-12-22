@@ -27,13 +27,60 @@ const statuses = {
   completed: 'Đã kết thúc',
   cancelled: 'Đã hủy',
 };
-const next: Partial<
-  Record<ScheduleItem['status'], [ScheduleItem['status'], string]>
-> = {
-  draft: ['on_sale', 'Mở bán'],
-  on_sale: ['started', 'Bắt đầu chiếu'],
-  started: ['completed', 'Kết thúc suất'],
+type Timing = { serverNowIso: string; salesCutoffMs: number };
+type Transition = {
+  status: ScheduleItem['status'];
+  label: string;
+  disabledReason?: string;
+  refreshAt?: number;
 };
+
+function nextTransition(
+  item: ScheduleItem,
+  timing: Timing,
+): Transition | undefined {
+  const now = Date.parse(timing.serverNowIso);
+  const start = Date.parse(item.startsAtIso);
+  const end = Date.parse(item.endsAtIso);
+  const cutoff = start - timing.salesCutoffMs;
+  switch (item.status) {
+    case 'draft':
+      return {
+        status: 'on_sale',
+        label: 'Mở bán',
+        disabledReason: now >= cutoff ? 'Đã qua hạn mở bán' : undefined,
+        refreshAt: cutoff,
+      };
+    case 'on_sale':
+      if (now >= end)
+        return { status: 'completed', label: 'Xác nhận đã chiếu' };
+      return {
+        status: 'started',
+        label: 'Bắt đầu chiếu',
+        disabledReason:
+          now < start
+            ? 'Có thể bắt đầu lúc ' +
+              formatTime(start) +
+              ' ngày ' +
+              formatDate(start)
+            : undefined,
+        refreshAt: now < cutoff ? cutoff : now < start ? start : end,
+      };
+    case 'started':
+      return {
+        status: 'completed',
+        label: 'Kết thúc suất',
+        disabledReason:
+          now < end
+            ? 'Có thể kết thúc lúc ' +
+              formatTime(end) +
+              ' ngày ' +
+              formatDate(end)
+            : undefined,
+        refreshAt: end,
+      };
+  }
+}
 const card =
   'flex min-w-0 flex-wrap items-center gap-4 rounded-panel border border-border bg-card p-4 shadow-panel md:p-5';
 
@@ -100,6 +147,23 @@ function Management({
     queryKey: [...queryKey, combos ? 'combos' : 'schedule', params.toString()],
     queryFn: async () =>
       combos ? schedule.combos(params) : schedule.list(params),
+    // Refresh at the next action boundary using server time, even on a skewed device clock.
+    refetchInterval: ({ state }) => {
+      const result = state.data;
+      if (!result || !('serverNowIso' in result) || state.error) return false;
+      const now = Date.parse(result.serverNowIso);
+      const times = result.data
+        .map((item) => nextTransition(item, result)?.refreshAt)
+        .filter((time): time is number => time !== undefined && time > now);
+      if (!times.length) return false;
+      return Math.min(
+        86400000,
+        Math.max(
+          500,
+          Math.min(...times) - now - (Date.now() - state.dataUpdatedAt) + 100,
+        ),
+      );
+    },
     enabled: !!cinemaId,
     retry: false,
   });
@@ -171,7 +235,7 @@ function Management({
             </label>
             <Button
               variant="link"
-              className="self-end"
+              className="min-h-11 self-end"
               onClick={() => updateFilters({ date: '', status: '' })}
             >
               Xóa lọc
@@ -250,7 +314,10 @@ function Management({
                     </Button>
                   </article>
                 );
-              const transition = next[item.status];
+              const transition =
+                listing.data && 'serverNowIso' in listing.data
+                  ? nextTransition(item, listing.data)
+                  : undefined;
               const draft = item.status === 'draft';
               return (
                 <article className={card} key={item.id}>
@@ -283,7 +350,7 @@ function Management({
                     <h2 className="mt-1 font-semibold">{item.movieTitle}</h2>
                     <p className="text-sm text-muted-foreground">
                       <Link
-                        className="underline underline-offset-4 hover:text-primary"
+                        className="inline-flex min-h-11 min-w-11 max-w-full items-center align-middle underline underline-offset-4 hover:text-primary"
                         aria-label={'Sơ đồ ghế ' + item.roomName}
                         to={
                           '/admin/rooms/' +
@@ -341,22 +408,39 @@ function Management({
                         </Button>
                       )}
                     {!pricing && transition && (
-                      <Button
-                        onClick={() =>
-                          open({
-                            kind: 'transition',
-                            item,
-                            status: transition[0],
-                            label: transition[1],
-                          })
-                        }
-                      >
-                        {transition[1]}
-                      </Button>
+                      <div className="grid max-w-48 gap-1">
+                        <Button
+                          disabled={!!transition.disabledReason}
+                          aria-describedby={
+                            transition.disabledReason
+                              ? 'when-' + item.id
+                              : undefined
+                          }
+                          onClick={() =>
+                            open({
+                              kind: 'transition',
+                              item,
+                              status: transition.status,
+                              label: transition.label,
+                            })
+                          }
+                        >
+                          {transition.label}
+                        </Button>
+                        {transition.disabledReason && (
+                          <span
+                            id={'when-' + item.id}
+                            className="text-center text-xs text-muted-foreground"
+                          >
+                            {transition.disabledReason}
+                          </span>
+                        )}
+                      </div>
                     )}
                     {!pricing && draft && (
                       <Button
                         variant="link"
+                        className="min-h-11"
                         onClick={() =>
                           open({
                             kind: 'transition',

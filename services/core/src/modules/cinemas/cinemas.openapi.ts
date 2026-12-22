@@ -1,5 +1,6 @@
 import {
   adminScheduleQuerySchema,
+  adminScheduleListSchema,
   scheduleQuerySchema,
   priceSheetSchema,
   scheduleIdSchema,
@@ -62,7 +63,7 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       '/admin/showtimes',
       'Lịch chiếu trong phạm vi quản lý',
       adminScheduleQuerySchema,
-      scheduleListSchema,
+      adminScheduleListSchema,
     ],
     [
       '/admin/showtimes/films',
@@ -149,9 +150,9 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       summary,
       description:
         path === '/showtimes'
-          ? 'Admin hoặc quản lý rạp được gán gửi startsAtIso kèm múi giờ. Core tính endsAtIso từ thời lượng phim. Cho phép suất kế tiếp bắt đầu đúng giờ kết thúc suất trước.'
+          ? 'Admin hoặc quản lý rạp được gán gửi startsAtIso kèm múi giờ. Ngày chiếu tại Việt Nam phải từ ngày khởi chiếu. Core tính endsAtIso từ thời lượng phim. Cho phép suất kế tiếp bắt đầu đúng giờ kết thúc suất trước.'
           : path === '/showtimes/{id}'
-            ? 'Sửa lịch khi còn ở trạng thái draft. Gửi riêng status để chuyển trạng thái. Mở bán cần sơ đồ ghế, giá cho từng loại ghế và còn hơn 15 phút trước giờ chiếu. Khi đã mở bán, lịch và giá được cố định.'
+            ? 'Sửa lịch khi còn ở trạng thái draft. Gửi riêng status để chuyển trạng thái. Mở bán cần ghế khả dụng, đủ giá, ngày chiếu hợp lệ và còn hơn 15 phút trước giờ chiếu. Chỉ bắt đầu từ startsAtIso đến trước endsAtIso khi phòng chưa chiếu suất khác. Từ endsAtIso có thể kết thúc hoặc xác nhận đã chiếu nếu bỏ lỡ thao tác bắt đầu.'
             : undefined,
       security: [{ cinemasBearer: [] }],
       request: {
@@ -190,6 +191,8 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       method: 'put',
       path: `${room}/seats`,
       summary: 'Lưu sơ đồ ghế theo phiên bản (admin)',
+      description:
+        'Gửi toàn bộ sơ đồ khi phòng chưa khóa. Đặt isAvailable = false để bảo trì ghế hoặc true để khôi phục. Khi bỏ qua trường này, vị trí cũ giữ trạng thái hiện tại, ghế mới mặc định được bán.',
       request: {
         ...inRoom,
         body: {
@@ -304,6 +307,8 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       method: 'get',
       path: `${room}/seats`,
       summary: 'Sơ đồ ghế vật lý của phòng',
+      description:
+        'capacity tính tất cả chỗ trong phòng. sellableCapacity loại chỗ bảo trì. Một ghế đôi tính hai chỗ.',
       request: inRoom,
       responses: {
         200: json('Sơ đồ ghế', cinemaRoomSeatsResponseSchema),
@@ -332,7 +337,7 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
     tags: ['Cinemas'],
     summary: 'Sơ đồ ghế và giá của suất đang mở bán',
     description:
-      'Sơ đồ tĩnh kèm giá VND theo suất. Giá ghế đôi tính cho cả cặp. Dùng GET /api/v1/showtimes/{showtimeId}/seats để xem trạng thái giữ và đặt ghế.',
+      'Giá VND của ghế đôi tính cho cả cặp. Ghế có isAvailable = false vẫn hiện trên sơ đồ với trạng thái unavailable trong GET /api/v1/showtimes/{showtimeId}/seats. Dùng API này để kiểm tra thêm trạng thái giữ và đặt ghế.',
     request: { params: cinemaShowtimeLayoutParamsSchema },
     responses: {
       200: json('Sơ đồ ghế theo suất', cinemaShowtimeLayoutResponseSchema),

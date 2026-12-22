@@ -20,6 +20,7 @@ import {
 } from '../../apps/web/src/features/auth/components/route-guards';
 import AdminUsersPage from '../../apps/web/src/features/auth/pages/admin-users-page';
 import ForgotPasswordPage from '../../apps/web/src/features/auth/pages/forgot-password-page';
+import LoginPage from '../../apps/web/src/features/auth/pages/login-page';
 import ProfilePage from '../../apps/web/src/features/auth/pages/profile-page';
 import ResetPasswordPage from '../../apps/web/src/features/auth/pages/reset-password-page';
 
@@ -345,6 +346,30 @@ describe('Auth Pages & Route Guards (Milestone 3)', () => {
             },
           });
         }
+        if (url.endsWith('/users/me/oauth-accounts')) {
+          return jsonResponse({
+            data: {
+              accounts: [
+                {
+                  id: '00000000-0000-4000-8000-000000000777',
+                  provider: 'google',
+                  providerEmail: 'customer.gmail@gmail.com',
+                  linkedAt: '2026-12-21T00:00:00.000Z',
+                },
+              ],
+              hasPassword: true,
+              googleEnabled: true,
+            },
+          });
+        }
+        if (
+          url.endsWith('/users/me/oauth-accounts/google') &&
+          init?.method === 'DELETE'
+        ) {
+          return jsonResponse({
+            data: { message: 'Đã hủy liên kết tài khoản Google' },
+          });
+        }
         if (url.endsWith('/users/me') && init?.method === 'PATCH') {
           const body = JSON.parse(String(init.body)) as {
             fullName: string;
@@ -387,6 +412,56 @@ describe('Auth Pages & Route Guards (Milestone 3)', () => {
     expect(
       await screen.findByRole('heading', { name: 'Nguyễn Văn Đã Sửa' }),
     ).toBeTruthy();
+    expect(await screen.findByText('customer.gmail@gmail.com')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Hủy liên kết Google' }),
+    ).toBeTruthy();
+  });
+
+  it('enables Google login link when provider is enabled and displays oauthError banner', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/auth/refresh')) {
+          return jsonResponse(
+            {
+              error: { code: 'UNAUTHORIZED', message: 'Guest' },
+              requestId: '1',
+            },
+            401,
+          );
+        }
+        if (url.endsWith('/auth/providers')) {
+          return jsonResponse({ data: { google: true } });
+        }
+        return jsonResponse({}, 404);
+      }),
+    );
+
+    renderWithProviders(
+      ['/login?oauthError=oauth_link_required&returnTo=%2Fprofile'],
+      createElement(
+        Routes,
+        null,
+        createElement(Route, {
+          path: '/login',
+          element: createElement(LoginPage),
+        }),
+      ),
+    );
+
+    expect(
+      await screen.findByText(
+        'Email này đã được đăng ký tài khoản SkyCinema. Vui lòng đăng nhập bằng tài khoản hiện có rồi liên kết Google trong trang Hồ sơ cá nhân.',
+      ),
+    ).toBeTruthy();
+    const googleLink = (await screen.findByRole('link', {
+      name: 'Đăng nhập với Google',
+    })) as HTMLAnchorElement;
+    expect(googleLink.getAttribute('href')).toContain(
+      '/auth/google?returnTo=%2Fprofile',
+    );
   });
 
   it('renders AdminUsersPage for admin/manager and supports create and lock dialogs', async () => {
