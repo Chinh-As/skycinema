@@ -196,6 +196,22 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await expect(
     page.getByText('Đã tạo suất nháp', { exact: false }),
   ).toBeVisible();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const control of [
+    page.getByRole('button', { name: 'Xóa lọc' }),
+    page.getByRole('button', { name: 'Hủy bản nháp' }),
+    page.getByRole('article').getByRole('link', { name: /^Sơ đồ ghế / }),
+  ]) {
+    await expect(control).toBeVisible();
+    const box = await control.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+  if (viewport) await page.setViewportSize(viewport);
   await page.getByRole('button', { name: 'Tạo suất chiếu' }).click();
   await dialog.getByLabel('Phim').selectOption(showtime.movieId);
   await dialog.getByLabel('Phòng chiếu').selectOption(showtime.roomId);

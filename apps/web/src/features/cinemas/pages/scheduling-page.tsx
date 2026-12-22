@@ -235,7 +235,7 @@ function Management({
             </label>
             <Button
               variant="link"
-              className="self-end"
+              className="min-h-11 self-end"
               onClick={() => updateFilters({ date: '', status: '' })}
             >
               Xóa lọc
@@ -350,7 +350,7 @@ function Management({
                     <h2 className="mt-1 font-semibold">{item.movieTitle}</h2>
                     <p className="text-sm text-muted-foreground">
                       <Link
-                        className="underline underline-offset-4 hover:text-primary"
+                        className="inline-flex min-h-11 min-w-11 max-w-full items-center align-middle underline underline-offset-4 hover:text-primary"
                         aria-label={'Sơ đồ ghế ' + item.roomName}
                         to={
                           '/admin/rooms/' +
@@ -440,6 +440,7 @@ function Management({
                     {!pricing && draft && (
                       <Button
                         variant="link"
+                        className="min-h-11"
                         onClick={() =>
                           open({
                             kind: 'transition',
