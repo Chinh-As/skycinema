@@ -170,6 +170,7 @@ test('lọc suất chiếu, chọn suất và mở đúng sơ đồ ghế', asyn
   const seats = map.getByRole('button', { name: /^Ghế / });
   expect(seatMap.seats.length).toBeGreaterThan(0);
   await expect(seats).toHaveCount(seatMap.seats.length);
+  await page.getByRole('button', { name: '1', exact: true }).click();
   await seats.and(page.locator(':enabled')).first().click();
   await expect(map.getByRole('button', { pressed: true })).toHaveCount(1);
 });

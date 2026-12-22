@@ -264,7 +264,10 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
     .first();
   await expect(link).toContainText('19:30');
   await link.click();
-  await expect(page.getByText('Đổi suất khác')).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Chọn ghế' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '1', exact: true }).click();
   await page.getByRole('button', { name: /Ghế A1,/ }).click();
   await page.getByRole('button', { name: 'Giữ ghế & Tiếp tục' }).click();
   await page

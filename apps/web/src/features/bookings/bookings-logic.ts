@@ -33,6 +33,12 @@ export interface BookingRecord {
   bookingId: string;
   bookingCode: string;
   ticketCode: string | null;
+  tickets?: Array<{
+    ticketCode: string;
+    seatCode: string;
+    qrPayload: string;
+    status: 'valid' | 'used' | 'voided';
+  }>;
   canSimulatePayment?: boolean;
   paymentTransactionRef?: string | null;
   showtimeId: string;
@@ -56,6 +62,8 @@ export interface BookingRecord {
   combosSubtotalVnd: number;
   totalVnd: number;
   status: BookingStatus;
+  refundStatus?: 'none' | 'required' | 'pending' | 'failed' | 'refunded';
+  refundAmountVnd?: number;
   checkInStatus: CheckInStatus;
   checkedInAtIso: string | null;
   checkedInBy: string | null;
@@ -420,6 +428,12 @@ export function mapBookingDetailToRecord(
     bookingId: detail.id,
     bookingCode: detail.bookingCode,
     ticketCode: detail.ticket?.ticketCode ?? null,
+    tickets: detail.tickets?.map((ticket) => ({
+      ticketCode: ticket.ticketCode,
+      seatCode: ticket.seatCode,
+      qrPayload: ticket.qrPayload,
+      status: ticket.status,
+    })),
     canSimulatePayment: detail.canSimulatePayment,
     paymentTransactionRef: detail.paymentTransactionRef,
     showtimeId: detail.showtime.showtimeId,
@@ -467,6 +481,8 @@ export function mapBookingDetailToRecord(
     combosSubtotalVnd: detail.combosSubtotalVnd,
     totalVnd: detail.totalVnd,
     status: detail.status,
+    refundStatus: detail.refundStatus,
+    refundAmountVnd: detail.refundAmountVnd,
     checkInStatus:
       detail.ticket?.status === 'used' ? 'checked_in' : 'not_checked_in',
     checkedInAtIso: null,

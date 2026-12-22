@@ -19,15 +19,13 @@ import { Select } from '@/components/ui/select';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { Table } from '@/components/ui/table';
 import { formatDate, formatTime } from '@/lib/format';
-import {
-  fetchShowtimeAudience,
-  loadPreviewShowtimeOptions,
-} from '../bookings-api';
-import { buildAdminAudienceSummary } from '../bookings-logic';
+import { useAuth } from '@/features/auth/auth-context';
+import { fetchStaffShowtimes, fetchShowtimeAudience } from '../bookings-api';
 
 export default function AdminAudiencePage() {
   const { showtimeId = 'demo-showtime-01' } = useParams();
   const navigate = useNavigate();
+  const { accessToken } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
@@ -36,19 +34,49 @@ export default function AdminAudiencePage() {
 
   const audienceQuery = useQuery({
     queryKey: ['admin-showtime-audience', showtimeId],
-    queryFn: () => fetchShowtimeAudience(showtimeId),
+    queryFn: () => fetchShowtimeAudience(showtimeId, { accessToken }),
   });
   const showtimeOptionsQuery = useQuery({
-    queryKey: ['preview-showtime-options'],
-    queryFn: loadPreviewShowtimeOptions,
-    staleTime: Infinity,
+    queryKey: ['staff-showtimes', Boolean(accessToken)],
+    queryFn: () => fetchStaffShowtimes({ accessToken }),
   });
   const showtimeOptions = showtimeOptionsQuery.data ?? [];
 
   const summary = useMemo(() => {
-    if (!audienceQuery.data) return null;
-    return buildAdminAudienceSummary(showtimeId, audienceQuery.data);
-  }, [audienceQuery.data, showtimeId]);
+    const showtime = showtimeOptions.find(
+      (item) => item.showtimeId === showtimeId,
+    );
+    if (!showtime || !audienceQuery.data) return null;
+    const attendees = audienceQuery.data.map((ticket) => ({
+      ticketCode: ticket.ticketCode,
+      bookingCode: ticket.bookingCode,
+      seatCodes: ticket.seatCodes,
+      maskedHolderName: ticket.customerName,
+      checkInStatus:
+        ticket.checkInStatus === 'checked_in'
+          ? ('CHECKED_IN' as const)
+          : ('NOT_CHECKED_IN' as const),
+      checkedInAtIso: ticket.checkedInAtIso ?? undefined,
+    }));
+    const totalTickets = attendees.length;
+    const checkedInCount = attendees.filter(
+      (item) => item.checkInStatus === 'CHECKED_IN',
+    ).length;
+    return {
+      showtimeId,
+      movieTitle: showtime.movieTitle,
+      cinemaName: showtime.cinemaName,
+      roomName: showtime.roomName,
+      startsAtIso: showtime.startsAtIso,
+      totalTickets,
+      checkedInCount,
+      pendingCount: totalTickets - checkedInCount,
+      checkInRatePercent: totalTickets
+        ? Math.round((checkedInCount * 100) / totalTickets)
+        : 0,
+      attendees,
+    };
+  }, [audienceQuery.data, showtimeId, showtimeOptions]);
 
   const filteredAttendees = useMemo(() => {
     if (!summary) return [];
@@ -71,7 +99,7 @@ export default function AdminAudiencePage() {
     return (
       <div className="grid gap-6">
         <title>Khán giả của suất · SkyCinema</title>
-        <AdminPageHeader title="Khán giả của suất" sampleData />
+        <AdminPageHeader title="Khán giả của suất" />
         <SkeletonGroup
           label="Đang tải danh sách khán giả"
           className="grid gap-4"
@@ -83,11 +111,17 @@ export default function AdminAudiencePage() {
     );
   }
 
-  if (audienceQuery.isError) {
+  const isAudienceNotFound =
+    audienceQuery.error !== null &&
+    typeof audienceQuery.error === 'object' &&
+    'status' in audienceQuery.error &&
+    audienceQuery.error.status === 404;
+
+  if (audienceQuery.isError && !isAudienceNotFound) {
     return (
       <div className="grid gap-6">
         <title>Khán giả của suất · SkyCinema</title>
-        <AdminPageHeader title="Khán giả của suất" sampleData />
+        <AdminPageHeader title="Khán giả của suất" />
         <div className="rounded-panel border border-border bg-card shadow-panel">
           <EmptyState
             variant="error"
@@ -116,7 +150,7 @@ export default function AdminAudiencePage() {
     return (
       <div className="grid min-w-0 gap-6">
         <title>Khán giả của suất · SkyCinema</title>
-        <AdminPageHeader title="Khán giả của suất" sampleData />
+        <AdminPageHeader title="Khán giả của suất" />
         <div className="rounded-panel border border-border bg-card shadow-panel">
           <EmptyState
             variant="not-found"
@@ -142,7 +176,6 @@ export default function AdminAudiencePage() {
       <title>Khán giả của suất · SkyCinema</title>
       <AdminPageHeader
         title="Khán giả của suất"
-        sampleData
         actions={
           <Button asChild variant="outline">
             <Link to="/admin/check-in">
@@ -172,7 +205,9 @@ export default function AdminAudiencePage() {
                   .filter((opt) => opt.showtimeId !== 'demo-showtime-closed')
                   .map((opt) => (
                     <option key={opt.showtimeId} value={opt.showtimeId}>
-                      {opt.label} · {opt.roomName}
+                      {opt.movieTitle} · {opt.cinemaName} · {opt.roomName} ·{' '}
+                      {formatDate(opt.startsAtIso)}{' '}
+                      {formatTime(opt.startsAtIso)}
                     </option>
                   ))}
               </Select>
@@ -293,7 +328,7 @@ export default function AdminAudiencePage() {
             >
               {filteredAttendees.map((row) => (
                 <li
-                  key={row.bookingCode}
+                  key={row.ticketCode}
                   className="space-y-2 rounded-control border border-border bg-background p-4 text-sm"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -354,7 +389,7 @@ export default function AdminAudiencePage() {
                 </thead>
                 <tbody>
                   {filteredAttendees.map((row) => (
-                    <tr key={row.bookingCode}>
+                    <tr key={row.ticketCode}>
                       <td className="whitespace-nowrap font-semibold text-foreground">
                         {row.seatCodes.join(', ')}
                       </td>

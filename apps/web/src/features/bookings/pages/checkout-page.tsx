@@ -134,7 +134,7 @@ export default function CheckoutPage() {
         quantity: quantities[item.id] ?? 0,
       }))
     : previewCombos;
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(225);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdBooking, setCreatedBooking] =
@@ -257,14 +257,21 @@ export default function CheckoutPage() {
       );
     }
 
-    if (!booking.holdExpiresAtIso) {
-      setRemainingSeconds(225);
+    if (!booking.holdExpiresAtIso || !booking.serverNowIso) {
+      setRemainingSeconds(0);
       return;
     }
 
+    const serverTimeOffsetMs = computeServerClockOffsetMs(
+      booking.serverNowIso,
+      Date.now(),
+    );
     const tick = () => {
       setRemainingSeconds(
-        computeRemainingHoldSeconds(booking.holdExpiresAtIso, Date.now()),
+        computeRemainingHoldSeconds(
+          booking.holdExpiresAtIso,
+          Date.now() + serverTimeOffsetMs,
+        ),
       );
     };
     tick();

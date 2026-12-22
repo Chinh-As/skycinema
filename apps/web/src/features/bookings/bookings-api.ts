@@ -1,11 +1,22 @@
 import {
   bookingCombosResponseSchema,
+  bookingCancellationApiResponseSchema,
+  checkInResponseSchema,
   bookingDetailResponseSchema,
   lookupBookingResponseSchema,
   paymentRefundResponseSchema,
   paymentTransactionResponseSchema,
+  confirmCheckInRequestSchema,
+  staffBookingListResponseSchema,
+  showtimeAudienceResponseSchema,
+  staffShowtimesResponseSchema,
+  ticketValidationResponseSchema,
   type AdminBookingRefundRequest,
   type BookingDetailData,
+  type BookingCancellationResult,
+  type AudienceTicketDto,
+  type StaffShowtimeDto,
+  type TicketValidationResponse,
   type CreateBookingRequest,
   type LookupBookingSummary,
   type PaymentRefundResponse,
@@ -147,6 +158,116 @@ export async function refundBookingAdmin(
       {
         schema: paymentRefundResponseSchema,
         accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return parsed.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function cancelBookingRequest(
+  bookingId: string,
+  options?: { accessToken?: string | null },
+): Promise<BookingCancellationResult> {
+  try {
+    const response = await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/cancel`,
+      undefined,
+      {
+        schema: bookingCancellationApiResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function cancelBookingAdminRequest(
+  bookingId: string,
+  options?: { accessToken?: string | null },
+): Promise<BookingCancellationResult> {
+  try {
+    const response = await apiClient.post(
+      `/admin/bookings/${encodeURIComponent(bookingId)}/cancel`,
+      undefined,
+      {
+        schema: bookingCancellationApiResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function retryBookingRefund(
+  bookingId: string,
+  options?: { accessToken?: string | null },
+): Promise<BookingCancellationResult> {
+  try {
+    const response = await apiClient.post(
+      `/bookings/${encodeURIComponent(bookingId)}/refund-retry`,
+      undefined,
+      {
+        schema: bookingCancellationApiResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function retryBookingRefundAdmin(
+  bookingId: string,
+  options?: { accessToken?: string | null },
+): Promise<BookingCancellationResult> {
+  try {
+    const response = await apiClient.post(
+      `/admin/bookings/${encodeURIComponent(bookingId)}/refund-retry`,
+      undefined,
+      {
+        schema: bookingCancellationApiResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function fetchStaffBookings(
+  filters: {
+    query?: string;
+    status?: BookingStatus | 'all';
+    cinemaId?: string;
+  },
+  options?: { accessToken?: string | null; signal?: AbortSignal },
+) {
+  const params = new URLSearchParams();
+  const query = filters.query?.trim();
+  if (query) params.set('query', query);
+  if (filters.status && filters.status !== 'all') {
+    params.set('status', filters.status);
+  }
+  if (filters.cinemaId && filters.cinemaId !== 'all') {
+    params.set('cinemaId', filters.cinemaId);
+  }
+
+  const queryString = params.toString();
+  try {
+    const parsed = await apiClient.get(
+      `/staff/bookings${queryString ? `?${queryString}` : ''}`,
+      {
+        schema: staffBookingListResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+        signal: options?.signal,
       },
     );
     return parsed.data;
@@ -461,10 +582,74 @@ export async function confirmCheckInPreview(
 
 export async function fetchShowtimeAudience(
   showtimeId: string,
-): Promise<BookingRecord[]> {
-  return (await getPreviewStore())
-    .filter((b) => b.showtimeId === showtimeId && b.status === 'confirmed')
-    .map(cloneBooking);
+  options?: { accessToken?: string | null },
+): Promise<AudienceTicketDto[]> {
+  try {
+    const response = await apiClient.get(
+      `/staff/showtimes/${encodeURIComponent(showtimeId)}/audience`,
+      {
+        schema: showtimeAudienceResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function fetchStaffShowtimes(options?: {
+  accessToken?: string | null;
+}): Promise<StaffShowtimeDto[]> {
+  try {
+    const response = await apiClient.get('/staff/showtimes', {
+      schema: staffShowtimesResponseSchema,
+      accessToken: options?.accessToken ?? undefined,
+    });
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function validateStaffTicket(
+  showtimeId: string,
+  ticketCode: string,
+  options?: { accessToken?: string | null },
+): Promise<TicketValidationResponse['data']> {
+  try {
+    const response = await apiClient.post(
+      `/staff/showtimes/${encodeURIComponent(showtimeId)}/tickets/validate`,
+      { ticketCode },
+      {
+        schema: ticketValidationResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
+export async function confirmStaffCheckIn(
+  showtimeId: string,
+  ticketCode: string,
+  options?: { accessToken?: string | null },
+) {
+  try {
+    const response = await apiClient.post(
+      `/staff/showtimes/${encodeURIComponent(showtimeId)}/check-ins`,
+      confirmCheckInRequestSchema.parse({ ticketCode }),
+      {
+        schema: checkInResponseSchema,
+        accessToken: options?.accessToken ?? undefined,
+      },
+    );
+    return response.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
 }
 
 export async function simulateBookingPayment(

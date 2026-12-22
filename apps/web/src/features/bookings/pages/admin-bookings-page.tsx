@@ -22,17 +22,14 @@ import { useToast } from '@/components/ui/toast-context';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/features/auth/auth-context';
+import type { StaffBookingListItem } from '@skycinema/contracts';
 import {
-  cancelBookingPreview,
-  fetchBookingsList,
-  loadPreviewCinemas,
+  cancelBookingAdminRequest,
+  fetchStaffBookings,
   refundBookingAdmin,
+  retryBookingRefundAdmin,
 } from '../bookings-api';
-import {
-  canCancelBooking,
-  type BookingRecord,
-  type BookingStatus,
-} from '../bookings-logic';
+import { canCancelBooking, type BookingStatus } from '../bookings-logic';
 import { BookingStatusBadge } from '../components/booking-status-badge';
 
 const PAGE_SIZE = 5;
@@ -57,27 +54,27 @@ export default function AdminBookingsPage() {
 
   const [page, setPage] = useState(1);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(
-    'demo-booking-01',
+    null,
   );
   const [clockNow] = useState(() => Date.now());
-  const [cancelTarget, setCancelTarget] = useState<BookingRecord | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<StaffBookingListItem | null>(
+    null,
+  );
   const [isCancelling, setIsCancelling] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const bookingsQuery = useQuery({
     queryKey: ['admin-bookings', appliedFilter],
-    queryFn: () =>
-      fetchBookingsList({
-        query: appliedFilter.query,
-        status: appliedFilter.status,
-        cinemaId: appliedFilter.cinemaId,
-      }),
-  });
-  const cinemasQuery = useQuery({
-    queryKey: ['preview-cinemas'],
-    queryFn: loadPreviewCinemas,
-    staleTime: Infinity,
+    queryFn: ({ signal }) =>
+      fetchStaffBookings(
+        {
+          query: appliedFilter.query,
+          status: appliedFilter.status,
+          cinemaId: appliedFilter.cinemaId,
+        },
+        { accessToken, signal },
+      ),
   });
 
   const handleApplyFilter = () => {
@@ -102,20 +99,23 @@ export default function AdminBookingsPage() {
     setIsCancelling(true);
     setActionError(null);
     try {
-      const res = await cancelBookingPreview(cancelTarget.bookingId);
+      const res = await cancelBookingAdminRequest(cancelTarget.bookingId, {
+        accessToken,
+      });
       setCancelTarget(null);
-      const msg = `Đã cập nhật dữ liệu mẫu trong phiên xem trước: hủy đơn ${res.booking.bookingCode}${
-        res.refundedVnd > 0
-          ? ` (hoàn tiền giả lập ${formatPrice(res.refundedVnd)})`
-          : ''
-      }.`;
+      const msg = `Đã hủy đơn ${cancelTarget.bookingCode}. Trạng thái hoàn tiền: ${res.refundStatus} · ${formatPrice(res.refundAmountVnd)}.`;
       setActionMessage(msg);
       toast({
-        title: 'Đã hủy đơn (dữ liệu mẫu)',
+        title: 'Đã hủy đơn',
         description: msg,
-        variant: 'info',
+        variant: 'success',
       });
-      await queryClient.invalidateQueries({ queryKey: ['admin-bookings'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-bookings'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['booking-detail', cancelTarget.bookingId],
+        }),
+      ]);
     } catch (error) {
       setActionError(
         error instanceof Error ? error.message : 'Không thể hủy đặt chỗ.',
@@ -129,7 +129,7 @@ export default function AdminBookingsPage() {
     return (
       <div className="grid grid-cols-1 gap-6">
         <title>Đặt chỗ · SkyCinema</title>
-        <AdminPageHeader title="Đặt chỗ" sampleData />
+        <AdminPageHeader title="Đặt chỗ" sampleData={false} />
         <SkeletonGroup
           label="Đang tải danh sách đặt chỗ"
           className="grid gap-4"
@@ -145,7 +145,7 @@ export default function AdminBookingsPage() {
     return (
       <div className="grid grid-cols-1 gap-6">
         <title>Đặt chỗ · SkyCinema</title>
-        <AdminPageHeader title="Đặt chỗ" sampleData />
+        <AdminPageHeader title="Đặt chỗ" sampleData={false} />
         <div className="rounded-panel border border-border bg-card shadow-panel">
           <EmptyState
             variant="error"
@@ -166,7 +166,7 @@ export default function AdminBookingsPage() {
     );
   }
 
-  const list = bookingsQuery.data;
+  const { bookings: list, cinemas } = bookingsQuery.data;
   const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pagedList = list.slice(
@@ -183,7 +183,7 @@ export default function AdminBookingsPage() {
       <title>Đặt chỗ · SkyCinema</title>
       <AdminPageHeader
         title="Đặt chỗ"
-        sampleData
+        sampleData={false}
         actions={
           <Button asChild variant="outline">
             <Link to="/admin/check-in">
@@ -209,10 +209,7 @@ export default function AdminBookingsPage() {
         className="rounded-panel border border-border bg-card p-5 shadow-panel"
       >
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
-          <Field
-            label="Tìm mã đặt chỗ, phim hoặc khách hàng"
-            className="flex-1"
-          >
+          <Field label="Tìm mã đặt chỗ hoặc phim" className="flex-1">
             {(control) => (
               <Input
                 {...control}
@@ -251,7 +248,7 @@ export default function AdminBookingsPage() {
                 onChange={(e) => setCinemaInput(e.target.value)}
               >
                 <option value="all">Tất cả cụm rạp</option>
-                {(cinemasQuery.data ?? []).map((c) => (
+                {cinemas.map((c) => (
                   <option key={c.cinemaId} value={c.cinemaId}>
                     {c.name}
                   </option>
@@ -290,7 +287,7 @@ export default function AdminBookingsPage() {
                 variant="empty"
                 headingLevel={2}
                 title="Không tìm thấy đơn đặt chỗ phù hợp"
-                description="Thử đặt lại bộ lọc để xem toàn bộ danh sách mẫu."
+                description="Thử điều chỉnh bộ lọc để xem các đơn đặt chỗ khác."
                 action={
                   <Button
                     type="button"
@@ -341,8 +338,7 @@ export default function AdminBookingsPage() {
                         </p>
                       </div>
                       <p className="text-muted-foreground">
-                        {booking.customerNameMasked} ·{' '}
-                        {booking.customerEmailMasked}
+                        {booking.customerNameMasked}
                       </p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-foreground">
@@ -369,7 +365,7 @@ export default function AdminBookingsPage() {
                             Khán giả
                           </Link>
                         </Button>
-                        {cancelEligible && (
+                        {canRefund && cancelEligible && (
                           <Button
                             type="button"
                             variant="danger"
@@ -441,9 +437,6 @@ export default function AdminBookingsPage() {
                           </td>
                           <td className="text-sm text-foreground">
                             <div>{booking.customerNameMasked}</div>
-                            <div className="text-muted-foreground">
-                              {booking.customerEmailMasked}
-                            </div>
                           </td>
                           <td className="font-semibold text-foreground">
                             {booking.seats.map((s) => s.code).join(', ')}
@@ -472,7 +465,7 @@ export default function AdminBookingsPage() {
                                   Khán giả
                                 </Link>
                               </Button>
-                              {cancelEligible && (
+                              {canRefund && cancelEligible && (
                                 <Button
                                   type="button"
                                   variant="danger"
@@ -523,6 +516,23 @@ export default function AdminBookingsPage() {
                 {selectedBooking.bookingCode}
               </h2>
               <BookingStatusBadge status={selectedBooking.status} />
+              {selectedBooking.status === 'cancelled' &&
+                selectedBooking.refundStatus && (
+                  <p className="text-sm font-semibold text-foreground">
+                    Hoàn tiền:{' '}
+                    {
+                      {
+                        pending: 'đang xử lý',
+                        failed: 'thất bại',
+                        refunded: 'đã hoàn',
+                        required: 'cần xử lý',
+                        none: 'không yêu cầu',
+                      }[selectedBooking.refundStatus]
+                    }
+                    {selectedBooking.refundAmountVnd !== undefined &&
+                      ` · ${formatPrice(selectedBooking.refundAmountVnd)}`}
+                  </p>
+                )}
             </div>
 
             <div className="space-y-1.5 border-t border-border pt-4 text-sm text-muted-foreground">
@@ -573,49 +583,92 @@ export default function AdminBookingsPage() {
 
             <div className="space-y-2 border-t border-border pt-4">
               {canRefund &&
-                (selectedBooking.status === 'expired' ||
-                  selectedBooking.status === 'cancelled') && (
+                selectedBooking.status === 'cancelled' &&
+                ['pending', 'failed'].includes(
+                  selectedBooking.refundStatus ?? '',
+                ) && (
                   <Button
                     type="button"
-                    variant="danger"
+                    variant="outline"
                     className="w-full"
                     disabled={isRefunding}
                     onClick={() => {
                       setIsRefunding(true);
                       setActionError(null);
-                      void refundBookingAdmin(
-                        selectedBooking.bookingId,
-                        {
-                          reason:
-                            selectedBooking.status === 'expired'
-                              ? 'booking_expired'
-                              : 'booking_cancelled',
-                        },
-                        { accessToken },
-                      )
-                        .then((res) => {
+                      void retryBookingRefundAdmin(selectedBooking.bookingId, {
+                        accessToken,
+                      })
+                        .then((result) => {
                           toast({
-                            title: 'Đã hoàn tiền',
-                            description: `Hoàn tiền ${formatPrice(res.amountVnd)} cho đơn ${selectedBooking.bookingCode}.`,
-                            variant: 'info',
+                            title:
+                              result.refundStatus === 'refunded'
+                                ? 'Đã hoàn tiền'
+                                : 'Đang xử lý hoàn tiền',
+                            description: `Trạng thái hoàn tiền: ${result.refundStatus}.`,
+                            variant:
+                              result.refundStatus === 'failed'
+                                ? 'error'
+                                : 'success',
                           });
                           return queryClient.invalidateQueries({
                             queryKey: ['admin-bookings'],
                           });
                         })
-                        .catch((err) => {
+                        .catch((err) =>
                           setActionError(
                             err instanceof Error
                               ? err.message
-                              : 'Không thể thực hiện hoàn tiền.',
-                          );
-                        })
+                              : 'Không thể thử lại hoàn tiền.',
+                          ),
+                        )
                         .finally(() => setIsRefunding(false));
                     }}
                   >
-                    {isRefunding ? 'Đang hoàn tiền…' : 'Hoàn tiền đơn'}
+                    {isRefunding ? 'Đang thử lại…' : 'Thử lại hoàn tiền'}
                   </Button>
                 )}
+              {canRefund && selectedBooking.status === 'expired' && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  className="w-full"
+                  disabled={isRefunding}
+                  onClick={() => {
+                    setIsRefunding(true);
+                    setActionError(null);
+                    void refundBookingAdmin(
+                      selectedBooking.bookingId,
+                      {
+                        reason:
+                          selectedBooking.status === 'expired'
+                            ? 'booking_expired'
+                            : 'booking_cancelled',
+                      },
+                      { accessToken },
+                    )
+                      .then((res) => {
+                        toast({
+                          title: 'Đã hoàn tiền',
+                          description: `Hoàn tiền ${formatPrice(res.amountVnd)} cho đơn ${selectedBooking.bookingCode}.`,
+                          variant: 'info',
+                        });
+                        return queryClient.invalidateQueries({
+                          queryKey: ['admin-bookings'],
+                        });
+                      })
+                      .catch((err) => {
+                        setActionError(
+                          err instanceof Error
+                            ? err.message
+                            : 'Không thể thực hiện hoàn tiền.',
+                        );
+                      })
+                      .finally(() => setIsRefunding(false));
+                  }}
+                >
+                  {isRefunding ? 'Đang hoàn tiền…' : 'Hoàn tiền đơn'}
+                </Button>
+              )}
               <Button asChild variant="outline" className="w-full">
                 <Link
                   to={`/admin/showtimes/${selectedBooking.showtimeId}/audience`}

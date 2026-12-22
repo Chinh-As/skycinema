@@ -7,6 +7,11 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
     port: 5173,
-    proxy: { '/api': process.env.CORE_PROXY_TARGET || 'http://localhost:3001' },
+    proxy: {
+      '/api': {
+        target: process.env.CORE_PROXY_TARGET || 'http://localhost:3001',
+        ws: true,
+      },
+    },
   },
 });
