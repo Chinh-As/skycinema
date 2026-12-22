@@ -26,7 +26,24 @@ API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, t�
 
 ## Lưu sơ đồ ghế
 
-Chạy migration đến `202612220001_seat_availability.cjs`. Lấy `version` và `locked` từ GET sơ đồ phòng. Ví dụ PUT cho phòng mới có lối đi ở cột 3, sức chứa 4 chỗ và 3 chỗ có thể bán.
+Migration ghế hiện có tên `202612220003_seat_availability.cjs`. Với CSDL mới, chạy `npm run db:migrate -w @skycinema/core` như thường lệ.
+
+Nếu CSDL Core đã chạy bản `202612220001_seat_availability.cjs`, sao lưu và tạm dừng các tiến trình migrate trước khi cập nhật lịch sử Knex một lần. Hai bản chỉ khác tên tệp. Kiểm tra đúng schema Core, chạy lệnh sau và xác nhận đúng một dòng được cập nhật trước khi chạy migrate. Nếu số dòng khác 1, kiểm tra lại lịch sử và cấu trúc bảng trước khi tiếp tục.
+
+```sql
+UPDATE knex_migrations
+SET name = '202612220003_seat_availability.cjs'
+WHERE name = '202612220001_seat_availability.cjs'
+  AND NOT EXISTS (
+    SELECT 1 FROM knex_migrations WHERE name = '202612220003_seat_availability.cjs'
+  )
+  AND EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'seats' AND column_name = 'is_available'
+  );
+```
+
+Lấy `version` và `locked` từ GET sơ đồ phòng. Ví dụ PUT cho phòng mới có lối đi ở cột 3, sức chứa 4 chỗ và 3 chỗ có thể bán.
 
 ```json
 {
