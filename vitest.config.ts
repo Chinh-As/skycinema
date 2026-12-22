@@ -21,7 +21,7 @@ export default defineConfig({
       provider: 'v8',
       include: ['services/*/src/**/*.ts', 'packages/contracts/src/**/*.ts'],
       exclude: ['services/*/src/server.ts'],
-      reporter: ['text', 'html', 'lcov'],
+      reporter: ['text-summary', 'lcovonly'],
       thresholds: {
         statements: 60,
         lines: 60,

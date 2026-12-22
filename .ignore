@@ -7,6 +7,8 @@ coverage/
 playwright-report/
 test-results/
 *.tsbuildinfo
+*.map
+*.lcov
 
 package-lock.json
 apps/web/public/images/
@@ -21,3 +23,4 @@ apps/web/public/images/
 .agents/
 .specify/
 specs/
+docs/
