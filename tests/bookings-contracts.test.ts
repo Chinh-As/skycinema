@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  bookingDetailDataSchema,
+  bookingCancellationResponseSchema,
   createBookingRequestSchema,
   createSeatHoldRequestSchema,
+  errorSchema,
   lookupBookingRequestSchema,
   paymentCallbackAckSchema,
   paymentCallbackPayloadSchema,
@@ -9,6 +12,8 @@ import {
   paymentTransactionResponseSchema,
   scheduleListSchema,
   scheduleQuerySchema,
+  staffBookingListQuerySchema,
+  staffBookingListResponseSchema,
   showtimeSeatsResponseSchema,
 } from '@skycinema/contracts';
 import { fetchOnSaleShowtimes } from '../apps/web/src/features/bookings/seat-map-api';
@@ -224,6 +229,202 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
     expect(parsedMap.data.activeHold).toBeNull();
   });
 
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('accepts admission count %s', (count) => {
+    expect(
+      createSeatHoldRequestSchema.parse({
+        seatIds: ['seat-E5'],
+        expectedTicketCount: count,
+      }).expectedTicketCount,
+    ).toBe(count);
+  });
+
+  it.each([0, 9, -1, 1.5, '2', null])(
+    'rejects invalid admission count %s',
+    (count) => {
+      expect(() =>
+        createSeatHoldRequestSchema.parse({
+          seatIds: ['seat-E5'],
+          expectedTicketCount: count,
+        }),
+      ).toThrow();
+    },
+  );
+
+  it('keeps legacy missing quantity compatible and accepts the mismatch error envelope', () => {
+    expect(
+      createSeatHoldRequestSchema.parse({ seatIds: ['seat-E5'] })
+        .expectedTicketCount,
+    ).toBeUndefined();
+    expect(
+      errorSchema.parse({
+        error: {
+          code: 'SEAT_COUNT_MISMATCH',
+          message: 'Số chỗ chưa khớp số vé.',
+          details: { expectedTicketCount: 2, actualTicketCount: 1 },
+        },
+        requestId: 'test-request',
+      }).error.code,
+    ).toBe('SEAT_COUNT_MISMATCH');
+  });
+
+  it('accepts per-admission tickets while retaining the singular legacy ticket alias', () => {
+    const firstTicket = {
+      ticketCode: 'TKT-A1',
+      qrPayload: '{"v":1,"ticketCode":"TKT-A1"}',
+      status: 'valid' as const,
+      issuedAtIso: '2026-12-22T00:00:00.000Z',
+      seatCode: 'A1',
+    };
+    const secondTicket = {
+      ...firstTicket,
+      ticketCode: 'TKT-A2',
+      qrPayload: '{"v":1,"ticketCode":"TKT-A2"}',
+      seatCode: 'A2',
+    };
+    const detail = bookingDetailDataSchema.parse({
+      id: '11111111-1111-4111-8111-111111111111',
+      bookingCode: 'SKC-20261222-ABCD2345',
+      status: 'confirmed',
+      visibility: 'full',
+      showtime: {
+        showtimeId: 'showtime-1',
+        movieId: 'movie-1',
+        movieTitle: 'Phim A',
+        ageRating: 'P',
+        formatLabel: '2D',
+        cinemaId: 'cinema-1',
+        cinemaName: 'SkyCinema',
+        roomName: 'Phòng 1',
+        startsAtIso: '2026-12-22T20:00:00.000Z',
+      },
+      seats: [
+        {
+          seatId: 'seat-A1',
+          seatCode: 'A1',
+          seatType: 'standard',
+          seatCount: 1,
+          unitPriceVnd: 75000,
+        },
+        {
+          seatId: 'seat-A2',
+          seatCode: 'A2',
+          seatType: 'standard',
+          seatCount: 1,
+          unitPriceVnd: 75000,
+        },
+      ],
+      combos: [],
+      seatsSubtotalVnd: 150000,
+      combosSubtotalVnd: 0,
+      totalVnd: 150000,
+      holdExpiresAtIso: '2026-12-22T00:05:00.000Z',
+      confirmedAtIso: '2026-12-22T00:00:00.000Z',
+      cancelledAtIso: null,
+      expiredAtIso: null,
+      serverNowIso: '2026-12-22T00:00:00.000Z',
+      createdAtIso: '2026-12-22T00:00:00.000Z',
+      paymentTransactionRef: 'payment-1',
+      customer: {
+        name: 'Nguyễn An',
+        email: 'an@example.com',
+        phone: '0901234567',
+        nameMasked: 'N*** A***',
+        emailMasked: 'an***@example.com',
+        phoneMasked: '090***4567',
+      },
+      tickets: [firstTicket, secondTicket],
+      ticket: firstTicket,
+      refundStatus: 'none',
+      refundAmountVnd: 0,
+      statusHistory: [],
+    });
+    expect(detail.tickets).toEqual([firstTicket, secondTicket]);
+    expect(detail.ticket).toEqual(firstTicket);
+    expect(
+      bookingDetailDataSchema.safeParse({
+        ...detail,
+        tickets: [{ ...firstTicket, unexpected: true }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it.each(['pending', 'failed', 'refunded'] as const)(
+    'validates cancellation result with separate refund status %s',
+    (refundStatus) => {
+      expect(
+        bookingCancellationResponseSchema.parse({
+          bookingId: '11111111-1111-4111-8111-111111111111',
+          bookingStatus: 'cancelled',
+          refundStatus,
+          refundAmountVnd: 150000,
+          refundId: '00000000-0000-4000-8000-000000000001',
+        }).refundStatus,
+      ).toBe(refundStatus);
+    },
+  );
+
+  it('validates cinema-scoped staff booking lists without raw contact fields', () => {
+    const response = staffBookingListResponseSchema.parse({
+      data: {
+        bookings: [
+          {
+            bookingId: '11111111-1111-4111-8111-111111111111',
+            bookingCode: 'SKC-20261222-ABCD2345',
+            status: 'cancelled',
+            showtimeId: 'showtime-1',
+            movieTitle: 'Phim A',
+            cinemaId: '22222222-2222-4222-8222-222222222222',
+            cinemaName: 'SkyCinema',
+            roomName: 'Phòng 1',
+            startsAtIso: '2026-12-22T20:00:00.000Z',
+            customerNameMasked: 'N*** A***',
+            seats: [
+              { code: 'A1', type: 'standard', priceVnd: 75000, seatCount: 1 },
+            ],
+            totalVnd: 75000,
+            refundStatus: 'pending',
+            refundAmountVnd: 75000,
+            checkInStatus: 'not_checked_in',
+            statusHistory: [
+              { label: 'Khách hủy đơn', atIso: '2026-12-22T10:00:00.000Z' },
+            ],
+          },
+        ],
+        cinemas: [
+          {
+            cinemaId: '22222222-2222-4222-8222-222222222222',
+            name: 'SkyCinema',
+          },
+        ],
+      },
+    });
+
+    expect(response.data.bookings[0]?.refundStatus).toBe('pending');
+    expect(response.data.bookings[0]).not.toHaveProperty('customerEmail');
+    expect(response.data.bookings[0]).not.toHaveProperty('customerEmailMasked');
+    expect(response.data.bookings[0]).not.toHaveProperty('customerPhone');
+    expect(
+      staffBookingListResponseSchema.safeParse({
+        ...response,
+        data: {
+          ...response.data,
+          bookings: [
+            { ...response.data.bookings[0], customerEmail: 'raw@example.com' },
+          ],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      staffBookingListQuerySchema.safeParse({ status: 'confirmed' }).success,
+    ).toBe(true);
+    expect(
+      staffBookingListQuerySchema.safeParse({
+        status: 'confirmed',
+        unknown: 'x',
+      }).success,
+    ).toBe(false);
+  });
+
   it('masks PII consistently and signs/verifies sky_booking_lookup cookie with expiry', () => {
     expect(maskFullName('Nguyễn Anh Thái')).toBe('N*** A*** T***');
     expect(maskEmail('khachhang@skycinema.vn')).toBe('kh***@skycinema.vn');
@@ -273,13 +474,31 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
       '/api/v1/bookings/{bookingId}',
       '/api/v1/bookings/{bookingId}/payments',
       '/api/v1/bookings/{bookingId}/payments/{paymentTransactionId}',
+      '/api/v1/bookings/{bookingId}/cancel',
+      '/api/v1/bookings/{bookingId}/refund-retry',
       '/api/v1/internal/bookings/payment-callback',
+      '/api/v1/internal/bookings/refund-callback',
+      '/api/v1/staff/bookings',
+      '/api/v1/staff/showtimes',
+      '/api/v1/staff/showtimes/{showtimeId}/audience',
+      '/api/v1/staff/showtimes/{showtimeId}/tickets/validate',
+      '/api/v1/staff/showtimes/{showtimeId}/check-ins',
     ];
     for (const p of expectedPaths) {
       expect(paths[p]).toBeDefined();
     }
     expect(paths['/api/v1/holds/{holdId}']?.get).toBeDefined();
     expect(paths['/api/v1/holds/{holdId}']?.delete).toBeDefined();
+    expect(paths['/api/v1/bookings/{bookingId}/cancel']?.post).toBeDefined();
+    expect(
+      paths['/api/v1/bookings/{bookingId}/refund-retry']?.post,
+    ).toBeDefined();
+    expect(
+      JSON.stringify(paths['/api/v1/showtimes/{showtimeId}/holds']?.post),
+    ).toContain('SEAT_COUNT_MISMATCH');
+    expect(
+      JSON.stringify(paths['/api/v1/showtimes/{showtimeId}/holds']?.post),
+    ).toContain('15 phút');
     expect(openapi.components?.securitySchemes).toMatchObject({
       bearerAuth: { type: 'http', scheme: 'bearer' },
       guestSessionCookie: {

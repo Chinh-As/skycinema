@@ -29,26 +29,46 @@ export const resetPasswordPayloadSchema = z.strictObject({
   expiresAtIso: isoSchema,
 });
 
-export const bookingTicketPayloadSchema = z.strictObject({
-  bookingCode: z.string().trim().min(1).max(64),
-  movieTitle: z.string().trim().min(1).max(200),
-  cinemaName: z.string().trim().min(1).max(200),
-  roomName: z.string().trim().min(1).max(100),
-  startsAtIso: isoSchema,
-  seats: z.array(z.string().trim().min(1).max(16)).min(1).max(20),
-  combos: z
-    .array(
-      z.strictObject({
-        name: z.string().trim().min(1).max(120),
-        quantity: z.number().int().min(1).max(10),
-      }),
-    )
-    .max(20)
-    .default([]),
-  totalVnd: vndSchema,
-  /** Content encoded in the inline QR PNG rendered by the notification service. */
-  qrContent: z.string().trim().min(1).max(512),
-});
+export const bookingTicketPayloadSchema = z
+  .strictObject({
+    bookingCode: z.string().trim().min(1).max(64),
+    movieTitle: z.string().trim().min(1).max(200),
+    cinemaName: z.string().trim().min(1).max(200),
+    roomName: z.string().trim().min(1).max(100),
+    startsAtIso: isoSchema,
+    seats: z.array(z.string().trim().min(1).max(16)).min(1).max(20),
+    combos: z
+      .array(
+        z.strictObject({
+          name: z.string().trim().min(1).max(120),
+          quantity: z.number().int().min(1).max(10),
+        }),
+      )
+      .max(20)
+      .default([]),
+    totalVnd: vndSchema,
+    /** Content encoded in the inline QR PNG rendered by the notification service. */
+    qrContent: z.string().trim().min(1).max(512).optional(),
+    tickets: z
+      .array(
+        z.strictObject({
+          ticketCode: z.string().trim().min(1).max(64),
+          seatCode: z.string().trim().min(1).max(16),
+          qrContent: z.string().trim().min(1).max(512),
+        }),
+      )
+      .min(1)
+      .max(8)
+      .optional(),
+  })
+  .refine(
+    (payload) =>
+      payload.qrContent !== undefined || payload.tickets !== undefined,
+    {
+      message: 'Cần mã QR cũ hoặc danh sách vé.',
+      path: ['tickets'],
+    },
+  );
 
 export const REFUND_RECONCILIATION_STATUSES = [
   'none',

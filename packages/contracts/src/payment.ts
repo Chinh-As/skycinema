@@ -148,6 +148,28 @@ export const paymentRefundResponseSchema = z.object({
   }),
 });
 export type PaymentRefundResponse = z.infer<typeof paymentRefundResponseSchema>;
+export const refundCallbackPayloadSchema = z.strictObject({
+  paymentTransactionId: z.string().uuid(),
+  refundId: z.string().uuid(),
+  bookingRef: z.string().min(1),
+  paymentEventId: z.string().uuid(),
+  eventType: z.literal('payment.refunded'),
+  status: z.enum(['succeeded', 'failed']),
+  amountVnd: z.number().int().positive(),
+  reason: z.literal('booking_cancelled'),
+  confirmedAtIso: z.string().datetime({ offset: true }),
+});
+export type RefundCallbackPayload = z.infer<typeof refundCallbackPayloadSchema>;
+export const refundCallbackAckSchema = z.strictObject({
+  data: z.strictObject({
+    accepted: z.literal(true),
+    alreadyProcessed: z.boolean(),
+    bookingRef: z.string().min(1),
+    refundId: z.string().uuid(),
+    refundStatus: z.enum(['pending', 'failed', 'refunded']),
+  }),
+});
+export type RefundCallbackAck = z.infer<typeof refundCallbackAckSchema>;
 
 /** Core admin API: `POST /admin/bookings/:bookingId/refund`. */
 export const adminBookingRefundRequestSchema = z

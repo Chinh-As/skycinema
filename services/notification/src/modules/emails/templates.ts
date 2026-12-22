@@ -85,12 +85,34 @@ export async function renderNotificationEmail(
 
     case 'booking_ticket': {
       const p = input.payload;
-      const qrPng = await QRCode.toBuffer(p.qrContent, {
-        type: 'png',
-        width: 220,
-        margin: 1,
-        errorCorrectionLevel: 'M',
-      });
+      const tickets = p.tickets ?? [
+        {
+          ticketCode: p.bookingCode,
+          seatCode: p.seats.join(', '),
+          qrContent: p.qrContent!,
+        },
+      ];
+      const attachments = await Promise.all(
+        tickets.map(async (ticket, index) => ({
+          filename: `ticket-${p.bookingCode}-${index + 1}.png`,
+          content: await QRCode.toBuffer(ticket.qrContent, {
+            type: 'png',
+            width: 220,
+            margin: 1,
+            errorCorrectionLevel: 'M',
+          }),
+          cid: `skycinema-ticket-qr-${index + 1}`,
+          contentType: 'image/png',
+        })),
+      );
+      const ticketsHtml = tickets
+        .map(
+          (ticket, index) => `<div style="text-align:center;margin:20px 0">
+        <p><strong>Vé:</strong> ${escapeHtml(ticket.ticketCode)} · <strong>Ghế:</strong> ${escapeHtml(ticket.seatCode)}</p>
+        <img src="cid:${attachments[index]!.cid}" alt="Mã QR vé ${escapeHtml(ticket.ticketCode)}" width="200" height="200" style="border:1px solid #d5e2f0;border-radius:8px;padding:8px;background:#fff" />
+      </div>`,
+        )
+        .join('');
       const showtimeLabel = formatVietnamTime(p.startsAtIso);
       const seatsText = p.seats.join(', ');
       const combosHtml =
@@ -98,13 +120,11 @@ export async function renderNotificationEmail(
           ? `<p><strong>Combo:</strong> ${p.combos.map((c) => `${escapeHtml(c.name)} × ${c.quantity}`).join(', ')}</p>`
           : '';
       const subject = `[SkyCinema] Vé điện tử ${p.bookingCode} — ${p.movieTitle}`;
-      const text = `Vé điện tử SkyCinema\nMã đơn: ${p.bookingCode}\nPhim: ${p.movieTitle}\nRạp: ${p.cinemaName} — ${p.roomName}\nSuất chiếu: ${showtimeLabel}\nGhế: ${seatsText}\nTổng tiền: ${formatVnd(p.totalVnd)}`;
+      const text = `Vé điện tử SkyCinema\nMã đơn: ${p.bookingCode}\nPhim: ${p.movieTitle}\nRạp: ${p.cinemaName} — ${p.roomName}\nSuất chiếu: ${showtimeLabel}\nGhế: ${seatsText}\n${tickets.map((ticket) => `Vé: ${ticket.ticketCode} · Ghế: ${ticket.seatCode}`).join('\n')}\nTổng tiền: ${formatVnd(p.totalVnd)}`;
       const html = wrapLayout(
         `Vé điện tử · ${p.bookingCode}`,
         `<p>Cảm ơn bạn đã đặt vé tại SkyCinema. Vui lòng xuất trình mã QR dưới đây tại quầy soát vé:</p>
-         <div style="text-align:center;margin:20px 0">
-           <img src="cid:skycinema-ticket-qr" alt="Mã QR vé ${escapeHtml(p.bookingCode)}" width="200" height="200" style="border:1px solid #d5e2f0;border-radius:8px;padding:8px;background:#fff" />
-         </div>
+         ${ticketsHtml}
          <div style="background:#f7faff;border:1px solid #d5e2f0;border-radius:8px;padding:14px 16px">
            <p style="margin:4px 0"><strong>Mã đặt chỗ:</strong> ${escapeHtml(p.bookingCode)}</p>
            <p style="margin:4px 0"><strong>Phim:</strong> ${escapeHtml(p.movieTitle)}</p>
@@ -119,14 +139,7 @@ export async function renderNotificationEmail(
         subject,
         text,
         html,
-        attachments: [
-          {
-            filename: `ticket-${p.bookingCode}.png`,
-            content: qrPng,
-            cid: 'skycinema-ticket-qr',
-            contentType: 'image/png',
-          },
-        ],
+        attachments,
       };
     }
 
