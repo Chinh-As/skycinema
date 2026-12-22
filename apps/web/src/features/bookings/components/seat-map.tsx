@@ -92,7 +92,13 @@ export function SeatMap({
         Vuốt ngang để xem toàn bộ hàng ghế
       </p>
 
-      <div className="overflow-x-auto pb-2">
+      <div
+        role="region"
+        aria-label="Sơ đồ ghế"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable seat map must be keyboard-focusable (WCAG scrollable-region-focusable)
+        tabIndex={0}
+        className="overflow-x-auto pb-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
         <div className="mx-auto flex w-max min-w-full flex-col gap-2.5 px-1">
           {rows.map((row) => {
             const rowSeats = seats
