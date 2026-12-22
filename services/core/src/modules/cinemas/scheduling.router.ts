@@ -16,6 +16,7 @@ import {
   cinemaFilterSchema,
 } from '@skycinema/contracts';
 import { requireAuth, requireRole } from '../auth';
+import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
 import {
   paginate,
   listScreenings,
@@ -78,13 +79,16 @@ export function createSchedulingRouter(db: Knex) {
     );
   });
   router.get('/admin/showtimes', ...operator, async (req, res) => {
-    res.json(
-      await listScreenings(
-        db,
-        adminScheduleQuerySchema.parse(req.query),
-        scope(req),
-      ),
+    const result = await listScreenings(
+      db,
+      adminScheduleQuerySchema.parse(req.query),
+      scope(req),
     );
+    res.json({
+      ...result,
+      serverNowIso: new Date().toISOString(),
+      salesCutoffMs: ONLINE_SALES_CUTOFF_MS,
+    });
   });
   router.get('/admin/showtimes/films', ...operator, async (req, res) => {
     const q = db('movies')

@@ -61,7 +61,7 @@ function PhysicalSeatMap({ data }: { data: CinemaRoomSeats }) {
         tabIndex={0}
         role="region"
         aria-label="Sơ đồ vị trí ghế"
-        className="overflow-x-auto rounded-panel border border-border bg-muted/40 p-4"
+        className="overflow-x-auto rounded-panel border border-border bg-muted/40 p-2 [--seat-width:4.25rem] sm:p-4 sm:[--seat-width:5rem]"
       >
         <div className="mx-auto w-max space-y-4">
           <p className="rounded-control border border-border bg-card py-2 text-center text-sm font-semibold">
@@ -75,7 +75,9 @@ function PhysicalSeatMap({ data }: { data: CinemaRoomSeats }) {
               <ul
                 aria-label={`Hàng ${row}`}
                 className="grid gap-2"
-                style={{ gridTemplateColumns: `repeat(${columnCount}, 5rem)` }}
+                style={{
+                  gridTemplateColumns: `repeat(${columnCount}, var(--seat-width))`,
+                }}
               >
                 {data.seats
                   .filter((seat) => seat.row === row)
@@ -84,7 +86,7 @@ function PhysicalSeatMap({ data }: { data: CinemaRoomSeats }) {
                       key={seat.id}
                       style={{ gridColumnStart: seat.col }}
                       className={cn(
-                        'grid min-h-12 place-content-center rounded-control border px-1 text-center text-xs font-semibold tabular-nums',
+                        'grid min-h-12 place-content-center rounded-control border px-1 text-center text-xs font-semibold tabular-nums wrap-anywhere',
                         seat.isAvailable
                           ? seatTypes[seat.type].colors
                           : 'border-destructive bg-card text-destructive',

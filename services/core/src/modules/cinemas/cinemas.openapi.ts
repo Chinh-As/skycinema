@@ -1,5 +1,6 @@
 import {
   adminScheduleQuerySchema,
+  adminScheduleListSchema,
   scheduleQuerySchema,
   priceSheetSchema,
   scheduleIdSchema,
@@ -62,7 +63,7 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       '/admin/showtimes',
       'Lịch chiếu trong phạm vi quản lý',
       adminScheduleQuerySchema,
-      scheduleListSchema,
+      adminScheduleListSchema,
     ],
     [
       '/admin/showtimes/films',
@@ -149,9 +150,9 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       summary,
       description:
         path === '/showtimes'
-          ? 'Admin hoặc quản lý rạp được gán gửi startsAtIso kèm múi giờ. Core tính endsAtIso từ thời lượng phim. Cho phép suất kế tiếp bắt đầu đúng giờ kết thúc suất trước.'
+          ? 'Admin hoặc quản lý rạp được gán gửi startsAtIso kèm múi giờ. Ngày chiếu tại Việt Nam phải từ ngày khởi chiếu. Core tính endsAtIso từ thời lượng phim. Cho phép suất kế tiếp bắt đầu đúng giờ kết thúc suất trước.'
           : path === '/showtimes/{id}'
-            ? 'Sửa lịch khi còn ở trạng thái draft. Gửi riêng status để chuyển trạng thái. Mở bán cần sơ đồ ghế, giá cho từng loại ghế và còn hơn 15 phút trước giờ chiếu. Khi đã mở bán, lịch và giá được cố định.'
+            ? 'Sửa lịch khi còn ở trạng thái draft. Gửi riêng status để chuyển trạng thái. Mở bán cần ghế khả dụng, đủ giá, ngày chiếu hợp lệ và còn hơn 15 phút trước giờ chiếu. Chỉ bắt đầu từ startsAtIso đến trước endsAtIso khi phòng chưa chiếu suất khác. Từ endsAtIso có thể kết thúc hoặc xác nhận đã chiếu nếu bỏ lỡ thao tác bắt đầu.'
             : undefined,
       security: [{ cinemasBearer: [] }],
       request: {

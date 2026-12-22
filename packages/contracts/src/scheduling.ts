@@ -100,6 +100,10 @@ function page<T extends z.ZodType>(item: T) {
   });
 }
 export const scheduleListSchema = page(scheduleItemSchema);
+export const adminScheduleListSchema = scheduleListSchema.extend({
+  serverNowIso: z.iso.datetime(),
+  salesCutoffMs: z.int().nonnegative(),
+});
 export const comboListSchema = page(cinemaComboSchema);
 export const filmOptionsSchema = page(filmOptionSchema);
 export const scheduleResponseSchema = z.object({ data: scheduleItemSchema });

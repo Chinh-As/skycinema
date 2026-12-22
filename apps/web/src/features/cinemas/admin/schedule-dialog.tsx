@@ -311,13 +311,32 @@ export function ScheduleDialog({
             </label>
           </>
         ) : (
-          <p>
-            {action.label} cho phim <strong>{action.item.movieTitle}</strong>{' '}
-            tại {action.item.roomName}?{' '}
-            {action.status === 'on_sale'
-              ? 'Sau khi mở bán, lịch và giá vé sẽ được cố định.'
-              : 'Thao tác này không thể hoàn tác.'}
-          </p>
+          <>
+            <div className="grid gap-1 rounded-control bg-muted p-3 wrap-anywhere">
+              <strong>
+                {action.item.movieTitle} · {action.item.format}
+              </strong>
+              <span>
+                {action.item.cinemaName} · {action.item.roomName}
+              </span>
+              <span className="font-semibold tabular-nums">
+                {formatDate(action.item.startsAtIso)} ·{' '}
+                {formatTime(action.item.startsAtIso)} –{' '}
+                {formatTime(action.item.endsAtIso)}
+                {toDateKey(action.item.startsAtIso) !==
+                  toDateKey(action.item.endsAtIso) &&
+                  ' ngày ' + formatDate(action.item.endsAtIso)}
+              </span>
+            </div>
+            <p>
+              {action.status === 'on_sale'
+                ? 'Sau khi mở bán, lịch và giá vé sẽ được cố định.'
+                : action.status === 'completed' &&
+                    action.item.status === 'on_sale'
+                  ? 'Suất đã qua giờ kết thúc. Chỉ xác nhận nếu phim đã được chiếu nhưng chưa ghi nhận lúc bắt đầu.'
+                  : 'Thao tác này không thể hoàn tác.'}
+            </p>
+          </>
         )}
         {mutation.error && (
           <p className="text-destructive" role="alert">
