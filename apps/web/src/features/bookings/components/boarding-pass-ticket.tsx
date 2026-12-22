@@ -50,6 +50,12 @@ export interface BoardingPassTicketProps {
   };
   visibility?: 'full' | 'masked';
   qrPayload: string | null;
+  tickets?: readonly {
+    ticketCode: string;
+    seatCode: string;
+    qrPayload: string;
+    status: 'valid' | 'used' | 'voided';
+  }[];
 }
 
 function normalizeAgeRating(rating: string): AgeRating {
@@ -77,9 +83,22 @@ export function BoardingPassTicket({
   maskedCustomer,
   visibility = 'masked',
   qrPayload,
+  tickets,
 }: BoardingPassTicketProps) {
   const isConfirmed =
     status === 'confirmed' && Boolean(ticketCode && qrPayload);
+  const admissions = tickets?.length
+    ? tickets
+    : ticketCode && qrPayload
+      ? [
+          {
+            ticketCode,
+            seatCode: seatLabels[0] ?? '',
+            qrPayload,
+            status: 'valid' as const,
+          },
+        ]
+      : [];
 
   return (
     <article
@@ -187,24 +206,36 @@ export function BoardingPassTicket({
         </div>
 
         <div className="relative flex items-center justify-center border-t border-dashed border-field bg-accent/35 p-5 md:w-72 md:border-t-0 md:border-l sm:p-6">
-          {isConfirmed && qrPayload && ticketCode ? (
-            <div className="space-y-4 text-center">
-              <BoardingPassQrGraphic payload={qrPayload} />
-
-              <div className="space-y-1">
-                <span className="block text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-                  Mã vé điện tử
-                </span>
-                <p className="text-xl font-semibold tracking-widest text-foreground tabular-nums">
-                  {ticketCode}
-                </p>
-                {isSampleData && (
-                  <p className="text-xs font-semibold text-status-draft">
-                    Vé xem trước dùng dữ liệu mẫu
-                  </p>
-                )}
-              </div>
-
+          {isConfirmed && admissions.length > 0 ? (
+            <div className="grid w-full gap-5 text-center">
+              {admissions.map((admission) => (
+                <div
+                  key={admission.ticketCode}
+                  className="space-y-3 border-b border-dashed border-field pb-5 last:border-0 last:pb-0"
+                >
+                  <BoardingPassQrGraphic payload={admission.qrPayload} />
+                  <div className="space-y-1">
+                    <span className="block text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+                      Vé · Ghế {admission.seatCode}
+                    </span>
+                    <p className="text-xl font-semibold tracking-widest text-foreground tabular-nums">
+                      {admission.ticketCode}
+                    </p>
+                    {admission.status !== 'valid' && (
+                      <p className="text-sm font-semibold text-status-draft">
+                        {admission.status === 'used'
+                          ? 'Đã sử dụng'
+                          : 'Đã vô hiệu hóa'}
+                      </p>
+                    )}
+                    {isSampleData && (
+                      <p className="text-xs font-semibold text-status-draft">
+                        Vé xem trước dùng dữ liệu mẫu
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
               <p className="text-xs leading-relaxed text-muted-foreground">
                 Xuất trình mã QR hoặc mã vé tại quầy trước giờ chiếu 15 phút.
                 Mỗi vé chỉ check-in một lần.

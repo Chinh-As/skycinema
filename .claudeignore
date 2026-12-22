@@ -1,0 +1,25 @@
+# Claude Code context ignore rules
+node_modules/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+*.map
+*.lcov
+
+package-lock.json
+apps/web/public/images/
+*.webp
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.ico
+*.woff2
+
+.agents/
+.specify/
+specs/
+docs/

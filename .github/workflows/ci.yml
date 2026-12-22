@@ -1,7 +1,42 @@
 name: CI
 on: [push, pull_request]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  checks:
+  lint-typecheck-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run check:migrations
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+
+  build-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  openapi-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run openapi-lint
+
+  unit-integration-tests:
     runs-on: ubuntu-latest
     services:
       core-db:
@@ -35,9 +70,6 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
       - name: Prepare PostgreSQL extensions for parallel API tests
         run: >-
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1
@@ -52,13 +84,13 @@ jobs:
           REQUIRE_PG_TESTS: '1'
           CINEMAS_TEST_DATABASE_URL: postgresql://test:test@localhost:${{ job.services.cinemas-test-db.ports[5432] }}/cinemas_test
           MOVIES_TEST_DATABASE_URL: postgresql://test:test@localhost:${{ job.services.cinemas-test-db.ports[5432] }}/cinemas_test
-      - run: npm run build
-      - run: npm audit --omit=dev --audit-level=high
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: coverage, path: coverage }
+
   compose-e2e:
     runs-on: ubuntu-latest
+    needs: [lint-typecheck-format, build-audit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,6 +100,13 @@ jobs:
       - run: docker compose up --build -d --wait
         env:
           PAYMENT_SERVICE_SECRET: local-payment-service-secret-change-me
+          RATE_LIMIT_MAX: '1000'
+          RATE_LIMIT_WINDOW_MS: '60000'
+          AUTH_RATE_LIMIT_MAX: '1000'
+      - run: docker compose exec -T core npm run db:migrate -w @skycinema/core
+      - run: docker compose exec -T core npm run db:seed -w @skycinema/core
+      - run: docker compose exec -T payment npm run db:migrate -w @skycinema/payment
+      - run: docker compose exec -T notification npm run db:migrate -w @skycinema/notification
       - run: docker compose exec -T core-db createdb -U sky_core sky_core_test
       - run: docker compose exec -T core-db createdb -U sky_core sky_movies_test
       - run: docker compose exec -T notification-db createdb -U sky_notification sky_notification_test
@@ -76,20 +115,20 @@ jobs:
         env:
           CORE_TEST_DATABASE_URL: postgresql://sky_core:local_core_only@127.0.0.1:5541/sky_core_test
           MOVIES_TEST_DATABASE_URL: postgresql://sky_core:local_core_only@127.0.0.1:5541/sky_movies_test
+          NOTIFICATION_TEST_DATABASE_URL: postgresql://sky_notification:local_notification_only@127.0.0.1:5543/sky_notification_test
+          PAYMENT_TEST_DATABASE_URL: postgresql://sky_payment:local_payment_only@127.0.0.1:5542/sky_payment_test
           REQUIRE_PG_TESTS: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: week1-integration-coverage, path: coverage/week1 }
-      - name: Run all browser tests within Core's per-IP request limit
-        shell: bash
-        run: |
-          npm run test:e2e -- --shard=1/2
-          # Both shards share the runner's IP. Wait for Core's current window to end.
-          quota=$(curl -sS -o /dev/null -w '%header{ratelimit}' http://localhost:8080/api/v1/health)
-          if [[ "$quota" =~ reset=([0-9]+) ]]; then
-            sleep "$((BASH_REMATCH[1] + 1))"
-          fi
-          npm run test:e2e -- --shard=2/2
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
       - run: docker compose logs
         if: failure()
       - run: docker compose down

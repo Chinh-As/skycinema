@@ -92,6 +92,12 @@ export const createSeatHoldRequestSchema = z.object({
     .array(z.string().trim().min(1, 'Mã ghế không hợp lệ'))
     .min(1, 'Vui lòng chọn ít nhất 1 ghế trước khi giữ chỗ.')
     .max(8, 'Tối đa 8 chỗ mỗi lượt đặt.'),
+  expectedTicketCount: z
+    .number()
+    .int('Số vé phải là số nguyên.')
+    .min(1, 'Số vé tối thiểu là 1.')
+    .max(8, 'Tối đa 8 vé mỗi lượt đặt.')
+    .optional(),
 });
 export type CreateSeatHoldRequest = z.infer<typeof createSeatHoldRequestSchema>;
 
@@ -138,3 +144,5 @@ export * from './demo-email';
 export * from './payment';
 
 export * from './bookings';
+export * from './reports';
+export * from './notifications';

@@ -6,10 +6,16 @@ import {
   fetchOnSaleShowtimes,
 } from '../../apps/web/src/features/bookings/seat-map-api';
 import {
+  computeRemainingHoldSeconds,
+  computeServerClockOffsetMs,
   seatStatusLabel,
   toggleSeatSelection,
 } from '../../apps/web/src/features/bookings/seat-map-logic';
-import { lookupGuestBooking } from '../../apps/web/src/features/bookings/bookings-api';
+import { isLiveHoldExpired } from '../../apps/web/src/features/bookings/bookings-logic';
+import {
+  fetchStaffBookings,
+  lookupGuestBooking,
+} from '../../apps/web/src/features/bookings/bookings-api';
 
 describe('Web Bookings & Seat Map Client (Spec 007)', () => {
   afterEach(() => {
@@ -64,13 +70,26 @@ describe('Web Bookings & Seat Map Client (Spec 007)', () => {
             data: [
               {
                 id: '11111111-1111-4111-8111-111111111111',
+                movieId: '33333333-3333-4333-8333-333333333333',
+                roomId: '44444444-4444-4444-8444-444444444444',
+                cinemaId: '55555555-5555-4555-8555-555555555555',
                 movieTitle: 'Đào, Phở và Piano',
                 cinemaName: 'SkyCinema Nguyễn Trãi',
                 roomName: 'Phòng 03',
-                startsAt: '2026-12-20T19:30:00+07:00',
-                format: '2D Phụ đề',
+                ageRating: 'T13',
+                durationMinutes: 100,
+                posterUrl: null,
+                startsAtIso: '2026-12-20T19:30:00+07:00',
+                endsAtIso: '2026-12-20T14:10:00.000Z',
+                format: '2D',
+                status: 'on_sale',
+                minPriceVnd: 75_000,
+                onlineBookingClosed: false,
+                capacityAtSale: 100,
+                prices: { standard: 75_000 },
               },
             ],
+            pagination: { page: 1, pageSize: 20, total: 1 },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
@@ -92,6 +111,33 @@ describe('Web Bookings & Seat Map Client (Spec 007)', () => {
     await expect(fetchOnSaleShowtimes()).rejects.toBeInstanceOf(
       BookingApiError,
     );
+  });
+
+  it('computes the checkout countdown from the server time and expiry', () => {
+    const clientNow = Date.parse('2026-12-20T12:00:30.000Z');
+    const serverNowIso = '2026-12-20T12:00:00.000Z';
+    const expiresAtIso = '2026-12-20T12:05:00.000Z';
+    const offset = computeServerClockOffsetMs(serverNowIso, clientNow);
+
+    expect(computeRemainingHoldSeconds(expiresAtIso, clientNow + offset)).toBe(
+      300,
+    );
+    expect(
+      computeRemainingHoldSeconds(expiresAtIso, clientNow + offset + 300_000),
+    ).toBe(0);
+  });
+
+  it('blocks checkout when the server-issued hold deadline has elapsed', () => {
+    const handoff = {
+      expiresAtIso: '2026-12-20T12:05:00.000Z',
+      serverTimeOffsetMs: 30_000,
+    };
+    expect(
+      isLiveHoldExpired(handoff, Date.parse('2026-12-20T12:04:29.999Z')),
+    ).toBe(false);
+    expect(
+      isLiveHoldExpired(handoff, Date.parse('2026-12-20T12:04:30.000Z')),
+    ).toBe(true);
   });
 
   it('supports lookupGuestBooking for pending_payment and confirmed statuses without leaking PII in URL', async () => {
@@ -128,6 +174,44 @@ describe('Web Bookings & Seat Map Client (Spec 007)', () => {
       '/api/v1/bookings/lookup',
       expect.objectContaining({
         method: 'POST',
+        credentials: 'include',
+      }),
+    );
+  });
+
+  it('loads the staff booking list from Core with server-side filters', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: {
+            bookings: [],
+            cinemas: [
+              {
+                cinemaId: '11111111-1111-4111-8111-111111111111',
+                name: 'SkyCinema Nguyễn Trãi',
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const result = await fetchStaffBookings(
+      {
+        query: '  SKC-123  ',
+        status: 'confirmed',
+        cinemaId: '11111111-1111-4111-8111-111111111111',
+      },
+      { accessToken: 'staff-token' },
+    );
+
+    expect(result.bookings).toEqual([]);
+    expect(result.cinemas[0]?.name).toBe('SkyCinema Nguyễn Trãi');
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/v1/staff/bookings?query=SKC-123&status=confirmed&cinemaId=11111111-1111-4111-8111-111111111111',
+      expect.objectContaining({
+        method: 'GET',
         credentials: 'include',
       }),
     );

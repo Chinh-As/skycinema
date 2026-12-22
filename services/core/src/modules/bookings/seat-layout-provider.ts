@@ -19,6 +19,7 @@ export interface SeatLayoutProvider {
 }
 
 const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const DEMO_CINEMA_ID = '00000000-0000-4000-8000-000000000401';
 
 function buildStandardAuditoriumSeats(): SeatLayoutItem[] {
   const seats: SeatLayoutItem[] = [];
@@ -100,7 +101,7 @@ export class SeededSeatLayoutProvider implements SeatLayoutProvider {
           ageRating: 'T13',
           formatLabel: '2D Phụ đề',
           durationMinutes: 100,
-          cinemaId: 'cinema-nguyen-trai',
+          cinemaId: DEMO_CINEMA_ID,
           cinemaName: 'SkyCinema Nguyễn Trãi',
           roomName: 'Phòng 03',
           startsAtIso: futureShowtimeIso(7, 19, 30),
@@ -120,7 +121,7 @@ export class SeededSeatLayoutProvider implements SeatLayoutProvider {
           ageRating: 'T18',
           formatLabel: '2D Tiếng Việt',
           durationMinutes: 131,
-          cinemaId: 'cinema-nguyen-trai',
+          cinemaId: DEMO_CINEMA_ID,
           cinemaName: 'SkyCinema Nguyễn Trãi',
           roomName: 'Phòng 02',
           startsAtIso: futureShowtimeIso(7, 21, 45),
@@ -140,7 +141,7 @@ export class SeededSeatLayoutProvider implements SeatLayoutProvider {
           ageRating: 'T13',
           formatLabel: '2D Phụ đề',
           durationMinutes: 100,
-          cinemaId: 'cinema-nguyen-trai',
+          cinemaId: DEMO_CINEMA_ID,
           cinemaName: 'SkyCinema Nguyễn Trãi',
           roomName: 'Phòng 01',
           startsAtIso: new Date(Date.now() + 10 * 60_000).toISOString(),

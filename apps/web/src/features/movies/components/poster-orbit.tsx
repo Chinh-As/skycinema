@@ -233,9 +233,9 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
     };
     apply(frame.getBoundingClientRect().width);
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) =>
-      apply(entry.contentRect.width),
-    );
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) apply(entry.contentRect.width);
+    });
     observer.observe(frame);
     return () => observer.disconnect();
   }, []);
@@ -243,9 +243,9 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
   useEffect(() => {
     const section = sectionRef.current;
     if (!section || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) =>
-      setInView(entry.isIntersecting),
-    );
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setInView(entry.isIntersecting);
+    });
     observer.observe(section);
     return () => observer.disconnect();
   }, []);
@@ -279,11 +279,13 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
   }
 
   const active = movies[activeIndex] ?? movies[0];
+  if (!active) return null;
   const nowShowing = active.releaseState === 'now-showing';
   const detailPath = `/movies/${active.id}`;
 
   return (
     <>
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <section
         ref={sectionRef}
         aria-roledescription="carousel"
@@ -349,9 +351,6 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
                     draggable={false}
                     tabIndex={front ? 0 : -1}
                     aria-hidden={front ? undefined : true}
-                    aria-label={
-                      front ? `${movie.title}, xem chi tiết phim` : undefined
-                    }
                     onMouseDown={(event) => {
                       if (!front) event.preventDefault();
                     }}
@@ -366,6 +365,11 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
                       height: layout.cardHeight,
                     }}
                   >
+                    {front && (
+                      <span className="sr-only">
+                        {movie.title}, xem chi tiết phim
+                      </span>
+                    )}
                     <Sunlit
                       className={cn(
                         'size-full rounded-poster transition-[translate,box-shadow] duration-200 motion-safe:group-hover:-translate-y-1',

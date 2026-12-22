@@ -49,4 +49,4 @@ Xem thêm [hướng dẫn callback Payment → Core](../../../../payment/CALLBAC
 1. `docker compose up --build -d --wait` (đảm bảo `PAYMENT_CALLBACK_ENABLED=true`, `PAYMENT_SERVICE_SECRET` và `PAYMENT_CALLBACK_SECRET` khớp giữa `core` và `payment`).
 2. Mở `/showtimes/<showtime-uuid-thật>/seats` (chọn suất chiếu thật từ `GET /api/v1/showtimes`) → chọn ghế (ghế bảo trì hiển thị `Không khả dụng`) → giữ ghế → chuyển `/checkout/:holdId` → chọn combo thật từ bảng `combos` & nhập thông tin → tạo đơn (`POST /api/v1/bookings`) → nhận callback (`succeeded`/`failed`/`expired`) → tra cứu vé tại `/lookup` (`POST /api/v1/bookings/lookup`).
 3. Xem Swagger UI tại `http://localhost:3001/docs` để thử nghiệm trực tiếp các endpoint.
-4. Chạy bộ kiểm thử tự động: `npm test` và `npm run test:coverage`.
+4. Chạy bộ kiểm thử tự động: `npm run check:quiet` (nhanh), `npm test` và `npm run test:coverage`.

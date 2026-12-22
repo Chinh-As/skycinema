@@ -1,18 +1,28 @@
-import { createApp } from './app';
+import pino from 'pino';
+import { startGracefulServer, startTelemetry } from '@skycinema/service-kit';
+import { createAppWithLifecycle } from './app';
 import { env } from './config';
 import { db } from './db';
-import pino from 'pino';
 import {
   createCallbackWorker,
   startCallbackWorker,
 } from './modules/callbacks/worker';
+
 const logger = pino({ level: env.LOG_LEVEL });
+const telemetryPromise = startTelemetry({ serviceName: 'skycinema-payment' });
+
 const worker =
   env.PAYMENT_CALLBACK_ENABLED === 'true'
     ? startCallbackWorker(
         createCallbackWorker({
           database: db,
           url: env.PAYMENT_CALLBACK_URL,
+          refundUrl:
+            env.PAYMENT_REFUND_CALLBACK_URL ||
+            env.PAYMENT_CALLBACK_URL.replace(
+              /payment-callback$/,
+              'refund-callback',
+            ),
           secret: env.PAYMENT_CALLBACK_SECRET,
           timeoutMs: env.PAYMENT_CALLBACK_TIMEOUT_MS,
           maxAttempts: env.PAYMENT_CALLBACK_MAX_ATTEMPTS,
@@ -25,21 +35,20 @@ const worker =
           ),
       )
     : null;
-const server = createApp().listen(env.PORT, '0.0.0.0', () =>
-  console.log('payment listening on ' + env.PORT),
-);
-const shutdown = () => {
-  server.close(() => {
-    void (async () => {
-      await worker?.stop();
-      await db.destroy();
-      process.exit(0);
-    })();
-  });
-  setTimeout(
-    () => process.exit(1),
-    env.PAYMENT_CALLBACK_TIMEOUT_MS + 10000,
-  ).unref();
-};
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+
+const { app, setDraining } = createAppWithLifecycle();
+
+startGracefulServer({
+  app,
+  service: 'payment',
+  port: env.PORT,
+  logger,
+  setDraining,
+  shutdownTimeoutMs: env.PAYMENT_CALLBACK_TIMEOUT_MS + 10_000,
+  onShutdown: async () => {
+    const telemetry = await telemetryPromise;
+    await worker?.stop();
+    await telemetry.shutdown();
+    await db.destroy();
+  },
+});

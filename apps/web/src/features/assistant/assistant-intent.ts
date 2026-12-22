@@ -186,7 +186,7 @@ export function parseQuestion(
   const cinema = context.cinemas.find((item) =>
     cinemaAliases(item).some((alias) => plain.includes(` ${alias} `)),
   );
-  const format = plain.match(/\b(imax|3d|2d)\b/)?.[1].toUpperCase() as
+  const format = plain.match(/\b(imax|3d|2d)\b/)?.[1]?.toUpperCase() as
     ShowtimeFormat | undefined;
 
   const entities = {

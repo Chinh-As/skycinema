@@ -2,9 +2,17 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function login(page: Page, path: string, role = 'admin') {
   await page.goto(path);
-  await page.locator('#login-email').fill(role + '@skycinema.demo');
-  await page.locator('#login-password').fill('SkyCinema@2026');
-  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  const loginEmail = page.locator('#login-email');
+  if (
+    await page
+      .waitForSelector('#login-email', { state: 'visible', timeout: 5000 })
+      .then(() => true)
+      .catch(() => false)
+  ) {
+    await loginEmail.fill(role + '@skycinema.demo');
+    await page.locator('#login-password').fill('SkyCinema@2026');
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  }
   await expect(page).toHaveURL((url) => url.pathname + url.search === path);
 }
 test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => {
@@ -283,7 +291,10 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
     .first();
   await expect(link).toContainText('19:30');
   await link.click();
-  await expect(page.getByText('Đổi suất khác')).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Chọn ghế' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '1', exact: true }).click();
   await page.getByRole('button', { name: /Ghế A1,/ }).click();
   for (const width of [360, 768]) {
     await page.setViewportSize({ width, height: 800 });

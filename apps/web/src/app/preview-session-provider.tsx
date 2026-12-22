@@ -1,36 +1,58 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { PreviewSessionContext } from './preview-session-context';
 
-const STORAGE_KEY = 'skycinema.preview-session';
+const PREVIEW_ENABLED =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_PREVIEW === 'true';
 
-function readSignedIn() {
-  try {
-    return sessionStorage.getItem(STORAGE_KEY) === 'signed-in';
-  } catch {
-    return false;
-  }
-}
-
-function writeSignedIn(signedIn: boolean) {
-  try {
-    if (signedIn) sessionStorage.setItem(STORAGE_KEY, 'signed-in');
-    else sessionStorage.removeItem(STORAGE_KEY);
-    return true;
-  } catch {
-    return false;
-  }
-}
+type PreviewRuntime = typeof import('./preview-session-runtime');
 
 export function PreviewSessionProvider({ children }: { children: ReactNode }) {
-  const [signedIn, setSignedIn] = useState(readSignedIn);
+  const [signedIn, setSignedIn] = useState(false);
+  const runtimeRef = useRef<PreviewRuntime | null>(null);
+
+  useEffect(() => {
+    if (!PREVIEW_ENABLED) return;
+    let active = true;
+    void import('./preview-session-runtime').then((mod) => {
+      if (!active) return;
+      runtimeRef.current = mod;
+      setSignedIn(mod.readPreviewSignedIn());
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const signIn = useCallback(() => {
-    writeSignedIn(true);
+    if (!PREVIEW_ENABLED) return;
+    if (runtimeRef.current) {
+      runtimeRef.current.writePreviewSignedIn(true);
+    } else {
+      void import('./preview-session-runtime').then((mod) => {
+        runtimeRef.current = mod;
+        mod.writePreviewSignedIn(true);
+      });
+    }
     setSignedIn(true);
   }, []);
 
   const signOut = useCallback(() => {
-    writeSignedIn(false);
+    if (!PREVIEW_ENABLED) return;
+    if (runtimeRef.current) {
+      runtimeRef.current.writePreviewSignedIn(false);
+    } else {
+      void import('./preview-session-runtime').then((mod) => {
+        runtimeRef.current = mod;
+        mod.writePreviewSignedIn(false);
+      });
+    }
     setSignedIn(false);
   }, []);
 

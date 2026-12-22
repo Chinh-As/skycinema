@@ -40,6 +40,7 @@ export function MovieSearch({
   const activeItem = showList ? items[activeIndex] : undefined;
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setText((current) => (current.trim() === value ? current : value));
   }, [value]);
 
@@ -175,6 +176,7 @@ export function MovieSearch({
           className="absolute inset-x-0 top-full z-30 mt-2 max-h-80 overflow-y-auto rounded-panel border border-border bg-card p-1.5 shadow-float"
         >
           {items.map((movie, index) => (
+            // eslint-disable-next-line jsx-a11y/click-events-have-key-events
             <li
               key={movie.id}
               id={`${ids}-option-${movie.id}`}

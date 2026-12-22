@@ -33,11 +33,15 @@ export function AccountMenu() {
         <button
           {...trigger}
           type="button"
-          aria-label={`Tài khoản: ${displayName}`}
           className="inline-flex min-h-11 items-center gap-3 rounded-control pr-2 pl-1 text-sm font-semibold transition-colors duration-150 hover:bg-current/10"
         >
-          <AccountAvatar initials={initials} />
-          <span>{displayName}</span>
+          <span aria-hidden="true">
+            <AccountAvatar initials={initials} />
+          </span>
+          <span>
+            <span className="sr-only">Tài khoản: </span>
+            {displayName}
+          </span>
           <ChevronDown aria-hidden="true" className="size-4" />
         </button>
       )}

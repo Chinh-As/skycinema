@@ -6,7 +6,11 @@ import {
   formatTime,
   fromDateKey,
 } from '../../lib/format';
-import { DEMO_TODAY } from '../../mocks/demo-clock';
+function todayInVietnam(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+  }).format(new Date());
+}
 import { moviesApi } from '../movies/api/movies-api';
 import { showtimesApi } from '../movies/api/showtimes-api';
 import { SHOWTIME_FORMATS, type TimeSlot } from '../movies/movie-filters';
@@ -154,7 +158,7 @@ function groupByMovie(showtimes: ShowtimeWithMovie[], catalog: Catalog) {
   return [...groups.values()].sort(
     (a, b) =>
       byFeatured(a.movie, b.movie) ||
-      a.showtimes[0].startsAt.localeCompare(b.showtimes[0].startsAt),
+      a.showtimes[0]!.startsAt.localeCompare(b.showtimes[0]!.startsAt),
   );
 }
 
@@ -162,12 +166,12 @@ async function scheduleAnswer(question: ParsedQuestion, catalog: Catalog) {
   const movie = catalog.movies.find((item) => item.id === question.movieId);
   if (movie?.releaseState === 'coming-soon') return comingSoonMovie(movie);
 
-  const firstDate = catalog.dates[0];
-  const lastDate = catalog.dates[catalog.dates.length - 1];
+  const firstDate = catalog.dates[0] ?? '';
+  const lastDate = catalog.dates[catalog.dates.length - 1] ?? firstDate;
   if (question.date && !catalog.dates.includes(question.date)) {
     return reply(
       [
-        text('Lịch chiếu mẫu hiện có từ '),
+        text('Lịch chiếu hiện có từ '),
         strong(formatDate(fromDateKey(firstDate))),
         text(' đến '),
         strong(formatDate(fromDateKey(lastDate))),
@@ -241,7 +245,8 @@ async function scheduleAnswer(question: ParsedQuestion, catalog: Catalog) {
 
   const groups = groupByMovie(open, catalog);
   const [top] = groups;
-  const first = top.showtimes[0];
+  const first = top?.showtimes[0];
+  if (!top || !first) return unknownAnswer();
   return reply(
     [
       text('Bạn có thể xem '),
@@ -487,11 +492,11 @@ function wait(ms: number, signal?: AbortSignal) {
       reject(signal.reason);
       return;
     }
-    const timer = window.setTimeout(resolve, ms);
+    const timer = globalThis.setTimeout(resolve, ms);
     signal?.addEventListener(
       'abort',
       () => {
-        window.clearTimeout(timer);
+        globalThis.clearTimeout(timer);
         reject(signal.reason);
       },
       { once: true },
@@ -517,7 +522,7 @@ async function ask(
     dates,
   };
   const parsed = parseQuestion(question, {
-    today: DEMO_TODAY,
+    today: todayInVietnam(),
     movies: catalog.movies,
     cinemas,
   });
