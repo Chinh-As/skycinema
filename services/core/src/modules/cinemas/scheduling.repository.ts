@@ -53,8 +53,10 @@ function screenings(db: Knex) {
     .join('cinemas as c', 'c.id', 'r.cinema_id')
     .joinRaw(
       `cross join lateral (
-    select min(p.price_vnd) as lowest, bool_and(coalesce(p.price_vnd between 1 and ?,false)) as complete
-    from (select distinct seat_type from seats where room_id=s.room_id) types
+    select min(p.price_vnd) filter (where types.sellable) as lowest,
+           bool_or(types.sellable) and bool_and(coalesce(p.price_vnd between 1 and ?,false)) as complete
+    from (select seat_type, bool_or(is_available) as sellable
+          from seats where room_id=s.room_id group by seat_type) types
     left join price_rules p on p.showtime_id=s.id and p.seat_type=types.seat_type
  ) ticket`,
       [MAX_CINEMA_UNIT_PRICE],
@@ -234,7 +236,7 @@ export function editScreening(
         if (!valid)
           throw new ScheduleError(
             'MISSING_PRICES',
-            'Phòng cần có ghế và đủ giá vé trước khi mở bán',
+            'Phòng cần có ghế khả dụng và đủ giá vé trước khi mở bán',
           );
         if (old.starts_at.getTime() <= Date.now() + ONLINE_SALES_CUTOFF_MS)
           throw new ScheduleError(

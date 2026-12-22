@@ -71,6 +71,7 @@ export const cinemaRoomsListResponseSchema = z.object({
 });
 
 const seatLocation = {
+  isAvailable: z.boolean(),
   id,
   code,
   row: z.string().regex(/^[A-Z]{1,3}$/),
@@ -95,6 +96,7 @@ export const saveRoomSeatsSchema = z.strictObject({
   seats: z
     .array(
       z.strictObject({
+        isAvailable: z.boolean().optional(),
         row: seatLocation.row,
         col: seatLocation.col,
         type: z.enum(['standard', 'vip', 'couple']),
@@ -139,6 +141,7 @@ export const cinemaRoomSeatsResponseSchema = z.object({
     version: z.int().nonnegative(),
     locked: z.boolean(),
     capacity: z.number().int().nonnegative(),
+    sellableCapacity: z.number().int().nonnegative(),
     rows: z.array(seatLocation.row),
     seats: z.array(physicalSeatSchema),
   }),

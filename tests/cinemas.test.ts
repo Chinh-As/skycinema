@@ -659,6 +659,68 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         await assignment.update({ cinema_id: demoCinemaId });
       }
     });
+    it('preserves maintenance flags, counts sellable places and freezes them at sale', async () => {
+      const room = await createRoom(demoCinemaId, 'MAINTENANCE');
+      const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
+      const standard = { row: 'A', col: 1, type: 'standard' };
+      const pair = { row: 'B', col: 1, type: 'couple' };
+      const save = (version: number, seats: object[]) =>
+        api('put', url, adminToken).send({ version, seats });
+      const unavailable = { ...standard, isAvailable: false };
+      const blockedPair = { ...pair, isAvailable: false };
+      const first = await save(0, [unavailable, blockedPair]).expect(200);
+      expect(first.body.data).toMatchObject({
+        capacity: 3,
+        sellableCapacity: 0,
+        version: 1,
+      });
+      const created = await api('post', path)
+        .send({
+          ...input,
+          roomId: room.id,
+          startsAtIso: '2041-09-20T12:00:00Z',
+        })
+        .expect(201);
+      const showUrl = path + '/' + created.body.data.id;
+      await api('put', showUrl + '/prices', adminToken)
+        .send(prices)
+        .expect(200);
+      await api('patch', showUrl).send({ status: 'on_sale' }).expect(409);
+      const unchanged = await save(1, [standard, pair]).expect(200);
+      expect(unchanged.body.data).toMatchObject({
+        sellableCapacity: 0,
+        version: 1,
+      });
+      const restored = await save(1, [
+        unavailable,
+        { ...pair, isAvailable: true },
+      ]).expect(200);
+      expect(restored.body.data).toMatchObject({
+        capacity: 3,
+        sellableCapacity: 2,
+        version: 2,
+        seats: [
+          { isAvailable: false },
+          { id: first.body.data.seats[1].id, isAvailable: true },
+        ],
+      });
+      const sale = await api('patch', showUrl)
+        .send({ status: 'on_sale' })
+        .expect(200);
+      expect(sale.body.data).toMatchObject({
+        capacityAtSale: 2,
+        minPriceVnd: prices.couple,
+      });
+      await save(2, [unavailable, blockedPair]).expect(409);
+      expect(
+        (
+          await database('cinema_report_showtimes')
+            .where({ showtime_id: created.body.data.id })
+            .first()
+        ).capacity_at_sale,
+      ).toBe(2);
+    });
+
     it('lets only admins save valid positions for a room in the specified cinema', async () => {
       const room = await createRoom(demoCinemaId, 'LAYOUT');
       const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
@@ -678,6 +740,7 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         [{ ...first, col: 101 }],
         [{ ...first, row: 'A1' }],
         [{ ...first, type: 'unknown' }],
+        [{ ...first, isAvailable: 'false' }],
         [{ ...first, code: 'A1' }],
       ])
         await api('put', url, adminToken)
