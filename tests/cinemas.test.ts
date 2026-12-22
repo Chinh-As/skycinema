@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import knex, { type Knex } from 'knex';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   cinemaResponseSchema,
   MAX_CINEMA_UNIT_PRICE,
@@ -161,6 +161,111 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       } finally {
         await admin.destroy();
       }
+    }
+  });
+
+  it('runs the manager demo and shares the same sellable seats with bookings and reporting', async () => {
+    const trx = await database.transaction();
+    try {
+      const demo = createApp({ database: trx });
+      await trx.seed.run({ specific: '007_combos.cjs' });
+      const seed = () =>
+        trx.seed.run({ specific: '010_showtime_operations_demo.cjs' });
+      await seed();
+      const login = async () => {
+        const res = await request(demo)
+          .post('/api/v1/auth/login')
+          .send({ email: 'manager@skycinema.demo', password: 'SkyCinema@2026' })
+          .expect(200);
+        return 'Bearer ' + res.body.data.accessToken;
+      };
+      let token = await login();
+      const managerRoom = await request(demo)
+        .get(root + '/' + demoCinemaId + '/rooms/' + networkId(506) + '/seats')
+        .set('Authorization', token)
+        .expect(200);
+      expect(managerRoom.body.data).toMatchObject({
+        capacity: 10,
+        sellableCapacity: 9,
+        locked: true,
+      });
+
+      const show = '/api/v1/showtimes/' + networkId(705);
+      const guest = request.agent(demo);
+      const layout = await guest.get(show + '/seat-layout').expect(200);
+      expect(layout.body.data.seats).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'A2',
+            id: networkId(622),
+            isAvailable: false,
+          }),
+          expect.objectContaining({ code: 'A1', priceVnd: 75_000 }),
+          expect.objectContaining({ code: 'B1', priceVnd: 95_000 }),
+          expect.objectContaining({
+            code: 'C1-C2',
+            seatCount: 2,
+            priceVnd: 190_000,
+          }),
+        ]),
+      );
+      const combos = await guest
+        .get('/api/v1/combos')
+        .query({ cinemaId: demoCinemaId })
+        .expect(200);
+      expect(combos.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'SOLO', priceVnd: 65_000 }),
+          expect.objectContaining({ code: 'DUO', priceVnd: 95_000 }),
+        ]),
+      );
+      const map = await guest.get(show + '/seats').expect(200);
+      expect(map.body.data.seats).toContainEqual(
+        expect.objectContaining({ id: networkId(622), status: 'unavailable' }),
+      );
+      const refused = await guest
+        .post(show + '/holds')
+        .send({ seatIds: [networkId(621), networkId(622)] })
+        .expect(409);
+      expect(refused.body.error.code).toBe('SEAT_UNAVAILABLE');
+      await guest
+        .post(show + '/holds')
+        .send({ seatIds: [networkId(621)] })
+        .expect(201);
+
+      const change = (status: string) =>
+        request(demo)
+          .patch('/api/v1/admin/showtimes/' + networkId(706))
+          .set('Authorization', token)
+          .send({ status });
+      const opened = await change('on_sale').expect(200);
+      const early = await change('started').expect(409);
+      expect(early.body.error.code).toBe('TOO_EARLY');
+
+      // Keep real PostgreSQL and authentication, advance only the application's clock.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(opened.body.data.startsAtIso));
+      token = await login();
+      await change('started').expect(200);
+      vi.setSystemTime(new Date(opened.body.data.endsAtIso));
+      token = await login();
+      await change('completed').expect(200);
+      await seed();
+      const rows = await trx('cinema_report_showtimes')
+        .where({ room_id: networkId(506), cinema_id: demoCinemaId })
+        .select('showtime_id', 'status', 'capacity_at_sale')
+        .orderBy('showtime_id');
+      expect(rows).toEqual([
+        { showtime_id: networkId(705), status: 'on_sale', capacity_at_sale: 9 },
+        {
+          showtime_id: networkId(706),
+          status: 'completed',
+          capacity_at_sale: 9,
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+      await trx.rollback();
     }
   });
 
