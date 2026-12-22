@@ -146,7 +146,7 @@ export function createAppWithLifecycle({
   app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
   app.use(
     '/api/v1/admin/reports',
-    createReportsRouter(createKnexReportsRepository(database)),
+    createReportsRouter(createKnexReportsRepository(database), database),
   );
   app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
