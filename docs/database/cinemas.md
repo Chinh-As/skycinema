@@ -22,11 +22,11 @@ erDiagram
 
 Các bảng dùng `id uuid` làm PK với mặc định `gen_random_uuid()`, và `created_at`, `updated_at` kiểu `timestamptz`, mặc định `now()`. Các cột bên dưới đều bắt buộc. API cập nhật `updated_at` khi sửa.
 
-| Bảng      | Cột bổ sung                                                                                                                     | Ràng buộc và chỉ mục                                                                                                                                                                         |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cinemas` | `code varchar(32)`, `name varchar(120)`, `address varchar(255)`, `is_active boolean DEFAULT true`                               | `code` duy nhất. Tên và địa chỉ có nội dung.                                                                                                                                                 |
-| `rooms`   | `cinema_id uuid`, `code varchar(32)`, `name varchar(120)`, `is_active boolean DEFAULT true`, `layout_version integer DEFAULT 0` | FK đến `cinemas.id`, `ON DELETE RESTRICT`. Unique `(cinema_id, code)` phục vụ liệt kê phòng theo rạp.                                                                                        |
-| `seats`   | `room_id uuid`, `code varchar(32)`, `row_label varchar(3)`, `column_number smallint`, `seat_type varchar(8)`                    | FK đến `rooms.id`, `ON DELETE RESTRICT`. Unique `(room_id, code)` và `(room_id, row_label, column_number)`. Hàng gồm 1–3 chữ in hoa, cột từ 1 đến 100, loại `standard`, `vip` hoặc `couple`. |
+| Bảng      | Cột bổ sung                                                                                                                                                | Ràng buộc và chỉ mục                                                                                                                                                                         |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cinemas` | `code varchar(32)`, `name varchar(120)`, `address varchar(255)`, `is_active boolean DEFAULT true`                                                          | `code` duy nhất. Tên và địa chỉ có nội dung.                                                                                                                                                 |
+| `rooms`   | `cinema_id uuid`, `code varchar(32)`, `name varchar(120)`, `is_active boolean DEFAULT true`, `layout_version integer DEFAULT 0`                            | FK đến `cinemas.id`, `ON DELETE RESTRICT`. Unique `(cinema_id, code)` phục vụ liệt kê phòng theo rạp.                                                                                        |
+| `seats`   | `room_id uuid`, `code varchar(32)`, `row_label varchar(3)`, `column_number smallint`, `seat_type varchar(8)`, `is_available boolean NOT NULL DEFAULT TRUE` | FK đến `rooms.id`, `ON DELETE RESTRICT`. Unique `(room_id, code)` và `(room_id, row_label, column_number)`. Hàng gồm 1–3 chữ in hoa, cột từ 1 đến 100, loại `standard`, `vip` hoặc `couple`. |
 
 Mã rạp/phòng dùng chữ in hoa, số và dấu gạch ngang giữa các nhóm ký tự. Mã ghế và vị trí duy nhất trong một phòng. Cột là thứ tự của mục chọn trong hàng. Một mục `couple` đại diện cả cặp, có một UUID ổn định và tính hai chỗ. Sức chứa là tổng số chỗ từ sơ đồ, gồm hai chỗ cho mỗi ghế đôi.
 
@@ -43,11 +43,21 @@ Khi thay đổi sơ đồ, phiên bản tăng một lần. Vị trí giữ nguy�
 `showtimes` có khóa chính `id uuid`, `room_id uuid` FK đến `rooms`, `movie_id uuid` FK đến `movies`, `starts_at` và `ends_at` kiểu `timestamptz`, `format` (`2D`, `3D`, `IMAX`), `status` mặc định `draft`, `capacity_at_sale integer NULL` và timestamps. Hai FK dùng `ON DELETE RESTRICT`. Có chỉ mục thời gian và chỉ mục theo phim/phòng kết hợp thời gian.
 
 - PostgreSQL chặn hai khoảng chiếu giao nhau trong cùng phòng bằng exclusion constraint trên `room_id` và `tstzrange(starts_at, ends_at, '[)')`. Suất đã hủy nhường lại khung giờ cho suất mới.
-- Khi mở bán, trigger tính `capacity_at_sale` từ ghế trong phòng đang hoạt động, với ghế đôi tính hai chỗ. Trigger giữ nguyên sức chứa, phòng, phim, giờ chiếu, định dạng và ID sau lần mở bán đầu tiên. Suất hủy trước khi mở bán có sức chứa `NULL`.
+- Khi mở bán, trigger tính `capacity_at_sale` từ các ghế có `is_available = true` trong phòng đang hoạt động, với ghế đôi tính hai chỗ. Trigger giữ nguyên sức chứa, phòng, phim, giờ chiếu, định dạng và ID sau lần mở bán đầu tiên. Suất hủy trước khi mở bán có sức chứa `NULL`.
 - `cinema_report_showtimes` là view trong Core, mỗi dòng một suất. View cung cấp UUID suất và phim, tên phim, UUID/mã/tên rạp và phòng, giờ bắt đầu/kết thúc, định dạng, trạng thái và sức chứa lúc mở bán.
 - Seed báo cáo có ba suất đã hoàn tất trong ngày **05–06/12/2026** theo giờ Việt Nam, mỗi suất có sức chứa 10 khi chạy với sơ đồ ghế mẫu. [UUID và cách chạy](../../services/core/src/modules/cinemas/README.md).
 
 ### Chính — lấy dữ liệu lấp đầy trong Core
+
+[Suất vận hành mẫu và cách thử với Thái](../../services/core/src/modules/cinemas/README.md#demo-vận-hành-và-đối-chiếu-lấp-đầy) dùng rạp `DEMO-CINEMA`, phòng `OPS-01`. Chạy truy vấn sau để đối chiếu riêng suất 705.
+
+```sql
+SELECT showtime_id, cinema_id, cinema_code, status, capacity_at_sale
+FROM cinema_report_showtimes
+WHERE showtime_id = '00000000-0000-4000-8000-000000000705';
+```
+
+Mẫu số là **9 chỗ** tại thời điểm mở bán. Giữ ghế tạm thời không làm thay đổi mẫu số hoặc tăng số chỗ đã bán. Ví dụ một đơn đã xác nhận gồm A1 và C1–C2 chiếm 3 chỗ, tỷ lệ lấp đầy của riêng suất này là **33,33%**.
 
 Dùng UUID `cinema_id` để áp dụng phạm vi rạp của manager và dùng `starts_at` để lọc kỳ báo cáo. Mốc lọc chuyển từ ngày theo `Asia/Ho_Chi_Minh` sang hai thời điểm có múi giờ, lấy đầu mút bắt đầu và loại đầu mút kết thúc.
 
