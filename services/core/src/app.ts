@@ -15,10 +15,12 @@ import {
   createAdminUsersRouter,
   createAuthEmailDispatcher,
   createAuthRouter,
+  createGoogleOAuthProvider,
   createKnexAuthRepository,
   createUsersRouter,
   type AuthEmailDispatcher,
   type AuthRepository,
+  type GoogleOAuthProvider,
 } from './modules/auth';
 import { isBookingsError } from './modules/bookings/bookings.errors';
 import {
@@ -56,6 +58,7 @@ export interface CreateAppOptions {
   database?: Knex;
   authRepository?: AuthRepository;
   authEmailDispatcher?: AuthEmailDispatcher;
+  googleOAuthProvider?: GoogleOAuthProvider;
   bookingsRepository?: BookingsRepository;
   seatLayoutProvider?: SeatLayoutProvider;
   comboCatalogProvider?: ComboCatalogProvider;
@@ -68,6 +71,7 @@ export function createApp({
   database = db,
   authRepository,
   authEmailDispatcher,
+  googleOAuthProvider,
   bookingsRepository,
   seatLayoutProvider,
   comboCatalogProvider,
@@ -148,13 +152,23 @@ export function createApp({
   const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
   const resolvedEmailDispatcher =
     authEmailDispatcher ?? createAuthEmailDispatcher();
+  const resolvedGoogleOAuth =
+    googleOAuthProvider ?? createGoogleOAuthProvider();
   app.use(
     '/api/v1/auth',
-    createAuthRouter(resolvedAuthRepo, resolvedEmailDispatcher),
+    createAuthRouter(
+      resolvedAuthRepo,
+      resolvedEmailDispatcher,
+      resolvedGoogleOAuth,
+    ),
   );
   app.use(
     '/api/v1/users',
-    createUsersRouter(resolvedAuthRepo, resolvedEmailDispatcher),
+    createUsersRouter(
+      resolvedAuthRepo,
+      resolvedEmailDispatcher,
+      resolvedGoogleOAuth,
+    ),
   );
   app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
   app.use('/api/v1/cinemas', createCinemasRouter(database));

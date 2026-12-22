@@ -2,8 +2,19 @@ export {
   createAdminUsersRouter,
   createAuthRouter,
   createUsersRouter,
+  OAUTH_STATE_COOKIE_NAME,
   REFRESH_COOKIE_NAME,
 } from './router';
+export {
+  createGoogleOAuthProvider,
+  createOAuthStateValue,
+  createPkcePair,
+  signOAuthStateCookie,
+  verifyOAuthStateCookie,
+  type GoogleOAuthProvider,
+  type GoogleOAuthProviderOptions,
+  type OAuthStatePayload,
+} from './google-oauth';
 export {
   createAuthEmailDispatcher,
   EmailDeliveryError,
@@ -15,6 +26,7 @@ export {
 export {
   createKnexAuthRepository,
   DuplicateEmailError,
+  OAuthAccountConflictError,
   toAuthUser,
   type AdminCreateUserInput,
   type AdminListUsersFilter,
@@ -37,6 +49,8 @@ export type {
   ActionTokenPurpose,
   ActionTokenRecord,
   AuthenticatedUser,
+  GoogleIdentity,
+  OAuthAccountRecord,
   RefreshTokenRecord,
   UserRecord,
 } from './types';

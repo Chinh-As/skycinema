@@ -3,6 +3,7 @@ import type { AuthUser, UserRole, UserStatus } from '@skycinema/contracts';
 import type {
   ActionTokenPurpose,
   ActionTokenRecord,
+  OAuthAccountRecord,
   RefreshTokenRecord,
   UserRecord,
 } from './types';
@@ -119,12 +120,39 @@ export interface AuthRepository {
     userId: string,
     input: { status: 'active' | 'locked'; lockedReason: string | null },
   ): Promise<UserRecord | null>;
+
+  findOAuthAccount(
+    provider: 'google',
+    providerUserId: string,
+  ): Promise<OAuthAccountRecord | null>;
+  findOAuthAccountsByUserId(userId: string): Promise<OAuthAccountRecord[]>;
+  linkOAuthAccount(input: {
+    userId: string;
+    provider: 'google';
+    providerUserId: string;
+    providerEmail: string;
+  }): Promise<OAuthAccountRecord>;
+  unlinkOAuthAccount(userId: string, provider: 'google'): Promise<boolean>;
+  createOAuthUserAndLink(input: {
+    email: string;
+    fullName: string;
+    provider: 'google';
+    providerUserId: string;
+    providerEmail: string;
+  }): Promise<UserRecord>;
 }
 
 export class DuplicateEmailError extends Error {
   constructor() {
     super('Email đã được đăng ký');
     this.name = 'DuplicateEmailError';
+  }
+}
+
+export class OAuthAccountConflictError extends Error {
+  constructor(message = 'Tài khoản Google đã được liên kết') {
+    super(message);
+    this.name = 'OAuthAccountConflictError';
   }
 }
 
@@ -174,6 +202,26 @@ type DbAssignmentRow = {
   cinema_id: string;
   assigned_by?: string | null;
 };
+
+type DbOAuthAccountRow = {
+  id: string;
+  user_id: string;
+  provider: 'google';
+  provider_user_id: string;
+  provider_email: string;
+  linked_at: Date | string;
+};
+
+function mapOAuthAccountRow(row: DbOAuthAccountRow): OAuthAccountRecord {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    provider: row.provider,
+    providerUserId: row.provider_user_id,
+    providerEmail: row.provider_email,
+    linkedAt: toDate(row.linked_at),
+  };
+}
 
 function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
@@ -795,6 +843,87 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
           assignments.map((row) => row.cinema_id),
         );
       });
+    },
+
+    async findOAuthAccount(
+      provider: 'google',
+      providerUserId: string,
+    ): Promise<OAuthAccountRecord | null> {
+      const row = await knex<DbOAuthAccountRow>('user_oauth_accounts')
+        .where({ provider, provider_user_id: providerUserId })
+        .first();
+      return row ? mapOAuthAccountRow(row) : null;
+    },
+
+    async findOAuthAccountsByUserId(
+      userId: string,
+    ): Promise<OAuthAccountRecord[]> {
+      const rows = await knex<DbOAuthAccountRow>('user_oauth_accounts')
+        .where({ user_id: userId })
+        .orderBy('linked_at', 'desc');
+      return rows.map(mapOAuthAccountRow);
+    },
+
+    async linkOAuthAccount(input): Promise<OAuthAccountRecord> {
+      try {
+        const [inserted] = await knex<DbOAuthAccountRow>('user_oauth_accounts')
+          .insert({
+            user_id: input.userId,
+            provider: input.provider,
+            provider_user_id: input.providerUserId,
+            provider_email: input.providerEmail,
+          })
+          .returning('*');
+        return mapOAuthAccountRow(inserted);
+      } catch (error) {
+        if (isPgUniqueViolation(error)) {
+          throw new OAuthAccountConflictError();
+        }
+        throw error;
+      }
+    },
+
+    async unlinkOAuthAccount(
+      userId: string,
+      provider: 'google',
+    ): Promise<boolean> {
+      const deleted = await knex('user_oauth_accounts')
+        .where({ user_id: userId, provider })
+        .del();
+      return deleted > 0;
+    },
+
+    async createOAuthUserAndLink(input): Promise<UserRecord> {
+      try {
+        return await knex.transaction(async (trx) => {
+          const now = new Date();
+          const [inserted] = await trx<DbUserRow>('users')
+            .insert({
+              email: input.email,
+              password_hash: null,
+              full_name: input.fullName,
+              phone: null,
+              role: 'customer',
+              status: 'active',
+              email_verified_at: now,
+            })
+            .returning('*');
+
+          await trx('user_oauth_accounts').insert({
+            user_id: inserted.id,
+            provider: input.provider,
+            provider_user_id: input.providerUserId,
+            provider_email: input.providerEmail,
+          });
+
+          return mapRowToRecord(inserted, []);
+        });
+      } catch (error) {
+        if (isPgUniqueViolation(error)) {
+          throw new DuplicateEmailError();
+        }
+        throw error;
+      }
     },
   };
 }

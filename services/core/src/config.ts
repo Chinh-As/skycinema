@@ -59,6 +59,17 @@ const rawEnv = z
     APP_BASE_URL: z.string().url().default('http://localhost:5173'),
     NOTIFICATION_API_URL: z.string().url().optional(),
     NOTIFICATION_SERVICE_TOKEN: z.string().min(16).optional(),
+    GOOGLE_CLIENT_ID: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v ? v : undefined)),
+    GOOGLE_CLIENT_SECRET: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v ? v : undefined)),
+    GOOGLE_REDIRECT_URI: optionalNonEmptyUrl,
   })
   .superRefine((val, ctx) => {
     if (val.NODE_ENV === 'production' && !val.JWT_ACCESS_SECRET) {
