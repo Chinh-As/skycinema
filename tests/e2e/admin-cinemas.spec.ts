@@ -110,6 +110,9 @@ test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => 
   for (const width of [360, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(map).toBeVisible();
+    expect(await map.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
@@ -227,6 +230,10 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   ).toBeVisible();
   await expect(page.getByLabel('Ngày chiếu')).toHaveValue(day);
   await page.getByRole('button', { name: 'Mở bán', exact: true }).click();
+  await expect(dialog).toContainText('SkyCinema Nguyễn Trãi');
+  await expect(dialog).toContainText('Phòng 01');
+  await expect(dialog).toContainText(day.split('-').reverse().join('/'));
+  await expect(dialog).toContainText('19:30 – 21:08');
   await dialog.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(dialog).toBeHidden();
   await expect(
@@ -234,6 +241,10 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
       has: page.locator('a[href="/showtimes/' + showtime.id + '/seats"]'),
     }),
   ).toContainText('Đang mở bán');
+  await expect(
+    page.getByRole('button', { name: 'Bắt đầu chiếu' }),
+  ).toBeDisabled();
+  await expect(page.getByText(/Có thể bắt đầu lúc 19:30/)).toBeVisible();
   const response = await page.request.get('/api/v1/showtimes?date=' + day);
   expect(response.ok()).toBe(true);
   const { data } = await response.json();
@@ -258,6 +269,14 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await link.click();
   await expect(page.getByText('Đổi suất khác')).toHaveCount(0);
   await page.getByRole('button', { name: /Ghế A1,/ }).click();
+  for (const width of [360, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    const proceed = page.getByRole('button', { name: 'Tiếp tục', exact: true });
+    await expect(proceed).toBeEnabled();
+    // A trial click also verifies that the floating assistant does not intercept taps.
+    await proceed.click({ trial: true, timeout: 5000 });
+  }
+  await page.setViewportSize({ width: 1280, height: 850 });
   await page.getByRole('button', { name: 'Giữ ghế & Tiếp tục' }).click();
   await page
     .getByRole('button', { name: 'Tiếp tục Combo & thông tin' })

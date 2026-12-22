@@ -102,7 +102,12 @@ Tạo suất với thời gian còn trống. Ví dụ sau dùng phim và phòng 
 2. GET `/api/v1/showtimes?date=2030-03-15&format=2D&fromTime=19:00&toTime=21:00`. Có thể thêm movieId và cinemaId. Lọc theo giờ Việt Nam, gồm mốc đầu và loại mốc cuối. Dùng id của suất để chuyển sang `/showtimes/{id}/seats`. Tắt nút đặt nếu onlineBookingClosed bằng true.
 3. GET `/api/v1/combos?cinemaId=00000000-0000-4000-8000-000000000401`. Ví dụ tạo combo bằng POST quản trị với `{"cinemaId":"00000000-0000-4000-8000-000000000401","code":"FAMILY","name":"Combo gia đình","priceVnd":150000}`. Để ngừng bán, PATCH `{"isActive":false}`. Khi tạo đơn, phía đặt chỗ cần kiểm tra lại combo còn bán đúng rạp và chụp giá từ server.
 
-Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ bản nháp được phép hủy. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá. Từ giờ chiếu có thể chuyển `on_sale → started → completed`.
+Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ bản nháp được phép hủy. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế khả dụng và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá.
+
+- Khi tạo, sửa hoặc mở bán, Core đối chiếu ngày bắt đầu suất theo giờ Việt Nam với `releaseDate` từ danh sách phim. Có thể bán vé trước ngày khởi chiếu cho suất diễn ra từ ngày khởi chiếu. Suất sớm hơn bị từ chối với 400 `BEFORE_RELEASE`.
+- `GET /api/v1/admin/showtimes` kèm `serverNowIso` và `salesCutoffMs` để giao diện tính thời gian thao tác. Core kiểm tra lại khi nhận PATCH. Chỉ bắt đầu trong khoảng từ giờ chiếu đến trước giờ kết thúc. Trước giờ cho phép trả 409 `TOO_EARLY`, bắt đầu muộn trả 409 `SHOWTIME_ENDED`. Nếu phòng còn suất đang chiếu, trả 409 `ROOM_IN_USE`.
+- Từ giờ kết thúc, gửi `status: completed` để kết thúc suất `started`. Nếu quên ghi nhận lúc bắt đầu, chỉ xác nhận trực tiếp từ `on_sale` khi phim thực sự đã chiếu. Core không tự chuyển trạng thái.
+- Các seed 005, 006, 008 và 009 bỏ qua phòng không có ghế khả dụng. Sau khi khôi phục ghế, chạy lại seed để thêm suất còn thiếu. Số chỗ của các suất đã mở bán giữ nguyên.
 
 ## Dữ liệu và kiểm thử
 
