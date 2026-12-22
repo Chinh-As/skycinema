@@ -172,9 +172,21 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
   const movie = found(
     await db('movies')
       .where({ id: input.movieId, status: 'active' })
-      .first('duration_minutes')
+      .first(
+        'duration_minutes',
+        db.raw(
+          "release_date <= (?::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS released",
+          [input.startsAtIso],
+        ),
+      )
       .forShare(),
   );
+  if (!movie.released)
+    throw new ScheduleError(
+      'BEFORE_RELEASE',
+      'Ngày chiếu phải từ ngày khởi chiếu của phim trở đi.',
+      400,
+    );
   const start = new Date(input.startsAtIso);
   if (start.getTime() <= Date.now())
     throw new ScheduleError(

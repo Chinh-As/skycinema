@@ -9,8 +9,12 @@ exports.seed = async function (knex) {
     const cinema = await trx('cinemas')
       .where({ id: cinemaId, code: 'DEMO-CINEMA', is_active: true })
       .first('id');
+    const tomorrow = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+    }).format(Date.now() + 86_400_000);
     const movie = await trx('movies')
       .where({ id: movieId, status: 'active' })
+      .where('release_date', '<=', tomorrow)
       .first('duration_minutes');
     if (!cinema || !movie) return;
 
@@ -52,9 +56,6 @@ exports.seed = async function (knex) {
       seats.map((seat, i) => ({ ...seat, id: demoId(621 + i) })),
     );
 
-    const tomorrow = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Ho_Chi_Minh',
-    }).format(Date.now() + 86_400_000);
     for (const [id, hour, status] of [
       [705, '19', 'on_sale'],
       [706, '10', 'draft'],

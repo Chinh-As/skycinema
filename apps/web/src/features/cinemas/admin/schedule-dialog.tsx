@@ -70,9 +70,10 @@ export function ScheduleDialog({
         ? selectedDate + 'T19:00'
         : '',
   );
-  const duration = film.data?.find(
-    (movie) => movie.id === movieId,
-  )?.durationMinutes;
+  const selectedFilm = film.data?.find((movie) => movie.id === movieId);
+  const duration = selectedFilm?.durationMinutes;
+  const beforeRelease =
+    !!selectedFilm && !!start && start.slice(0, 10) < selectedFilm.releaseDate;
   const startTime = Date.parse(start + '+07:00');
   const endTime =
     duration && Number.isFinite(startTime)
@@ -213,11 +214,28 @@ export function ScheduleDialog({
               Giờ bắt đầu (Việt Nam)
               <Input
                 type="datetime-local"
+                min={
+                  selectedFilm ? selectedFilm.releaseDate + 'T00:00' : undefined
+                }
                 required
                 value={start}
                 onChange={(e) => setStart(e.target.value)}
               />
             </label>
+            {selectedFilm && (
+              <p
+                role={beforeRelease ? 'alert' : undefined}
+                className={
+                  beforeRelease ? 'text-destructive' : 'text-muted-foreground'
+                }
+              >
+                {beforeRelease
+                  ? 'Chọn ngày chiếu từ '
+                  : 'Phim khởi chiếu ngày '}
+                {formatDate(selectedFilm.releaseDate)}
+                {beforeRelease ? ' trở đi.' : ''}
+              </p>
+            )}
             <p className="text-muted-foreground">
               {endTime !== undefined
                 ? 'Kết thúc lúc ' +
@@ -321,6 +339,7 @@ export function ScheduleDialog({
             disabled={
               loading ||
               !!error ||
+              beforeRelease ||
               (action.kind === 'showtimes' && !Number.isFinite(startTime))
             }
           >

@@ -1115,6 +1115,43 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       }
     });
 
+    it('uses the Vietnam release day on create, edit and opening, including advance sales', async () => {
+      const trx = await database.transaction();
+      try {
+        const server = createApp({ database: trx });
+        const film = trx('movies').where({ id: movieId });
+        await film.clone().update({ release_date: '2045-05-12' });
+        const create = (startsAtIso: string) =>
+          request(server)
+            .post(path)
+            .set('Authorization', manager)
+            .send({ ...input, startsAtIso });
+        const early = '2045-05-11T16:59:59Z';
+        const midnight = '2045-05-11T17:00:00Z';
+        expect((await create(early).expect(400)).body.error.code).toBe(
+          'BEFORE_RELEASE',
+        );
+        const draft = await create(midnight).expect(201);
+        const url = path + '/' + draft.body.data.id;
+        const patch = (body: object) =>
+          request(server).patch(url).set('Authorization', manager).send(body);
+        await patch({ startsAtIso: early }).expect(400);
+        await request(server)
+          .put(url + '/prices')
+          .set('Authorization', adminToken)
+          .send(prices)
+          .expect(200);
+        await film.clone().update({ release_date: '2045-05-13' });
+        expect(
+          (await patch({ status: 'on_sale' }).expect(400)).body.error.code,
+        ).toBe('BEFORE_RELEASE');
+        await patch({ startsAtIso: '2045-05-13T00:00:00+07:00' }).expect(200);
+        await patch({ status: 'on_sale' }).expect(200);
+      } finally {
+        await trx.rollback();
+      }
+    });
+
     it('rejects overlapping running states and prevents finishing early', async () => {
       const room = await createRoom(demoCinemaId, 'RUNNING');
       await api(

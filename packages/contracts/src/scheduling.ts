@@ -84,6 +84,7 @@ export const cinemaComboSchema = comboInputSchema.extend({
   priceVnd: money,
 });
 export const filmOptionSchema = z.object({
+  releaseDate: z.iso.date(),
   id,
   title: z.string(),
   durationMinutes: z.number(),
