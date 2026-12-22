@@ -31,6 +31,7 @@ interface RoomRow {
 type CinemaRow = Omit<RoomRow, 'cinema_id'> & { address: string };
 
 interface SeatRow {
+  is_available: boolean;
   id: string;
   room_id: string;
   code: string;
@@ -84,6 +85,7 @@ function seatDto(row: SeatRow): PhysicalSeat {
     code: row.code,
     row: row.row_label,
     col: row.column_number,
+    isAvailable: row.is_available,
   };
   return row.seat_type === 'couple'
     ? { ...location, type: 'couple', seatCount: 2, pairId: row.id }
@@ -167,6 +169,10 @@ async function roomLayout(
     version: room.layout_version,
     seats,
     capacity: seats.reduce((sum, seat) => sum + seat.seatCount, 0),
+    sellableCapacity: seats.reduce(
+      (sum, seat) => sum + (seat.isAvailable ? seat.seatCount : 0),
+      0,
+    ),
     rows: [...new Set(seats.map((s) => s.row))],
   };
 }
@@ -283,18 +289,27 @@ export function createCinemasRepository(db: Knex) {
           current.seats.map((s) => [s.row + ':' + s.col, s]),
         );
         const additions = [];
+        const availabilityChanges = new Map<boolean, string[]>();
         for (const seat of numberRoomSeats(input.seats)) {
           const key = seat.row + ':' + seat.col;
           const prior = removed.get(key);
-          if (prior?.code === seat.code && prior.type === seat.type)
+          // Older editors omit isAvailable. Keep the flag at the same physical position.
+          const available = seat.isAvailable ?? prior?.isAvailable ?? true;
+          if (prior?.code === seat.code && prior.type === seat.type) {
             removed.delete(key);
-          else
+            if (available !== prior.isAvailable) {
+              const ids = availabilityChanges.get(available) ?? [];
+              ids.push(prior.id);
+              availabilityChanges.set(available, ids);
+            }
+          } else
             additions.push({
               room_id: roomId,
               row_label: seat.row,
               column_number: seat.col,
               code: seat.code,
               seat_type: seat.type,
+              is_available: available,
             });
         }
         // Only replace changed positions. Keep UUIDs for unaffected seats.
@@ -307,7 +322,13 @@ export function createCinemasRepository(db: Knex) {
             )
             .del();
         if (additions.length) await trx('seats').insert(additions);
-        if (removed.size || additions.length)
+        for (const [available, ids] of availabilityChanges) {
+          await trx('seats')
+            .where({ room_id: roomId })
+            .whereIn('id', ids)
+            .update({ is_available: available, updated_at: trx.fn.now() });
+        }
+        if (removed.size || additions.length || availabilityChanges.size)
           await trx('rooms')
             .where({ id: roomId })
             .update({

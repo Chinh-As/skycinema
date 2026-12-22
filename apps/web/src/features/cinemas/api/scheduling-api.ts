@@ -2,7 +2,7 @@ import { apiRequest } from '@/lib/api';
 import {
   comboListSchema,
   comboResponseSchema,
-  scheduleListSchema,
+  adminScheduleListSchema,
   scheduleResponseSchema,
   filmOptionsSchema,
 } from '@skycinema/contracts';
@@ -37,7 +37,7 @@ export function createSchedulingApi(accessToken: string) {
         ),
       ),
     list: async (params: URLSearchParams) =>
-      scheduleListSchema.parse(await request('showtimes?' + params)),
+      adminScheduleListSchema.parse(await request('showtimes?' + params)),
     combos: async (params: URLSearchParams) =>
       comboListSchema.parse(await request('combos?' + params)),
     save: async (

@@ -53,8 +53,10 @@ function screenings(db: Knex) {
     .join('cinemas as c', 'c.id', 'r.cinema_id')
     .joinRaw(
       `cross join lateral (
-    select min(p.price_vnd) as lowest, bool_and(coalesce(p.price_vnd between 1 and ?,false)) as complete
-    from (select distinct seat_type from seats where room_id=s.room_id) types
+    select min(p.price_vnd) filter (where types.sellable) as lowest,
+           bool_or(types.sellable) and bool_and(coalesce(p.price_vnd between 1 and ?,false)) as complete
+    from (select seat_type, bool_or(is_available) as sellable
+          from seats where room_id=s.room_id group by seat_type) types
     left join price_rules p on p.showtime_id=s.id and p.seat_type=types.seat_type
  ) ticket`,
       [MAX_CINEMA_UNIT_PRICE],
@@ -154,6 +156,7 @@ async function lockScreening(db: Knex, id: string, scope?: string[]) {
     movie_id: string;
     room_id: string;
     starts_at: Date;
+    ends_at: Date;
     format: ScheduleItem['format'];
   }>('s.*');
   return found(row);
@@ -169,9 +172,21 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
   const movie = found(
     await db('movies')
       .where({ id: input.movieId, status: 'active' })
-      .first('duration_minutes')
+      .first(
+        'duration_minutes',
+        db.raw(
+          "release_date <= (?::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS released",
+          [input.startsAtIso],
+        ),
+      )
       .forShare(),
   );
+  if (!movie.released)
+    throw new ScheduleError(
+      'BEFORE_RELEASE',
+      'Ngày chiếu phải từ ngày khởi chiếu của phim trở đi.',
+      400,
+    );
   const start = new Date(input.startsAtIso);
   if (start.getTime() <= Date.now())
     throw new ScheduleError(
@@ -201,7 +216,7 @@ export function createScreening(
 }
 const transitions: Record<ScheduleItem['status'], ScheduleItem['status'][]> = {
   draft: ['on_sale', 'cancelled'],
-  on_sale: ['started'],
+  on_sale: ['started', 'completed'],
   started: ['completed'],
   completed: [],
   cancelled: [],
@@ -234,7 +249,7 @@ export function editScreening(
         if (!valid)
           throw new ScheduleError(
             'MISSING_PRICES',
-            'Phòng cần có ghế và đủ giá vé trước khi mở bán',
+            'Phòng cần có ghế khả dụng và đủ giá vé trước khi mở bán',
           );
         if (old.starts_at.getTime() <= Date.now() + ONLINE_SALES_CUTOFF_MS)
           throw new ScheduleError(
@@ -242,8 +257,35 @@ export function editScreening(
             'Đã qua hạn mở bán trực tuyến',
           );
       }
-      if (input.status === 'started' && Date.now() < old.starts_at.getTime())
-        throw new ScheduleError('TOO_EARLY', 'Chưa đến giờ chiếu');
+      if (input.status === 'started') {
+        // Serialize starts for different screenings as well as retries on this one.
+        await trx('rooms')
+          .where({ id: old.room_id })
+          .forNoKeyUpdate()
+          .first('id');
+        const now = Date.now();
+        if (now < old.starts_at.getTime())
+          throw new ScheduleError('TOO_EARLY', 'Chưa đến giờ chiếu');
+        if (now >= old.ends_at.getTime())
+          throw new ScheduleError(
+            'SHOWTIME_ENDED',
+            'Đã qua giờ kết thúc suất chiếu',
+          );
+        const running = await trx('showtimes')
+          .where({ room_id: old.room_id, status: 'started' })
+          .first('id');
+        if (running)
+          throw new ScheduleError(
+            'ROOM_IN_USE',
+            'Hãy kết thúc suất đang chiếu trong phòng này trước.',
+          );
+      }
+      // An operator can also confirm a missed start after the scheduled end.
+      if (input.status === 'completed' && Date.now() < old.ends_at.getTime())
+        throw new ScheduleError(
+          'TOO_EARLY',
+          'Chưa đến giờ kết thúc suất chiếu',
+        );
       changes.status = input.status;
     } else if (current !== 'draft')
       throw new ScheduleError(

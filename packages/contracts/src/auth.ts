@@ -232,6 +232,45 @@ export const uuidParamSchema = z.object({
   id: z.string().uuid('Mã định danh không hợp lệ'),
 });
 
+export const OAUTH_PROVIDERS = ['google'] as const;
+export const oauthProviderSchema = z.enum(OAUTH_PROVIDERS);
+export type OAuthProvider = z.infer<typeof oauthProviderSchema>;
+
+export const oauthProviderParamSchema = z.object({
+  provider: oauthProviderSchema,
+});
+
+export const oauthAccountSchema = z.object({
+  id: z.string().uuid(),
+  provider: oauthProviderSchema,
+  providerEmail: z.string().email(),
+  linkedAt: z.string().datetime(),
+});
+export type OAuthAccount = z.infer<typeof oauthAccountSchema>;
+
+export const oauthAccountsResponseSchema = z.object({
+  data: z.object({
+    accounts: z.array(oauthAccountSchema),
+    hasPassword: z.boolean(),
+    googleEnabled: z.boolean(),
+  }),
+});
+export type OAuthAccountsResponse = z.infer<typeof oauthAccountsResponseSchema>;
+
+export const authProvidersResponseSchema = z.object({
+  data: z.object({
+    google: z.boolean(),
+  }),
+});
+export type AuthProvidersResponse = z.infer<typeof authProvidersResponseSchema>;
+
+export const googleLinkUrlResponseSchema = z.object({
+  data: z.object({
+    url: z.string().url(),
+  }),
+});
+export type GoogleLinkUrlResponse = z.infer<typeof googleLinkUrlResponseSchema>;
+
 /**
  * Ensures post-login redirects only target safe internal application paths.
  */

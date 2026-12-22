@@ -26,20 +26,55 @@ API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, t�
 
 ## Lưu sơ đồ ghế
 
-Chạy migration `202612190001_room_layout_version.cjs` trước khi dùng. Lấy `version` và `locked` từ GET sơ đồ phòng. Ví dụ PUT cho phòng mới có lối đi ở cột 3 và sức chứa 4 chỗ.
+Migration ghế hiện có tên `202612220003_seat_availability.cjs`. Với CSDL mới, chạy `npm run db:migrate -w @skycinema/core` như thường lệ.
+
+Nếu CSDL Core đã chạy bản `202612220001_seat_availability.cjs`, sao lưu và tạm dừng các tiến trình migrate trước khi cập nhật lịch sử Knex một lần. Hai bản chỉ khác tên tệp. Kiểm tra đúng schema Core, chạy lệnh sau và xác nhận đúng một dòng được cập nhật trước khi chạy migrate. Nếu số dòng khác 1, kiểm tra lại lịch sử và cấu trúc bảng trước khi tiếp tục.
+
+```sql
+UPDATE knex_migrations
+SET name = '202612220003_seat_availability.cjs'
+WHERE name = '202612220001_seat_availability.cjs'
+  AND NOT EXISTS (
+    SELECT 1 FROM knex_migrations WHERE name = '202612220003_seat_availability.cjs'
+  )
+  AND EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'seats' AND column_name = 'is_available'
+  );
+```
+
+Lấy `version` và `locked` từ GET sơ đồ phòng. Ví dụ PUT cho phòng mới có lối đi ở cột 3, sức chứa 4 chỗ và 3 chỗ có thể bán.
 
 ```json
 {
   "version": 0,
   "seats": [
     { "row": "A", "col": 1, "type": "standard" },
-    { "row": "A", "col": 2, "type": "vip" },
+    { "row": "A", "col": 2, "type": "vip", "isAvailable": false },
     { "row": "A", "col": 4, "type": "couple" }
   ]
 }
 ```
 
 Mỗi hàng có tên gồm 1–3 chữ cái A–Z, cột từ 1 đến 100. Gửi 1–1000 vị trí riêng biệt. Server đánh số ghế, bỏ qua lối đi và tính ghế đôi cho cả cặp. Phiên bản cũ trả 409 `STALE_LAYOUT`. Phòng đã khóa trả 409 `LAYOUT_LOCKED`. Manager chỉ được xem sơ đồ thuộc rạp được gán.
+
+Trong **Chỉnh sửa sơ đồ**, admin chọn **Bảo trì** và bấm vào ghế để tạm ngừng bán hoặc khôi phục, sau đó lưu. API nhận toàn bộ sơ đồ. Nếu bỏ qua `isAvailable`, Core giữ trạng thái ở vị trí cũ và mặc định cho bán ghế mới. GET trả `capacity` cho sức chứa vật lý và `sellableCapacity` cho số chỗ có thể mở bán. Ghế đôi bảo trì trừ hai chỗ. Phòng cần ít nhất một chỗ có thể bán và đủ giá cho mọi loại ghế trước khi mở bán.
+
+## Demo vận hành và đối chiếu lấp đầy
+
+Tại thư mục gốc, trỏ Core vào PostgreSQL demo và chạy `npm run db:migrate -w @skycinema/core`, sau đó `npm run db:seed -w @skycinema/core`. Seed `010` tạo hai suất **Mùa Hoa Đá** 2D cho ngày kế tiếp theo giờ Việt Nam. Chạy lại seed giữ nguyên lịch và trạng thái. Sau ngày demo, tạo lịch mới kèm giá trong cùng phòng rồi dùng UUID mới, hoặc chạy trên CSDL demo mới để dùng lại các mã dưới đây.
+
+| Dữ liệu                             | UUID                                   |
+| ----------------------------------- | -------------------------------------- |
+| SkyCinema Nguyễn Trãi · DEMO-CINEMA | `00000000-0000-4000-8000-000000000401` |
+| Phòng vận hành · OPS-01             | `00000000-0000-4000-8000-000000000506` |
+| Thái và Chính · 19:00 · đang bán    | `00000000-0000-4000-8000-000000000705` |
+| Manager · 10:00 · nháp              | `00000000-0000-4000-8000-000000000706` |
+| Ghế A2 bảo trì                      | `00000000-0000-4000-8000-000000000622` |
+
+- **Manager** đăng nhập bằng `manager@skycinema.demo` với mật khẩu demo `SkyCinema@2026`. Vào `/admin/showtimes`, chọn ngày và phòng trên. Với suất 10:00, chọn **Mở bán** khi còn hơn 15 phút. Đến 10:00 chọn **Bắt đầu chiếu**, rồi **Kết thúc suất** lúc 11:38. API tương ứng là `PATCH /api/v1/admin/showtimes/{id}` với `status` lần lượt là `on_sale`, `started`, `completed`. Bắt đầu sớm trả 409 `TOO_EARLY`. Có thể chạy `npm test -- tests/cinemas.test.ts -t "runs the manager demo"` với `CINEMAS_TEST_DATABASE_URL` trỏ tới PostgreSQL kiểm thử. Test mô phỏng thời gian bắt đầu và kết thúc trong ứng dụng.
+- **Thái** mở `/showtimes/00000000-0000-4000-8000-000000000705/seats`. Kiểm tra A1 chọn được và A2 bị khóa. Với tiền tố `/api/v1/showtimes/{id}`, A2 có `isAvailable: false` ở `GET /seat-layout` và `status: unavailable` ở `GET /seats`. Gửi `POST /holds` với `{"seatIds":["00000000-0000-4000-8000-000000000622"]}` trả 409 `SEAT_UNAVAILABLE`. Giá thường 75.000 đ, VIP 95.000 đ, ghế đôi 190.000 đ/cặp. `GET /api/v1/combos?cinemaId=00000000-0000-4000-8000-000000000401` trả SOLO 65.000 đ và DUO 95.000 đ trên dữ liệu ban đầu.
+- **Chính** dùng suất 19:00, `capacity_at_sale = 9` gồm 2 chỗ thường, 3 VIP và 2 cặp ghế đôi. Phòng có 10 chỗ vật lý, A2 bảo trì. Xem [truy vấn đối chiếu](../../../../../docs/database/cinemas.md#chính--lấy-dữ-liệu-lấp-đầy-trong-core).
 
 ## Tích hợp đặt chỗ
 
@@ -84,7 +119,12 @@ Tạo suất với thời gian còn trống. Ví dụ sau dùng phim và phòng 
 2. GET `/api/v1/showtimes?date=2030-03-15&format=2D&fromTime=19:00&toTime=21:00`. Có thể thêm movieId và cinemaId. Lọc theo giờ Việt Nam, gồm mốc đầu và loại mốc cuối. Dùng id của suất để chuyển sang `/showtimes/{id}/seats`. Tắt nút đặt nếu onlineBookingClosed bằng true.
 3. GET `/api/v1/combos?cinemaId=00000000-0000-4000-8000-000000000401`. Ví dụ tạo combo bằng POST quản trị với `{"cinemaId":"00000000-0000-4000-8000-000000000401","code":"FAMILY","name":"Combo gia đình","priceVnd":150000}`. Để ngừng bán, PATCH `{"isActive":false}`. Khi tạo đơn, phía đặt chỗ cần kiểm tra lại combo còn bán đúng rạp và chụp giá từ server.
 
-Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ bản nháp được phép hủy. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá. Từ giờ chiếu có thể chuyển `on_sale → started → completed`.
+Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ bản nháp được phép hủy. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế khả dụng và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá.
+
+- Khi tạo, sửa hoặc mở bán, Core đối chiếu ngày bắt đầu suất theo giờ Việt Nam với `releaseDate` từ danh sách phim. Có thể bán vé trước ngày khởi chiếu cho suất diễn ra từ ngày khởi chiếu. Suất sớm hơn bị từ chối với 400 `BEFORE_RELEASE`.
+- `GET /api/v1/admin/showtimes` kèm `serverNowIso` và `salesCutoffMs` để giao diện tính thời gian thao tác. Core kiểm tra lại khi nhận PATCH. Chỉ bắt đầu trong khoảng từ giờ chiếu đến trước giờ kết thúc. Trước giờ cho phép trả 409 `TOO_EARLY`, bắt đầu muộn trả 409 `SHOWTIME_ENDED`. Nếu phòng còn suất đang chiếu, trả 409 `ROOM_IN_USE`.
+- Từ giờ kết thúc, gửi `status: completed` để kết thúc suất `started`. Nếu quên ghi nhận lúc bắt đầu, chỉ xác nhận trực tiếp từ `on_sale` khi phim thực sự đã chiếu. Core không tự chuyển trạng thái.
+- Các seed 005, 006, 008 và 009 bỏ qua phòng không có ghế khả dụng. Sau khi khôi phục ghế, chạy lại seed để thêm suất còn thiếu. Số chỗ của các suất đã mở bán giữ nguyên.
 
 ## Dữ liệu và kiểm thử
 

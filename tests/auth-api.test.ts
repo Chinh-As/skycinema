@@ -7,14 +7,19 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createApp } from '../services/core/src/app';
 import {
   createAuthEmailDispatcher,
+  createPkcePair,
   DuplicateEmailError,
   EmailDeliveryError,
+  OAuthAccountConflictError,
+  OAUTH_STATE_COOKIE_NAME,
   optionalAuth,
   requireAllowedOrigin,
   requireAuth,
   requireCinemaScope,
   requireRole,
+  signOAuthStateCookie,
   verifyAccessToken,
+  verifyOAuthStateCookie,
   type ActionTokenPurpose,
   type ActionTokenRecord,
   type AdminCreateUserInput,
@@ -25,6 +30,9 @@ import {
   type CreateActionTokenInput,
   type CreateRefreshTokenInput,
   type CreateUserInput,
+  type GoogleIdentity,
+  type GoogleOAuthProvider,
+  type OAuthAccountRecord,
   type PasswordResetEmailPayload,
   type RefreshTokenRecord,
   type UserRecord,
@@ -35,6 +43,7 @@ class InMemoryAuthRepository implements AuthRepository {
   private readonly users = new Map<string, UserRecord>();
   readonly refreshTokens = new Map<string, RefreshTokenRecord>();
   readonly actionTokens = new Map<string, ActionTokenRecord>();
+  readonly oauthAccounts = new Map<string, OAuthAccountRecord>();
 
   seed(record: UserRecord): void {
     this.users.set(record.id, record);
@@ -429,6 +438,131 @@ class InMemoryAuthRepository implements AuthRepository {
       await this.revokeAllUserRefreshTokens(userId, 'account_locked');
     }
     return { ...user, cinemaIds: [...user.cinemaIds] };
+  }
+
+  async findOAuthAccount(
+    provider: 'google',
+    providerUserId: string,
+  ): Promise<OAuthAccountRecord | null> {
+    for (const acc of this.oauthAccounts.values()) {
+      if (acc.provider === provider && acc.providerUserId === providerUserId) {
+        return { ...acc };
+      }
+    }
+    return null;
+  }
+
+  async findOAuthAccountsByUserId(
+    userId: string,
+  ): Promise<OAuthAccountRecord[]> {
+    return [...this.oauthAccounts.values()]
+      .filter((acc) => acc.userId === userId)
+      .map((acc) => ({ ...acc }));
+  }
+
+  async linkOAuthAccount(input: {
+    userId: string;
+    provider: 'google';
+    providerUserId: string;
+    providerEmail: string;
+  }): Promise<OAuthAccountRecord> {
+    for (const acc of this.oauthAccounts.values()) {
+      if (
+        (acc.provider === input.provider &&
+          acc.providerUserId === input.providerUserId) ||
+        (acc.userId === input.userId && acc.provider === input.provider)
+      ) {
+        throw new OAuthAccountConflictError();
+      }
+    }
+    const record: OAuthAccountRecord = {
+      id: randomUUID(),
+      userId: input.userId,
+      provider: input.provider,
+      providerUserId: input.providerUserId,
+      providerEmail: input.providerEmail,
+      linkedAt: new Date(),
+    };
+    this.oauthAccounts.set(record.id, record);
+    return { ...record };
+  }
+
+  async unlinkOAuthAccount(
+    userId: string,
+    provider: 'google',
+  ): Promise<boolean> {
+    for (const [id, acc] of this.oauthAccounts.entries()) {
+      if (acc.userId === userId && acc.provider === provider) {
+        this.oauthAccounts.delete(id);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async createOAuthUserAndLink(input: {
+    email: string;
+    fullName: string;
+    provider: 'google';
+    providerUserId: string;
+    providerEmail: string;
+  }): Promise<UserRecord> {
+    if (this.getRawByEmail(input.email)) {
+      throw new DuplicateEmailError();
+    }
+    const now = new Date();
+    const user: UserRecord = {
+      id: randomUUID(),
+      email: input.email,
+      passwordHash: null,
+      fullName: input.fullName,
+      phone: null,
+      role: 'customer',
+      status: 'active',
+      cinemaIds: [],
+      emailVerifiedAt: now,
+      lockedAt: null,
+      lockedReason: null,
+      lastLoginAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.users.set(user.id, user);
+    await this.linkOAuthAccount({
+      userId: user.id,
+      provider: input.provider,
+      providerUserId: input.providerUserId,
+      providerEmail: input.providerEmail,
+    });
+    return { ...user };
+  }
+}
+
+class FakeGoogleOAuthProvider implements GoogleOAuthProvider {
+  configured = true;
+  nextIdentity: GoogleIdentity = {
+    sub: 'google-sub-new-001',
+    email: 'google.user@skycinema.demo',
+    emailVerified: true,
+    name: 'Google New User',
+  };
+
+  isConfigured(): boolean {
+    return this.configured;
+  }
+
+  buildAuthorizationUrl({
+    state,
+    codeChallenge,
+  }: {
+    state: string;
+    codeChallenge: string;
+  }): string {
+    return `https://accounts.google.com/o/oauth2/v2/auth?state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(codeChallenge)}`;
+  }
+
+  async exchangeCodeForIdentity(): Promise<GoogleIdentity> {
+    return { ...this.nextIdentity };
   }
 }
 
@@ -1559,6 +1693,267 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         code: 'EMAIL_DELIVERY_UNCERTAIN',
         deliveryUncertain: true,
       });
+    });
+  });
+
+  describe('Google OAuth 2.0 (Milestone 4)', () => {
+    function makeOAuthCookie(
+      overrides: Partial<{
+        state: string;
+        codeVerifier: string;
+        returnTo: string;
+        mode: 'login' | 'link';
+        userId: string;
+        exp: number;
+      }> = {},
+    ) {
+      const state = overrides.state ?? 'test-oauth-state-value-123';
+      const { codeVerifier } = createPkcePair();
+      const signed = signOAuthStateCookie({
+        state,
+        codeVerifier: overrides.codeVerifier ?? codeVerifier,
+        returnTo: overrides.returnTo ?? '/profile',
+        mode: overrides.mode ?? 'login',
+        ...(overrides.userId ? { userId: overrides.userId } : {}),
+        exp: overrides.exp ?? Math.floor(Date.now() / 1000) + 600,
+      });
+      return { state, cookie: `${OAUTH_STATE_COOKIE_NAME}=${signed}` };
+    }
+
+    it('reports provider status and rejects unconfigured Google start with 503', async () => {
+      const unconfigured = new FakeGoogleOAuthProvider();
+      unconfigured.configured = false;
+      const oauthApp = createApp({
+        authRepository: repo,
+        authEmailDispatcher: emailDispatcher,
+        googleOAuthProvider: unconfigured,
+      });
+
+      const statusRes = await request(oauthApp).get('/api/v1/auth/providers');
+      expect(statusRes.status).toBe(200);
+      expect(statusRes.body.data.google).toBe(false);
+
+      const startRes = await request(oauthApp).get('/api/v1/auth/google');
+      expect(startRes.status).toBe(503);
+      expect(startRes.body.error.code).toBe('OAUTH_NOT_CONFIGURED');
+    });
+
+    it('creates PKCE state cookie, logs in new Google user, blocks unlinking last login method, and verifies state integrity', async () => {
+      const googleOAuth = new FakeGoogleOAuthProvider();
+      const oauthApp = createApp({
+        authRepository: repo,
+        authEmailDispatcher: emailDispatcher,
+        googleOAuthProvider: googleOAuth,
+      });
+
+      const statusRes = await request(oauthApp).get('/api/v1/auth/providers');
+      expect(statusRes.body.data.google).toBe(true);
+
+      const startRes = await request(oauthApp).get(
+        '/api/v1/auth/google?returnTo=/movies',
+      );
+      expect(startRes.status).toBe(302);
+      const locationUrl = new URL(startRes.headers.location);
+      const stateFromRedirect = locationUrl.searchParams.get('state') ?? '';
+      expect(stateFromRedirect.length).toBeGreaterThan(10);
+      const setCookies = ([] as string[]).concat(
+        startRes.headers['set-cookie'] ?? [],
+      );
+      const stateCookieHeader = setCookies.find((c) =>
+        c.startsWith(`${OAUTH_STATE_COOKIE_NAME}=`),
+      );
+      expect(stateCookieHeader).toContain('SameSite=Lax');
+      expect(stateCookieHeader).toContain('HttpOnly');
+
+      const stateCookiePair = stateCookieHeader!.split(';')[0];
+
+      // Mismatched state is rejected cleanly
+      const badStateRes = await request(oauthApp)
+        .get('/api/v1/auth/google/callback?state=wrong&code=abc')
+        .set('Cookie', stateCookiePair);
+      expect(badStateRes.status).toBe(302);
+      expect(badStateRes.headers.location).toContain(
+        'oauthError=invalid_state',
+      );
+
+      // Valid callback creates active Google user & issues refresh cookie
+      const callbackRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${encodeURIComponent(stateFromRedirect)}&code=valid-code`,
+        )
+        .set('Cookie', stateCookiePair);
+      expect(callbackRes.status).toBe(302);
+      expect(callbackRes.headers.location).toMatch(/\/movies$/);
+      const refreshCookie = cookiePair(callbackRes.headers['set-cookie']);
+      expect(refreshCookie).toContain('sky_refresh_token=');
+
+      // Refresh yields JWT for the new passwordless Google user
+      const refreshRes = await request(oauthApp)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', refreshCookie);
+      expect(refreshRes.status).toBe(200);
+      const accessToken = refreshRes.body.data.accessToken as string;
+      expect(refreshRes.body.data.user.email).toBe(
+        'google.user@skycinema.demo',
+      );
+
+      // Unlinking fails with 400 because Google is the only login method
+      const accountsRes = await request(oauthApp)
+        .get('/api/v1/users/me/oauth-accounts')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(accountsRes.status).toBe(200);
+      expect(accountsRes.body.data.hasPassword).toBe(false);
+      expect(accountsRes.body.data.accounts).toHaveLength(1);
+
+      const unlinkRes = await request(oauthApp)
+        .delete('/api/v1/users/me/oauth-accounts/google')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(unlinkRes.status).toBe(400);
+      expect(unlinkRes.body.error.code).toBe('CANNOT_UNLINK_LAST_LOGIN_METHOD');
+    });
+
+    it('blocks auto-linking on matching verified email, blocks unverified/locked conflicts, and supports explicit link/login/unlink', async () => {
+      const googleOAuth = new FakeGoogleOAuthProvider();
+      const oauthApp = createApp({
+        authRepository: repo,
+        authEmailDispatcher: emailDispatcher,
+        googleOAuthProvider: googleOAuth,
+      });
+
+      // Unverified Google email rejected
+      googleOAuth.nextIdentity = {
+        sub: 'google-sub-unverified',
+        email: 'unverified@gmail.com',
+        emailVerified: false,
+        name: 'Unverified',
+      };
+      const unvCookie = makeOAuthCookie();
+      const unvRes = await request(oauthApp)
+        .get(`/api/v1/auth/google/callback?state=${unvCookie.state}&code=c1`)
+        .set('Cookie', unvCookie.cookie);
+      expect(unvRes.headers.location).toContain(
+        'oauthError=google_email_not_verified',
+      );
+
+      // Existing unverified local account blocked (prevents pre-account takeover)
+      googleOAuth.nextIdentity = {
+        sub: 'google-sub-takeover',
+        email: 'pending@skycinema.demo',
+        emailVerified: true,
+        name: 'Pending User',
+      };
+      const pendingCookie = makeOAuthCookie();
+      const pendingRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${pendingCookie.state}&code=c2`,
+        )
+        .set('Cookie', pendingCookie.cookie);
+      expect(pendingRes.headers.location).toContain(
+        'oauthError=oauth_email_unverified_conflict',
+      );
+
+      // Existing locked account blocked
+      googleOAuth.nextIdentity = {
+        sub: 'google-sub-locked',
+        email: 'locked@skycinema.demo',
+        emailVerified: true,
+        name: 'Locked User',
+      };
+      const lockedCookie = makeOAuthCookie();
+      const lockedRes = await request(oauthApp)
+        .get(`/api/v1/auth/google/callback?state=${lockedCookie.state}&code=c3`)
+        .set('Cookie', lockedCookie.cookie);
+      expect(lockedRes.headers.location).toContain('oauthError=account_locked');
+
+      // Existing active local account with matching verified Google email MUST NOT auto-link
+      googleOAuth.nextIdentity = {
+        sub: 'google-sub-customer-same-email',
+        email: 'customer@skycinema.demo',
+        emailVerified: true,
+        name: 'Customer Same Email',
+      };
+      const sameEmailCookie = makeOAuthCookie();
+      const sameEmailRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${sameEmailCookie.state}&code=c-same`,
+        )
+        .set('Cookie', sameEmailCookie.cookie);
+      expect(sameEmailRes.status).toBe(302);
+      expect(sameEmailRes.headers.location).toContain(
+        'oauthError=oauth_link_required',
+      );
+      expect(cookiePair(sameEmailRes.headers['set-cookie'])).toBe('');
+      expect(repo.oauthAccounts.size).toBe(0);
+
+      // Explicit link & unlink for active customer with password
+      const { accessToken } = await loginAs('customer@skycinema.demo');
+      const linkUrlRes = await request(oauthApp)
+        .post('/api/v1/auth/google/link-url')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(linkUrlRes.status).toBe(200);
+      const linkState = new URL(linkUrlRes.body.data.url).searchParams.get(
+        'state',
+      )!;
+      const linkCookie = cookiePair(linkUrlRes.headers['set-cookie']);
+      const linkCookieHeader = ([] as string[])
+        .concat(linkUrlRes.headers['set-cookie'] ?? [])
+        .find((c) => c.startsWith(`${OAUTH_STATE_COOKIE_NAME}=`))!
+        .split(';')[0];
+      expect(linkCookie).toBe('');
+
+      googleOAuth.nextIdentity = {
+        sub: 'google-sub-customer',
+        email: 'customer.gmail@gmail.com',
+        emailVerified: true,
+        name: 'Customer Gmail',
+      };
+      const linkCallbackRes = await request(oauthApp)
+        .get(`/api/v1/auth/google/callback?state=${linkState}&code=c4`)
+        .set('Cookie', linkCookieHeader);
+      expect(linkCallbackRes.headers.location).toContain('oauth=linked');
+
+      // Once explicitly linked, Google login succeeds for that linked sub
+      const linkedLoginCookie = makeOAuthCookie({ returnTo: '/profile' });
+      const linkedLoginRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${linkedLoginCookie.state}&code=c5`,
+        )
+        .set('Cookie', linkedLoginCookie.cookie);
+      expect(linkedLoginRes.status).toBe(302);
+      expect(linkedLoginRes.headers.location).toMatch(/\/profile$/);
+      expect(cookiePair(linkedLoginRes.headers['set-cookie'])).toContain(
+        'sky_refresh_token=',
+      );
+
+      // Customer has password so unlinking succeeds
+      const unlinkOk = await request(oauthApp)
+        .delete('/api/v1/users/me/oauth-accounts/google')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(unlinkOk.status).toBe(200);
+
+      // Expired state cookie helper rejects safely
+      const expired = makeOAuthCookie({
+        exp: Math.floor(Date.now() / 1000) - 10,
+      });
+      expect(
+        verifyOAuthStateCookie(expired.cookie.split('=')[1], expired.state),
+      ).toBeNull();
+    });
+
+    it('documents all Google OAuth endpoints in OpenAPI', async () => {
+      const res = await request(app).get('/openapi.json');
+      expect(res.body.paths['/api/v1/auth/providers']?.get).toBeDefined();
+      expect(res.body.paths['/api/v1/auth/google']?.get).toBeDefined();
+      expect(
+        res.body.paths['/api/v1/auth/google/link-url']?.post,
+      ).toBeDefined();
+      expect(res.body.paths['/api/v1/auth/google/callback']?.get).toBeDefined();
+      expect(
+        res.body.paths['/api/v1/users/me/oauth-accounts']?.get,
+      ).toBeDefined();
+      expect(
+        res.body.paths['/api/v1/users/me/oauth-accounts/{provider}']?.delete,
+      ).toBeDefined();
     });
   });
 });
