@@ -24,11 +24,17 @@ Từ **Phòng chiếu**, chọn **Lịch chiếu của rạp**. Khi chuyển gi�
 
 Quản lý chỉ thấy rạp được gán, có thể lập lịch và xem giá. Admin có thể sửa rạp, phòng, giá và combo. Nếu URL chứa mã rạp ngoài phạm vi quản lý, chọn lại rạp được phép trước khi tạo suất.
 
+## Vận hành suất
+
+Kiểm tra phim, định dạng, rạp, phòng và ngày giờ trong hộp xác nhận. Với suất qua nửa đêm, hộp thoại hiển thị cả ngày kết thúc. Nút **Bắt đầu chiếu** và **Kết thúc suất** hiện mốc thao tác theo giờ máy chủ khi chưa đến giờ. Nếu quên ghi nhận lúc bắt đầu, sau giờ kết thúc chỉ chọn **Xác nhận đã chiếu** khi suất đó thực sự diễn ra.
+
 ## Chỉnh sơ đồ
 
 Vào **Rạp → Phòng chiếu → Sơ đồ ghế** trên một phòng mới. Chọn **Tạo sơ đồ ghế**, nhập tên hàng và số ô, rồi chọn **Thêm hàng**. Chọn Thường, VIP, Đôi hoặc Lối đi và bấm vào các ô cần đổi. Nút cộng và trừ điều chỉnh cuối hàng. Nút thùng rác bỏ một hàng khỏi bản nháp.
 
 Kiểm tra mã ghế và sức chứa trước khi chọn **Lưu sơ đồ → Xác nhận**. Để bỏ bản nháp, chọn **Hủy sửa**. Nếu một Admin khác đã lưu trước, chọn **Tải lại** để xem phiên bản mới. Các phòng có suất đang bán, đang chiếu hoặc có đặt chỗ chờ thanh toán hay đã xác nhận chỉ cho xem sơ đồ.
+
+Với phòng chưa khóa, chọn **Bảo trì** rồi bấm ghế để ngừng bán hoặc khôi phục. Một ghế đôi bảo trì giảm hai chỗ có thể bán. Kiểm tra số chỗ có thể bán trước khi mở bán.
 
 ## Kiểm thử
 

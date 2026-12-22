@@ -71,7 +71,10 @@ exports.seed = async function (knex) {
       )
       .where({ 'r.is_active': true, 'c.is_active': true })
       .whereExists(
-        trx('seats').select(trx.raw('1')).whereRaw('seats.room_id = r.id'),
+        trx('seats')
+          .select(trx.raw('1'))
+          .whereRaw('seats.room_id = r.id')
+          .where('seats.is_available', true),
       )
       .orderBy('r.id')
       .forUpdate('r')

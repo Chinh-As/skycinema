@@ -21,8 +21,13 @@ exports.seed = async function (knex) {
 
     const movie = await trx('movies')
       .where({ id: movieId, status: 'active' })
-      .first('duration_minutes');
-    const seat = await trx('seats').where({ room_id: roomId }).first('id');
+      .first(
+        'duration_minutes',
+        trx.raw("to_char(release_date, 'YYYY-MM-DD') as release_day"),
+      );
+    const seat = await trx('seats')
+      .where({ room_id: roomId, is_available: true })
+      .first('id');
     if (!movie || !seat) return;
 
     const previous = await trx('showtimes')
@@ -33,6 +38,7 @@ exports.seed = async function (knex) {
     const startsAt = new Date(
       Math.max(
         Date.now() + weekMs,
+        Date.parse(movie.release_day + 'T00:00:00+07:00'),
         (previous?.ends_at.getTime() ?? 0) + halfHourMs,
       ),
     );

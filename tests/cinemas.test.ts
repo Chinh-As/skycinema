@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import knex, { type Knex } from 'knex';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   cinemaResponseSchema,
   MAX_CINEMA_UNIT_PRICE,
@@ -161,6 +161,150 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       } finally {
         await admin.destroy();
       }
+    }
+  });
+
+  it('skips fully unavailable rooms across seed runs and resumes after maintenance', async () => {
+    const trx = await database.transaction();
+    try {
+      await trx('showtimes')
+        .whereIn('id', [701, 702, 703].map(networkId))
+        .del();
+      await trx('seats')
+        .where({ room_id: demoRoomId })
+        .update({ is_available: false });
+      await trx.seed.run();
+      expect(
+        await trx('showtimes').where({ room_id: demoRoomId }),
+      ).toHaveLength(0);
+      const blocked = networkId(502);
+      const existing = () =>
+        trx('showtimes')
+          .where({ room_id: blocked })
+          .orderBy('id')
+          .select('id', 'capacity_at_sale');
+      const before = await existing();
+      expect(before.length).toBeGreaterThan(0);
+      await trx('seats')
+        .where({ room_id: blocked })
+        .update({ is_available: false });
+      await trx('seats')
+        .where({ room_id: demoRoomId, code: 'C1-C2' })
+        .update({ is_available: true });
+      await trx.seed.run();
+      expect(await existing()).toEqual(before);
+      const resumed = await trx('showtimes')
+        .where({ room_id: demoRoomId })
+        .select('capacity_at_sale');
+      expect(resumed.length).toBeGreaterThan(4);
+      expect(resumed.every((row) => row.capacity_at_sale === 2)).toBe(true);
+    } finally {
+      await trx.rollback();
+    }
+  });
+
+  it('runs the manager demo and shares the same sellable seats with bookings and reporting', async () => {
+    const trx = await database.transaction();
+    try {
+      const demo = createApp({ database: trx });
+      await trx.seed.run({ specific: '007_combos.cjs' });
+      const seed = () =>
+        trx.seed.run({ specific: '010_showtime_operations_demo.cjs' });
+      await seed();
+      const login = async () => {
+        const res = await request(demo)
+          .post('/api/v1/auth/login')
+          .send({ email: 'manager@skycinema.demo', password: 'SkyCinema@2026' })
+          .expect(200);
+        return 'Bearer ' + res.body.data.accessToken;
+      };
+      let token = await login();
+      const managerRoom = await request(demo)
+        .get(root + '/' + demoCinemaId + '/rooms/' + networkId(506) + '/seats')
+        .set('Authorization', token)
+        .expect(200);
+      expect(managerRoom.body.data).toMatchObject({
+        capacity: 10,
+        sellableCapacity: 9,
+        locked: true,
+      });
+
+      const show = '/api/v1/showtimes/' + networkId(705);
+      const guest = request.agent(demo);
+      const layout = await guest.get(show + '/seat-layout').expect(200);
+      expect(layout.body.data.seats).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'A2',
+            id: networkId(622),
+            isAvailable: false,
+          }),
+          expect.objectContaining({ code: 'A1', priceVnd: 75_000 }),
+          expect.objectContaining({ code: 'B1', priceVnd: 95_000 }),
+          expect.objectContaining({
+            code: 'C1-C2',
+            seatCount: 2,
+            priceVnd: 190_000,
+          }),
+        ]),
+      );
+      const combos = await guest
+        .get('/api/v1/combos')
+        .query({ cinemaId: demoCinemaId })
+        .expect(200);
+      expect(combos.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'SOLO', priceVnd: 65_000 }),
+          expect.objectContaining({ code: 'DUO', priceVnd: 95_000 }),
+        ]),
+      );
+      const map = await guest.get(show + '/seats').expect(200);
+      expect(map.body.data.seats).toContainEqual(
+        expect.objectContaining({ id: networkId(622), status: 'unavailable' }),
+      );
+      const refused = await guest
+        .post(show + '/holds')
+        .send({ seatIds: [networkId(621), networkId(622)] })
+        .expect(409);
+      expect(refused.body.error.code).toBe('SEAT_UNAVAILABLE');
+      await guest
+        .post(show + '/holds')
+        .send({ seatIds: [networkId(621)] })
+        .expect(201);
+
+      const change = (status: string) =>
+        request(demo)
+          .patch('/api/v1/admin/showtimes/' + networkId(706))
+          .set('Authorization', token)
+          .send({ status });
+      const opened = await change('on_sale').expect(200);
+      const early = await change('started').expect(409);
+      expect(early.body.error.code).toBe('TOO_EARLY');
+
+      // Keep real PostgreSQL and authentication, advance only the application's clock.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(opened.body.data.startsAtIso));
+      token = await login();
+      await change('started').expect(200);
+      vi.setSystemTime(new Date(opened.body.data.endsAtIso));
+      token = await login();
+      await change('completed').expect(200);
+      await seed();
+      const rows = await trx('cinema_report_showtimes')
+        .where({ room_id: networkId(506), cinema_id: demoCinemaId })
+        .select('showtime_id', 'status', 'capacity_at_sale')
+        .orderBy('showtime_id');
+      expect(rows).toEqual([
+        { showtime_id: networkId(705), status: 'on_sale', capacity_at_sale: 9 },
+        {
+          showtime_id: networkId(706),
+          status: 'completed',
+          capacity_at_sale: 9,
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+      await trx.rollback();
     }
   });
 
@@ -659,6 +803,68 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         await assignment.update({ cinema_id: demoCinemaId });
       }
     });
+    it('preserves maintenance flags, counts sellable places and freezes them at sale', async () => {
+      const room = await createRoom(demoCinemaId, 'MAINTENANCE');
+      const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
+      const standard = { row: 'A', col: 1, type: 'standard' };
+      const pair = { row: 'B', col: 1, type: 'couple' };
+      const save = (version: number, seats: object[]) =>
+        api('put', url, adminToken).send({ version, seats });
+      const unavailable = { ...standard, isAvailable: false };
+      const blockedPair = { ...pair, isAvailable: false };
+      const first = await save(0, [unavailable, blockedPair]).expect(200);
+      expect(first.body.data).toMatchObject({
+        capacity: 3,
+        sellableCapacity: 0,
+        version: 1,
+      });
+      const created = await api('post', path)
+        .send({
+          ...input,
+          roomId: room.id,
+          startsAtIso: '2041-09-20T12:00:00Z',
+        })
+        .expect(201);
+      const showUrl = path + '/' + created.body.data.id;
+      await api('put', showUrl + '/prices', adminToken)
+        .send(prices)
+        .expect(200);
+      await api('patch', showUrl).send({ status: 'on_sale' }).expect(409);
+      const unchanged = await save(1, [standard, pair]).expect(200);
+      expect(unchanged.body.data).toMatchObject({
+        sellableCapacity: 0,
+        version: 1,
+      });
+      const restored = await save(1, [
+        unavailable,
+        { ...pair, isAvailable: true },
+      ]).expect(200);
+      expect(restored.body.data).toMatchObject({
+        capacity: 3,
+        sellableCapacity: 2,
+        version: 2,
+        seats: [
+          { isAvailable: false },
+          { id: first.body.data.seats[1].id, isAvailable: true },
+        ],
+      });
+      const sale = await api('patch', showUrl)
+        .send({ status: 'on_sale' })
+        .expect(200);
+      expect(sale.body.data).toMatchObject({
+        capacityAtSale: 2,
+        minPriceVnd: prices.couple,
+      });
+      await save(2, [unavailable, blockedPair]).expect(409);
+      expect(
+        (
+          await database('cinema_report_showtimes')
+            .where({ showtime_id: created.body.data.id })
+            .first()
+        ).capacity_at_sale,
+      ).toBe(2);
+    });
+
     it('lets only admins save valid positions for a room in the specified cinema', async () => {
       const room = await createRoom(demoCinemaId, 'LAYOUT');
       const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
@@ -678,6 +884,7 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         [{ ...first, col: 101 }],
         [{ ...first, row: 'A1' }],
         [{ ...first, type: 'unknown' }],
+        [{ ...first, isAvailable: 'false' }],
         [{ ...first, code: 'A1' }],
       ])
         await api('put', url, adminToken)
@@ -908,7 +1115,87 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
       }
     });
 
-    it('runs an elapsed screening once, keeps capacity and releases its unsold room', async () => {
+    it('uses the Vietnam release day on create, edit and opening, including advance sales', async () => {
+      const trx = await database.transaction();
+      try {
+        const server = createApp({ database: trx });
+        const film = trx('movies').where({ id: movieId });
+        await film.clone().update({ release_date: '2045-05-12' });
+        const create = (startsAtIso: string) =>
+          request(server)
+            .post(path)
+            .set('Authorization', manager)
+            .send({ ...input, startsAtIso });
+        const early = '2045-05-11T16:59:59Z';
+        const midnight = '2045-05-11T17:00:00Z';
+        expect((await create(early).expect(400)).body.error.code).toBe(
+          'BEFORE_RELEASE',
+        );
+        const draft = await create(midnight).expect(201);
+        const url = path + '/' + draft.body.data.id;
+        const patch = (body: object) =>
+          request(server).patch(url).set('Authorization', manager).send(body);
+        await patch({ startsAtIso: early }).expect(400);
+        await request(server)
+          .put(url + '/prices')
+          .set('Authorization', adminToken)
+          .send(prices)
+          .expect(200);
+        await film.clone().update({ release_date: '2045-05-13' });
+        expect(
+          (await patch({ status: 'on_sale' }).expect(400)).body.error.code,
+        ).toBe('BEFORE_RELEASE');
+        await patch({ startsAtIso: '2045-05-13T00:00:00+07:00' }).expect(200);
+        await patch({ status: 'on_sale' }).expect(200);
+      } finally {
+        await trx.rollback();
+      }
+    });
+
+    it('rejects overlapping running states and prevents finishing early', async () => {
+      const room = await createRoom(demoCinemaId, 'RUNNING');
+      await api(
+        'put',
+        root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats',
+        adminToken,
+      )
+        .send({ version: 0, seats: [{ row: 'A', col: 1, type: 'standard' }] })
+        .expect(200);
+      const now = Date.now();
+      const [previous, current] = await database('showtimes')
+        .insert(
+          [-120, -10].map((offset) => ({
+            movie_id: movieId,
+            room_id: room.id,
+            format: '2D',
+            status: 'on_sale',
+            starts_at: new Date(now + offset * 60000),
+            ends_at: new Date(now + (offset + 98) * 60000),
+          })),
+        )
+        .returning('id');
+      await database('showtimes')
+        .where({ id: previous.id })
+        .update({ status: 'started' });
+      const url = path + '/' + current.id;
+      const busy = await api('patch', url)
+        .send({ status: 'started' })
+        .expect(409);
+      expect(busy.body.error.code).toBe('ROOM_IN_USE');
+      await api('patch', path + '/' + previous.id)
+        .send({ status: 'completed' })
+        .expect(200);
+      const results = await Promise.all(
+        [1, 2].map(() => api('patch', url).send({ status: 'started' })),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const early = await api('patch', url)
+        .send({ status: 'completed' })
+        .expect(409);
+      expect(early.body.error.code).toBe('TOO_EARLY');
+    });
+
+    it('confirms a missed screening after its end without starting it or changing capacity', async () => {
       const room = await createRoom(demoCinemaId, 'LIFECYCLE');
       const seatUrl =
         root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
@@ -927,10 +1214,11 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
         .returning('id');
       const url = path + '/' + screening.id;
       await api('patch', url, other).send({ status: 'started' }).expect(404);
-      const results = await Promise.all(
-        [1, 2].map(() => api('patch', url).send({ status: 'started' })),
-      );
-      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const late = await api('patch', url)
+        .send({ status: 'started' })
+        .expect(409);
+      expect(late.body.error.code).toBe('SHOWTIME_ENDED');
+      await api('patch', url, other).send({ status: 'completed' }).expect(404);
       expect((await api('get', seatUrl)).body.data.locked).toBe(true);
       await api('patch', url).send({ status: 'cancelled' }).expect(409);
       const end = await api('patch', url)

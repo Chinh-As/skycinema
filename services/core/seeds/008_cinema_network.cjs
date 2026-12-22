@@ -55,6 +55,11 @@ exports.seed = async function (knex) {
     const films = await trx('movies')
       .whereIn('id', [uuid(301), uuid(302), uuid(303)])
       .where({ status: 'active' })
+      .select(
+        'id',
+        'duration_minutes',
+        trx.raw("to_char(release_date, 'YYYY-MM-DD') as release_day"),
+      )
       .orderBy('id');
     for (const [i, venue] of venues.entries()) {
       // A reused UUID alone must never bind a combo or screening to another cinema.
@@ -111,18 +116,22 @@ exports.seed = async function (knex) {
         if (
           !room.is_active ||
           !films.length ||
-          !(await trx('seats').where({ room_id }).first())
+          !(await trx('seats')
+            .where({ room_id, is_available: true })
+            .first('id'))
         )
           continue;
         for (const day of [1, 2, 3]) {
           const date = new Date(localNow + day * 86400000)
             .toISOString()
             .slice(0, 10);
+          const released = films.filter((movie) => movie.release_day <= date);
+          if (!released.length) continue;
           for (const [slot, hour] of ['10:00', '19:30'].entries()) {
             const key = date.replaceAll('-', '') + number + slot;
             const id = uuid(key);
             const index = Number(date.slice(-2)) + i + j + slot;
-            const movie = films[index % films.length];
+            const movie = released[index % released.length];
             const starts_at = new Date(date + 'T' + hour + ':00+07:00');
             const format = ['2D', '3D', 'IMAX'][(index + j) % 3];
             const [created] = await trx('showtimes')
