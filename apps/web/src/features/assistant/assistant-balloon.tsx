@@ -1,4 +1,5 @@
 import { useEffect, useRef, type Ref, type RefObject } from 'react';
+import { useMatch } from 'react-router-dom';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { cn } from '../../lib/utils';
 
@@ -203,6 +204,7 @@ export function AssistantBalloon({
   ref,
 }: AssistantBalloonProps) {
   const reduced = useReducedMotion();
+  const hasSeatBar = useMatch('/showtimes/:showtimeId/seats');
   const driftRef = useRef<HTMLDivElement>(null);
   useBalloonDrift(driftRef, !reduced && phase !== 'away');
 
@@ -210,7 +212,9 @@ export function AssistantBalloon({
     <div
       data-phase={phase}
       className={cn(
-        'group/launcher pointer-events-none fixed right-3 bottom-3 z-30 sm:right-6 sm:bottom-6 lg:right-10',
+        'group/launcher pointer-events-none fixed right-3 z-30 sm:right-6 lg:right-10',
+        // Leave room for the fixed booking actions and the balloon's vertical drift.
+        hasSeatBar ? 'bottom-32 lg:bottom-6' : 'bottom-3 sm:bottom-6',
         phase === 'away' && 'invisible',
       )}
     >
