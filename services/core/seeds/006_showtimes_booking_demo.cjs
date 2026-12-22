@@ -22,7 +22,9 @@ exports.seed = async function (knex) {
     const movie = await trx('movies')
       .where({ id: movieId, status: 'active' })
       .first('duration_minutes');
-    const seat = await trx('seats').where({ room_id: roomId }).first('id');
+    const seat = await trx('seats')
+      .where({ room_id: roomId, is_available: true })
+      .first('id');
     if (!movie || !seat) return;
 
     const previous = await trx('showtimes')

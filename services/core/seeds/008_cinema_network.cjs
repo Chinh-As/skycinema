@@ -111,7 +111,9 @@ exports.seed = async function (knex) {
         if (
           !room.is_active ||
           !films.length ||
-          !(await trx('seats').where({ room_id }).first())
+          !(await trx('seats')
+            .where({ room_id, is_available: true })
+            .first('id'))
         )
           continue;
         for (const day of [1, 2, 3]) {

@@ -164,6 +164,45 @@ describe.skipIf(!databaseUrl)('Cinemas API with PostgreSQL', () => {
     }
   });
 
+  it('skips fully unavailable rooms across seed runs and resumes after maintenance', async () => {
+    const trx = await database.transaction();
+    try {
+      await trx('showtimes')
+        .whereIn('id', [701, 702, 703].map(networkId))
+        .del();
+      await trx('seats')
+        .where({ room_id: demoRoomId })
+        .update({ is_available: false });
+      await trx.seed.run();
+      expect(
+        await trx('showtimes').where({ room_id: demoRoomId }),
+      ).toHaveLength(0);
+      const blocked = networkId(502);
+      const existing = () =>
+        trx('showtimes')
+          .where({ room_id: blocked })
+          .orderBy('id')
+          .select('id', 'capacity_at_sale');
+      const before = await existing();
+      expect(before.length).toBeGreaterThan(0);
+      await trx('seats')
+        .where({ room_id: blocked })
+        .update({ is_available: false });
+      await trx('seats')
+        .where({ room_id: demoRoomId, code: 'C1-C2' })
+        .update({ is_available: true });
+      await trx.seed.run();
+      expect(await existing()).toEqual(before);
+      const resumed = await trx('showtimes')
+        .where({ room_id: demoRoomId })
+        .select('capacity_at_sale');
+      expect(resumed.length).toBeGreaterThan(4);
+      expect(resumed.every((row) => row.capacity_at_sale === 2)).toBe(true);
+    } finally {
+      await trx.rollback();
+    }
+  });
+
   it('runs the manager demo and shares the same sellable seats with bookings and reporting', async () => {
     const trx = await database.transaction();
     try {
