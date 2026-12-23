@@ -70,6 +70,12 @@ const rawEnv = z
       .optional()
       .transform((v) => (v ? v : undefined)),
     GOOGLE_REDIRECT_URI: optionalNonEmptyUrl,
+    GEMINI_API_KEY: z
+      .string()
+      .trim()
+      .optional()
+      .transform((value) => value || undefined),
+    GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   })
   .superRefine((val, ctx) => {
     if (val.NODE_ENV === 'production' && !val.JWT_ACCESS_SECRET) {

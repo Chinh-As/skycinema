@@ -6,6 +6,7 @@ import {
   adminGenreResponseSchema,
   adminMovieListResponseSchema,
   adminMovieResponseSchema,
+  assistantIntentResponseSchema,
   errorSchema,
   genreListResponseSchema,
   movieItemsResponseSchema,
@@ -14,6 +15,10 @@ import {
   scheduleListSchema,
 } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
+import {
+  AssistantModelError,
+  type AssistantModelRequest,
+} from '../services/core/src/modules/assistant/assistant.model';
 import { signAccessToken } from '../services/core/src/modules/auth';
 
 const seededMovieId = '00000000-0000-4000-8000-000000000301';
@@ -103,6 +108,66 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         await admin.destroy();
       }
     }
+  });
+
+  describe('assistant', () => {
+    it('gives the model only public movies and returns real ids', async () => {
+      const requests: AssistantModelRequest[] = [];
+      const assistant = createApp({
+        database,
+        assistantModel: {
+          async generateJson(input) {
+            requests.push(input);
+            return {
+              kind: 'schedule',
+              movie: 'M1',
+              cinema: 'C1',
+              date: 'none',
+              timeSlot: 'none',
+              format: 'IMAX',
+              picks: [],
+            };
+          },
+        },
+      });
+      const response = await request(assistant)
+        .post('/api/v1/assistant/intents')
+        .send({ question: 'Suất IMAX?' })
+        .expect(200);
+      const { data } = assistantIntentResponseSchema.parse(response.body);
+      const movie = await database('movies')
+        .where({ id: data.movieId })
+        .first();
+      const cinema = await database('cinemas')
+        .where({ id: data.cinemaId })
+        .first();
+      expect(movie?.status).toBe('active');
+      expect(cinema?.is_active).toBe(true);
+
+      const hidden = await database('movies')
+        .whereNot({ status: 'active' })
+        .pluck<string[]>('title');
+      expect(hidden.length).toBeGreaterThan(0);
+      for (const title of hidden) {
+        expect(requests[0]?.instructions).not.toContain(title);
+      }
+    });
+
+    it('answers 503 without leaking the provider error', async () => {
+      const assistant = createApp({
+        database,
+        assistantModel: {
+          generateJson: () =>
+            Promise.reject(new AssistantModelError('http_429')),
+        },
+      });
+      const response = await request(assistant)
+        .post('/api/v1/assistant/intents')
+        .send({ question: 'Phim gì hay?' })
+        .expect(503);
+      expect(errorCode(response.body)).toBe('ASSISTANT_UNAVAILABLE');
+      expect(JSON.stringify(response.body)).not.toContain('429');
+    });
   });
 
   describe('public catalogue', () => {
@@ -505,6 +570,22 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         expect(await movieIds({ format: 'IMAX' })).toEqual([]);
       } finally {
         await database('price_rules').insert(removed);
+      }
+    });
+
+    it('hides movies when every seat of the room is unavailable', async () => {
+      const seats = () => database('seats').where({ room_id: imaxRoomId });
+      expect(await movieIds({ format: 'IMAX' })).not.toEqual([]);
+      await seats().update({ is_available: false });
+      try {
+        expect(await movieIds({ format: 'IMAX' })).toEqual([]);
+        const schedule = await request(app)
+          .get('/api/v1/showtimes')
+          .query({ format: 'IMAX' })
+          .expect(200);
+        expect(scheduleListSchema.parse(schedule.body).data).toEqual([]);
+      } finally {
+        await seats().update({ is_available: true });
       }
     });
 

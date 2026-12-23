@@ -23,6 +23,7 @@ import {
   seatHoldDetailResponseSchema,
   showtimeSeatsResponseSchema,
 } from '@skycinema/contracts';
+import { registerAssistantOpenApi } from './modules/assistant/assistant.openapi';
 import { registerAuthOpenApi } from './modules/auth/openapi';
 import { registerCinemasOpenApi } from './modules/cinemas/cinemas.openapi';
 import { registerMoviesOpenApi } from './modules/movies/movies.openapi';
@@ -137,6 +138,7 @@ registry.registerPath({
 registerAuthOpenApi(registry);
 registerCinemasOpenApi(registry);
 registerMoviesOpenApi(registry);
+registerAssistantOpenApi(registry);
 
 registry.registerPath({
   method: 'get',

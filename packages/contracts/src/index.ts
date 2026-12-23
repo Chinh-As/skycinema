@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { paymentCallbackAckSchema } from './payment';
 
+export * from './assistant';
 export * from './auth';
 export * from './auth-email';
 export * from './cinemas';
