@@ -62,6 +62,7 @@ export class InMemoryBookingsRepository implements BookingsRepository {
     BookingShowtimeSnapshot
   >();
   private readonly bookingTxIds = new Map<string, Set<string>>();
+  private readonly bookingRefundIds = new Map<string, string>();
   private readonly paymentEvents = new Map<
     string,
     {
@@ -1036,6 +1037,46 @@ export class InMemoryBookingsRepository implements BookingsRepository {
         outcome: 'confirmed',
         refundRequired: false,
       };
+    });
+  }
+
+  async updateBookingRefundProjection(input: {
+    bookingId: string;
+    refundId: string | null;
+    refundStatus: 'pending' | 'failed' | 'refunded';
+  }): Promise<void> {
+    return this.runSerialized(async () => {
+      const booking = this.bookings.get(input.bookingId);
+      if (!booking) {
+        throw new BookingsError(
+          404,
+          'BOOKING_NOT_FOUND',
+          'Không tìm thấy đơn đặt chỗ.',
+        );
+      }
+      const existingRefundId = this.bookingRefundIds.get(input.bookingId);
+      if (
+        existingRefundId &&
+        input.refundId &&
+        existingRefundId !== input.refundId
+      ) {
+        throw new BookingsError(
+          409,
+          'REFUND_CONFLICT',
+          'Mã hoàn tiền không khớp đơn đặt chỗ.',
+        );
+      }
+      if (
+        booking.refundStatus === 'refunded' &&
+        input.refundStatus !== 'refunded'
+      ) {
+        return;
+      }
+      if (input.refundId) {
+        this.bookingRefundIds.set(input.bookingId, input.refundId);
+      }
+      booking.refundStatus = input.refundStatus;
+      booking.refundAmountVnd = booking.totalVnd;
     });
   }
 }

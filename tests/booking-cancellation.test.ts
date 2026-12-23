@@ -9,6 +9,7 @@ function database(options: { checkedIn?: boolean } = {}) {
   const booking = {
     id: 'booking-1',
     booking_code: 'SKY-BOOKING-1',
+    customer_email: 'customer@example.com',
     status: 'confirmed',
     total_vnd: 300000,
     payment_transaction_ref: 'payment-1',
@@ -34,9 +35,13 @@ function database(options: { checkedIn?: boolean } = {}) {
             ? [{ showtime_id: 'show-1', seat_id: 'A1' }]
             : 1;
         }),
-        insert: vi.fn(async (values: unknown) => {
+        insert: vi.fn((values: unknown) => {
           inserts.push({ table, values });
-          return [1];
+          return Object.assign(Promise.resolve([1]), {
+            onConflict: vi.fn(() => ({
+              ignore: vi.fn(async () => [1]),
+            })),
+          });
         }),
       };
       return query;
@@ -88,7 +93,7 @@ describe('atomic booking cancellation', () => {
         values: expect.objectContaining({ status: 'voided' }),
       }),
     ]);
-    expect(inserts).toHaveLength(1);
+    expect(inserts).toHaveLength(2);
     expect(inserts[0]).toMatchObject({
       table: 'booking_status_history',
       values: {
@@ -96,6 +101,24 @@ describe('atomic booking cancellation', () => {
         to_status: 'cancelled',
         actor_id: 'customer-1',
       },
+    });
+    expect(inserts[1]).toMatchObject({
+      table: 'core_notification_outbox',
+      values: {
+        idempotency_key: 'booking_cancelled:booking-1',
+        template_key: 'booking_cancelled',
+        recipient_email: 'customer@example.com',
+        reference_type: 'booking',
+        reference_id: 'booking-1',
+        status: 'pending',
+      },
+    });
+    expect(
+      JSON.parse(String((inserts[1]!.values as { payload: string }).payload)),
+    ).toEqual({
+      bookingCode: 'SKY-BOOKING-1',
+      refundAmountVnd: 300000,
+      refundStatus: 'pending',
     });
   });
 

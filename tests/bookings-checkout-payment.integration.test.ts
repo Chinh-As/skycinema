@@ -1224,6 +1224,40 @@ describe.skipIf(!pgUrl && !requirePg)(
           cinemaIds: [],
         })
       ).accessToken;
+
+      const unpaidRefundRes = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/refund`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ reason: 'booking_expired' });
+      expect(unpaidRefundRes.status).toBe(409);
+      expect(errorSchema.parse(unpaidRefundRes.body).error.code).toBe(
+        'REFUND_NOT_ALLOWED',
+      );
+
+      const payPayload = JSON.stringify({
+        paymentTransactionId: txRes.body.data.paymentTransactionId,
+        bookingRef: booking.bookingCode,
+        paymentEventId: `evt-t034-${randomUUID()}`,
+        status: 'succeeded',
+        amountVnd: booking.totalVnd,
+        confirmedAtIso: new Date().toISOString(),
+      });
+      const paySig = signPaymentCallback(
+        payPayload,
+        Math.floor(Date.now() / 1000),
+        CALLBACK_SECRET,
+      );
+      const payCb = await request(rbacApp)
+        .post('/api/v1/internal/bookings/payment-callback')
+        .set('Content-Type', 'application/json')
+        .set('X-Payment-Timestamp', paySig.timestampHeader)
+        .set('X-Payment-Signature', paySig.signatureHeader)
+        .send(payPayload);
+      expect(payCb.status).toBe(200);
+      expect(
+        paymentCallbackAckSchema.parse(payCb.body).data.bookingStatus,
+      ).toBe('confirmed');
+
       const lockedAdminToken = (
         await signAccessToken({
           userId: lockedAdminUserId,
@@ -1256,6 +1290,8 @@ describe.skipIf(!pgUrl && !requirePg)(
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ reason: 'booking_expired' });
       expect(adminRes1.status).toBe(200);
+      const afterRefund = await repo.findBookingByIdOrCode(booking.id);
+      expect(afterRefund?.refundStatus).toBe('refunded');
       const adminRes2 = await request(rbacApp)
         .post(`/api/v1/admin/bookings/${booking.id}/refund`)
         .set('Authorization', `Bearer ${adminToken}`)
