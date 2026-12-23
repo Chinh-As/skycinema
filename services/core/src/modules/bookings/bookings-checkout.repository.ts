@@ -338,13 +338,15 @@ export async function createBookingFromHold(
     );
     const totalVnd = seatsSubtotalVnd + combosSubtotalVnd;
 
-    // Q2: seamless Guest -> Customer claim when browser carries both auth + guest hold cookie
+    // Q2: seamless Guest -> Customer claim when browser carries both auth + guest hold cookie.
+    // Once claimed by a user, clear guest_session_hash so a lingering guest cookie cannot retain owner access.
     const finalUserId =
       input.context.auth?.userId ??
       (hold.user_id ? String(hold.user_id) : null);
-    const finalGuestSessionHash =
-      input.context.guestSessionHash ??
-      (hold.guest_session_hash ? String(hold.guest_session_hash) : null);
+    const finalGuestSessionHash = finalUserId
+      ? null
+      : (input.context.guestSessionHash ??
+        (hold.guest_session_hash ? String(hold.guest_session_hash) : null));
 
     await trx('seat_holds').where('id', input.holdId).update({
       status: 'converted',

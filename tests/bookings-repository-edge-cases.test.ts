@@ -232,6 +232,101 @@ describe('PgBookingsRepository post-lock clock_timestamp (lock-wait TOCTOU)', ()
       }),
     ).rejects.toMatchObject({ code: 'HOLD_EXPIRED', status: 409 });
   });
+
+  it('clears guest_session_hash when an authenticated user claims a guest hold', async () => {
+    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+    const holdExpiresAt = new Date(t0 + 60_000);
+    const holdId = randomUUID();
+    const bookingId = randomUUID();
+    const customerId = randomUUID();
+    const inserts: Array<{ table: string; data: unknown }> = [];
+
+    const trxFn = ((table: string) => {
+      const builder: Record<string, unknown> = {
+        where: () => builder,
+        andWhere: () => builder,
+        orderBy: () => builder,
+        forUpdate: () => builder,
+        first: async () =>
+          table === 'seat_holds'
+            ? {
+                id: holdId,
+                showtime_id: 'demo-showtime-01',
+                holder_type: 'guest',
+                user_id: null,
+                guest_session_hash: 'guest-hash-1',
+                status: 'active',
+                expires_at: holdExpiresAt,
+              }
+            : undefined,
+        select: async () =>
+          table === 'seat_hold_items'
+            ? [
+                {
+                  seat_id: 'seat-A1',
+                  seat_code: 'A1',
+                  seat_type: 'standard',
+                  seat_count: 1,
+                  unit_price_vnd: 75_000,
+                },
+              ]
+            : [],
+        update: async () => 1,
+        insert: (data: unknown) => {
+          inserts.push({ table, data });
+          const result = Promise.resolve([{ id: bookingId }]);
+          return Object.assign(result, {
+            returning: async () => [{ id: bookingId }],
+          });
+        },
+      };
+      return builder;
+    }) as unknown as Knex.Transaction;
+    (trxFn as unknown as { raw: Knex['raw'] }).raw = (async (sql: string) => {
+      if (sql.includes('clock_timestamp()')) {
+        return { rows: [{ server_now: new Date(t0) }] };
+      }
+      return { rows: [] };
+    }) as unknown as Knex['raw'];
+    const db = {
+      transaction: async <T>(cb: (trx: Knex.Transaction) => Promise<T>) =>
+        cb(trxFn),
+    } as unknown as Knex;
+
+    const result = await new PgBookingsRepository(db).createBookingFromHold({
+      holdId,
+      startsAt: new Date(t0 + 2 * 60 * 60_000),
+      showtimeSnapshot: {
+        showtimeId: 'demo-showtime-01',
+        movieId: 'movie-dao-pho-piano',
+        movieTitle: 'Đào, Phở và Piano',
+        ageRating: 'T13',
+        formatLabel: '2D Phụ đề',
+        cinemaId: 'cinema-nguyen-trai',
+        cinemaName: 'SkyCinema Nguyễn Trãi',
+        roomName: 'Phòng 03',
+        startsAtIso: new Date(t0 + 2 * 60 * 60_000).toISOString(),
+      },
+      context: {
+        auth: { userId: customerId, role: 'customer', cinemaIds: [] },
+        guestSessionHash: 'guest-hash-1',
+        lookupBookingIds: [],
+        primaryActor: { holderType: 'user', userId: customerId },
+      },
+      customerName: 'Thành Viên Mới',
+      customerEmail: 'member@skycinema.vn',
+      customerPhone: '0912345678',
+      combos: [],
+    });
+
+    const bookingInsert = inserts.find((entry) => entry.table === 'bookings');
+    expect(bookingInsert?.data).toMatchObject({
+      user_id: customerId,
+      guest_session_hash: null,
+    });
+    expect(result.userId).toBe(customerId);
+    expect(result.guestSessionHash).toBeNull();
+  });
 });
 
 describe('Historical showtime snapshot & fallback for issued tickets', () => {

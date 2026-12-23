@@ -30,6 +30,7 @@ import {
   type GoogleOAuthProvider,
 } from './google-oauth';
 import { requireAllowedOrigin, requireAuth, requireRole } from './middleware';
+import { clearBookingSessionCookies } from '../bookings/guest-session';
 import type { AuthRepository } from './repository';
 import { AuthHttpError, createAuthService } from './service';
 
@@ -378,6 +379,7 @@ export function createAuthRouter(
   router.post('/logout', requireAllowedOrigin, async (req, res) => {
     await service.logout(getCookieToken(req));
     clearRefreshCookie(res);
+    clearBookingSessionCookies(res);
     res.status(200).json({ data: { message: 'Đăng xuất thành công' } });
   });
 
@@ -391,6 +393,7 @@ export function createAuthRouter(
     const input = parseSchema(resetPasswordRequestSchema, req.body);
     const result = await service.resetPassword(input.token, input.newPassword);
     clearRefreshCookie(res);
+    clearBookingSessionCookies(res);
     res.status(200).json({ data: result });
   });
 
@@ -428,6 +431,7 @@ export function createUsersRouter(
     const input = parseSchema(changePasswordRequestSchema, req.body);
     const result = await service.changePassword(req.auth!.userId, input);
     clearRefreshCookie(res);
+    clearBookingSessionCookies(res);
     res.status(200).json({ data: result });
   });
 

@@ -131,6 +131,20 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
     expect(parsed.totalVnd).toBe(75_000);
     expect(parsed.combosSubtotalVnd).toBe(0);
     expect(parsed.statusHistory[0]?.actorType).toBe('user');
+
+    const ownerRes = await request(app)
+      .get(`/api/v1/bookings/${parsed.id}`)
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(ownerRes.status).toBe(200);
+    expect(
+      bookingDetailResponseSchema.parse(ownerRes.body).data.visibility,
+    ).toBe('full');
+
+    const staleGuestRes = await request(app)
+      .get(`/api/v1/bookings/${parsed.id}`)
+      .set('Cookie', guestCookie);
+    expect(staleGuestRes.status).toBe(403);
+    expect(errorSchema.parse(staleGuestRes.body).error.code).toBe('FORBIDDEN');
   });
 
   it('US2: rejects extra client price fields (400 .strict()), invalid combos, expired holds, and concurrent double-submit', async () => {

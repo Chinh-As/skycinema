@@ -650,8 +650,9 @@ export class InMemoryBookingsRepository implements BookingsRepository {
       const totalVnd = seatsSubtotalVnd + combosSubtotalVnd;
 
       const finalUserId = input.context.auth?.userId ?? hold.userId;
-      const finalGuestSessionHash =
-        input.context.guestSessionHash ?? hold.guestSessionHash;
+      const finalGuestSessionHash = finalUserId
+        ? null
+        : (input.context.guestSessionHash ?? hold.guestSessionHash);
 
       hold.status = 'converted';
       for (const item of hold.items) {

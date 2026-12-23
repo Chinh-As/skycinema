@@ -681,6 +681,22 @@ function cookiePair(setCookieHeader: string[] | string | undefined): string {
   return full.split(';')[0] ?? '';
 }
 
+function expectBookingSessionCookiesCleared(
+  setCookieHeader: string[] | string | undefined,
+): void {
+  const list = Array.isArray(setCookieHeader)
+    ? setCookieHeader
+    : setCookieHeader
+      ? [setCookieHeader]
+      : [];
+  for (const name of ['sky_guest_session', 'sky_booking_lookup']) {
+    const header = list.find((cookie) => cookie.startsWith(`${name}=`));
+    expect(header, `missing Set-Cookie for ${name}`).toBeDefined();
+    expect(header).toContain('Expires=Thu, 01 Jan 1970');
+    expect(header).toContain('Path=/');
+  }
+}
+
 async function makeSeededRepo() {
   const repo = new InMemoryAuthRepository();
   const passwordHash = await bcrypt.hash('SkyCinema@2026', 10);
@@ -938,6 +954,7 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         .post('/api/v1/auth/logout')
         .set('Cookie', cookie);
       expect(logoutRes.status).toBe(200);
+      expectBookingSessionCookiesCleared(logoutRes.headers['set-cookie']);
 
       const afterLogout = await request(app)
         .post('/api/v1/auth/refresh')
@@ -989,6 +1006,7 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         .post('/api/v1/auth/reset-password')
         .send({ token: resetToken, newPassword: 'NewPassword123' });
       expect(resetRes.status).toBe(200);
+      expectBookingSessionCookiesCleared(resetRes.headers['set-cookie']);
 
       // Old refresh cookie must be revoked after password reset
       const oldSessionRefresh = await request(app)
@@ -1116,6 +1134,7 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
           newPassword: 'ChangedPass123',
         });
       expect(okChange.status).toBe(200);
+      expectBookingSessionCookiesCleared(okChange.headers['set-cookie']);
 
       const oldRefresh = await request(app)
         .post('/api/v1/auth/refresh')
