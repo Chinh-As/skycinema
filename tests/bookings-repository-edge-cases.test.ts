@@ -9,6 +9,7 @@ import {
 } from '@skycinema/contracts';
 import { signPaymentCallback } from '@skycinema/contracts/payment-signature';
 import { createApp } from '../services/core/src/app';
+import { BookingAudienceService } from '../services/core/src/modules/bookings/booking-audience.service';
 import { PgBookingsRepository } from '../services/core/src/modules/bookings/bookings.repository';
 import { SeededComboCatalogProvider } from '../services/core/src/modules/bookings/combo-catalog-provider';
 import { SeededSeatLayoutProvider } from '../services/core/src/modules/bookings/seat-layout-provider';
@@ -358,5 +359,185 @@ describe('Historical showtime snapshot & fallback for issued tickets', () => {
       email: 'an.nguyen@skycinema.vn',
     });
     expect(lookupRes.status).toBe(200);
+  });
+});
+
+describe('Refund amount hydration, outbox snapshot, and wrong-cinema privacy', () => {
+  it('hydrates refundAmountVnd from total_vnd when refund_status is active', async () => {
+    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+    const mock = createLockWaitMockDb({
+      initialNowMs: t0,
+      holdExpiresAtMs: t0 + 60_000,
+      advanceMsOnForUpdate: 0,
+      bookingRow: {
+        id: randomUUID(),
+        booking_code: 'SKC-20261214-REFUND',
+        showtime_id: 'demo-showtime-01',
+        user_id: null,
+        guest_session_hash: 'hash-1',
+        customer_name: 'Nguyen Van A',
+        customer_email: 'a@skycinema.vn',
+        customer_phone: '0901234567',
+        seats_subtotal_vnd: 95_000,
+        combos_subtotal_vnd: 0,
+        total_vnd: 95_000,
+        status: 'cancelled',
+        refund_status: 'pending',
+        hold_expires_at: new Date(t0 + 60_000),
+        confirmed_at: null,
+        cancelled_at: new Date(t0),
+        expired_at: null,
+        created_at: new Date(t0 - 60_000),
+        payment_transaction_ref: 'tx-1',
+      },
+    });
+    const found = await new PgBookingsRepository(mock.db).findBookingByIdOrCode(
+      'SKC-20261214-REFUND',
+    );
+    expect(found?.refundStatus).toBe('pending');
+    expect(found?.refundAmountVnd).toBe(95_000);
+  });
+
+  it('populates booking_ticket outbox payload from showtime_snapshot', async () => {
+    const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+    const snapshot = {
+      showtimeId: 'demo-showtime-01',
+      movieId: 'movie-1',
+      movieTitle: 'Đào, Phở và Piano',
+      ageRating: 'T13',
+      formatLabel: '2D',
+      cinemaId: 'cinema-1',
+      cinemaName: 'SkyCinema Nguyễn Trãi',
+      roomName: 'Phòng 03',
+      startsAtIso: '2026-12-20T12:00:00.000Z',
+    };
+    const inserts: Array<{ table: string; data: unknown }> = [];
+    const trxFn = ((table: string) => {
+      const builder: Record<string, unknown> = {
+        where: () => builder,
+        whereRaw: () => builder,
+        andWhere: () => builder,
+        orderBy: () => builder,
+        forUpdate: () => builder,
+        select: async () =>
+          table === 'booking_seats'
+            ? [{ id: 'bs-1', seat_code: 'A1', seat_count: 1 }]
+            : [],
+        first: async () =>
+          table === 'booking_payment_events'
+            ? undefined
+            : table === 'bookings'
+              ? {
+                  id: 'booking-1',
+                  booking_code: 'SKC-20261214-SNAP',
+                  showtime_id: 'demo-showtime-01',
+                  showtime_snapshot: JSON.stringify(snapshot),
+                  customer_email: 'a@skycinema.vn',
+                  status: 'pending_payment',
+                  refund_status: 'none',
+                  hold_expires_at: new Date(t0 + 60_000),
+                  total_vnd: 95_000,
+                }
+              : undefined,
+        update: async () => 1,
+        insert: (data: unknown) => {
+          inserts.push({ table, data });
+          const p = Promise.resolve([]);
+          return Object.assign(p, {
+            onConflict: () => ({ ignore: () => p }),
+          });
+        },
+      };
+      return builder;
+    }) as unknown as Knex.Transaction;
+    (trxFn as unknown as { raw: Knex['raw'] }).raw = (async () => ({
+      rows: [{ server_now: new Date(t0) }],
+    })) as unknown as Knex['raw'];
+    const db = {
+      transaction: async <T>(cb: (trx: Knex.Transaction) => Promise<T>) =>
+        cb(trxFn),
+    } as unknown as Knex;
+
+    await new PgBookingsRepository(db).handlePaymentCallbackAtomic({
+      paymentTransactionId: 'tx-snap-1',
+      bookingRef: 'SKC-20261214-SNAP',
+      paymentEventId: 'evt-snap-1',
+      status: 'succeeded',
+      amountVnd: 95_000,
+      confirmedAtIso: new Date(t0).toISOString(),
+    });
+
+    const outboxInsert = inserts.find(
+      (entry) => entry.table === 'core_notification_outbox',
+    );
+    expect(outboxInsert).toBeDefined();
+    const payload = JSON.parse(
+      String((outboxInsert!.data as { payload: string }).payload),
+    );
+    expect(payload).toMatchObject({
+      movieTitle: snapshot.movieTitle,
+      cinemaName: snapshot.cinemaName,
+      roomName: snapshot.roomName,
+      startsAtIso: snapshot.startsAtIso,
+    });
+  });
+
+  it('hides ticket preview when validateTicket hits WRONG_CINEMA', async () => {
+    const db = ((table: string) => {
+      const builder: Record<string, unknown> = {
+        join: () => builder,
+        joinRaw: () => builder,
+        leftJoin: () => builder,
+        whereRaw: () => builder,
+        first: async () =>
+          table.startsWith('tickets')
+            ? {
+                ticketId: 't-1',
+                ticketCode: 'TKT-OTHER',
+                ticketStatus: 'valid',
+                bookingId: 'b-1',
+                bookingCode: 'SKC-OTHER',
+                customerName: 'Secret Guest',
+                bookingStatus: 'confirmed',
+                showtimeId: 'show-1',
+                cinemaId: 'cinema-b',
+                seatCode: 'A1',
+                checkedInAt: null,
+              }
+            : undefined,
+      };
+      return builder;
+    }) as unknown as Knex;
+    const service = new BookingAudienceService(db, {
+      async getShowtimeLayout() {
+        return {
+          layout: {
+            showtimeId: 'show-1',
+            movieId: 'movie-1',
+            movieTitle: 'Movie',
+            ageRating: 'P',
+            formatLabel: '2D',
+            durationMinutes: 100,
+            cinemaId: 'cinema-a',
+            cinemaName: 'Cinema A',
+            roomName: 'Room 1',
+            startsAtIso: '2099-01-01T10:00:00.000Z',
+            rows: [],
+            seats: [],
+          },
+          source: 'cinemas_api',
+        };
+      },
+    });
+    const res = await service.validateTicket('show-1', 'tkt-other', {
+      userId: 'staff-1',
+      role: 'staff',
+      cinemaIds: ['cinema-a'],
+    });
+    expect(res).toEqual({
+      valid: false,
+      reasonCode: 'WRONG_CINEMA',
+      ticket: null,
+    });
   });
 });

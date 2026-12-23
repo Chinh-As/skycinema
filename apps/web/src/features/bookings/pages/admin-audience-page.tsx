@@ -23,7 +23,7 @@ import { useAuth } from '@/features/auth/auth-context';
 import { fetchStaffShowtimes, fetchShowtimeAudience } from '../bookings-api';
 
 export default function AdminAudiencePage() {
-  const { showtimeId = 'demo-showtime-01' } = useParams();
+  const { showtimeId = '' } = useParams();
   const navigate = useNavigate();
   const { accessToken } = useAuth();
 
@@ -95,22 +95,6 @@ export default function AdminAudiencePage() {
     });
   }, [searchQuery, statusFilter, summary]);
 
-  if (audienceQuery.isPending) {
-    return (
-      <div className="grid gap-6">
-        <title>Khán giả của suất · SkyCinema</title>
-        <AdminPageHeader title="Khán giả của suất" />
-        <SkeletonGroup
-          label="Đang tải danh sách khán giả"
-          className="grid gap-4"
-        >
-          <Skeleton className="h-28 w-full rounded-panel" />
-          <Skeleton className="h-64 w-full rounded-panel" />
-        </SkeletonGroup>
-      </div>
-    );
-  }
-
   const isAudienceNotFound =
     audienceQuery.error !== null &&
     typeof audienceQuery.error === 'object' &&
@@ -138,6 +122,22 @@ export default function AdminAudiencePage() {
             }
           />
         </div>
+      </div>
+    );
+  }
+
+  if (audienceQuery.isPending || showtimeOptionsQuery.isPending) {
+    return (
+      <div className="grid gap-6">
+        <title>Khán giả của suất · SkyCinema</title>
+        <AdminPageHeader title="Khán giả của suất" />
+        <SkeletonGroup
+          label="Đang tải danh sách khán giả"
+          className="grid gap-4"
+        >
+          <Skeleton className="h-28 w-full rounded-panel" />
+          <Skeleton className="h-64 w-full rounded-panel" />
+        </SkeletonGroup>
       </div>
     );
   }
@@ -378,7 +378,7 @@ export default function AdminAudiencePage() {
                     <th scope="col" className="whitespace-nowrap">
                       Mã đơn
                     </th>
-                    <th scope="col">Khách hàng (đã che)</th>
+                    <th scope="col">Khách hàng</th>
                     <th scope="col" className="whitespace-nowrap">
                       Trạng thái check-in
                     </th>

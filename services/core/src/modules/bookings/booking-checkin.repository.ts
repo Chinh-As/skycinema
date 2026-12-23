@@ -12,8 +12,9 @@ export async function confirmTicketCheckInAtomic(
   },
 ): Promise<ConfirmedCheckInRecord> {
   return database.transaction(async (trx) => {
+    const normalizedCode = input.ticketCode.trim();
     const candidate = await trx('tickets')
-      .whereRaw('UPPER(ticket_code) = UPPER(?)', [input.ticketCode])
+      .whereRaw('UPPER(ticket_code) = UPPER(?)', [normalizedCode])
       .first<{ id: string; booking_id: string }>('id', 'booking_id');
     if (!candidate) {
       throw new BookingsError(404, 'TICKET_NOT_FOUND', 'Không tìm thấy mã vé.');

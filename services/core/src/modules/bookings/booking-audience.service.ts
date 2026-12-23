@@ -105,7 +105,7 @@ export class BookingAudienceService {
       return { valid: false, reasonCode: 'WRONG_SHOWTIME', ticket: preview };
     }
     if (ticket.cinemaId !== showtime.cinemaId) {
-      return { valid: false, reasonCode: 'WRONG_CINEMA', ticket: preview };
+      return { valid: false, reasonCode: 'WRONG_CINEMA', ticket: null };
     }
     return { valid: true, reasonCode: null, ticket: preview };
   }

@@ -235,4 +235,54 @@ describe('AdminCheckInPage & TicketQrScanner (T046)', () => {
     );
     expect(stop).toHaveBeenCalled();
   });
+
+  it('submits ticket validation on form submit and logs rejections from QR scan', async () => {
+    validateStaffTicket.mockResolvedValueOnce({
+      valid: false,
+      reasonCode: 'TICKET_VOIDED',
+      ticket: null,
+    });
+    renderCheckInPage();
+    await waitFor(() => expect(fetchStaffShowtimes).toHaveBeenCalled());
+
+    const input = screen.getByLabelText(/Mã vé/);
+    fireEvent.change(input, { target: { value: 'SKC-ENTER-1' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Vé đã bị vô hiệu hóa.',
+    );
+    expect(
+      screen.getByText('SKC-ENTER-1: Vé đã bị vô hiệu hóa.'),
+    ).toBeInTheDocument();
+
+    decodeFromVideoDevice.mockImplementationOnce(
+      async (
+        _deviceId: unknown,
+        _video: unknown,
+        callback: (
+          result: { getText: () => string } | undefined,
+          error: unknown,
+          controls: { stop: () => void },
+        ) => void,
+      ) => {
+        callback(
+          { getText: () => JSON.stringify({ ticketCode: 'SKC-QR-BAD' }) },
+          null,
+          { stop: vi.fn() },
+        );
+        return { stop: vi.fn() };
+      },
+    );
+    validateStaffTicket.mockResolvedValueOnce({
+      valid: false,
+      reasonCode: 'ALREADY_USED',
+      ticket: null,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bật camera quét QR' }));
+    expect(
+      await screen.findByText('SKC-QR-BAD: Vé này đã được check-in.'),
+    ).toBeInTheDocument();
+  });
 });

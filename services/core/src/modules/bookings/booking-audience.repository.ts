@@ -45,7 +45,8 @@ export async function listStaffBookings(
       'c.name as cinemaName',
       'r.name as roomName',
     )
-    .orderBy('b.created_at', 'desc');
+    .orderBy('b.created_at', 'desc')
+    .limit(200);
   if (auth.role !== 'admin') {
     bookingQuery.whereIn('c.id', auth.cinemaIds);
   }
@@ -210,6 +211,8 @@ export async function listAudienceTickets(
     .join('booking_seats as bs', 'bs.id', 't.booking_seat_id')
     .leftJoin('check_ins as ci', 'ci.ticket_id', 't.id')
     .where('b.showtime_id', showtimeId)
+    .whereNot('t.status', 'voided')
+    .andWhere('b.status', 'confirmed')
     .select(
       't.ticket_code as ticketCode',
       'b.booking_code as bookingCode',
@@ -246,6 +249,7 @@ export async function getTicketForValidation(
     .whereRaw('UPPER(t.ticket_code) = UPPER(?)', [ticketCode])
     .first(
       't.id as ticketId',
+      't.ticket_code as ticketCode',
       't.status as ticketStatus',
       'b.id as bookingId',
       'b.booking_code as bookingCode',
@@ -259,7 +263,7 @@ export async function getTicketForValidation(
   if (!row) return null;
   return {
     ticketId: String(row.ticketId),
-    ticketCode,
+    ticketCode: String(row.ticketCode),
     ticketStatus: String(row.ticketStatus),
     bookingId: String(row.bookingId),
     bookingCode: String(row.bookingCode),
