@@ -22,6 +22,7 @@ describe.skipIf(!pgUrl && !requirePg)(
     let roomAId: string;
     let roomBId: string;
     let showtimeAId: string;
+    let showtimeA2Id: string;
     let showtimeBId: string;
     let staffA: { userId: string; role: 'staff'; cinemaIds: string[] };
     let admin: { userId: string; role: 'admin'; cinemaIds: string[] };
@@ -39,12 +40,15 @@ describe.skipIf(!pgUrl && !requirePg)(
       roomAId = randomUUID();
       roomBId = randomUUID();
       showtimeAId = randomUUID();
+      showtimeA2Id = randomUUID();
       showtimeBId = randomUUID();
       staffA = { userId: randomUUID(), role: 'staff', cinemaIds: [cinemaAId] };
       admin = { userId: randomUUID(), role: 'admin', cinemaIds: [] };
 
       const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
       const endsAt = new Date(startsAt.getTime() + 120 * 60_000);
+      const startsAt2 = new Date(endsAt.getTime() + 60 * 60_000);
+      const endsAt2 = new Date(startsAt2.getTime() + 120 * 60_000);
       const suffix = movieId.slice(0, 6).toUpperCase();
 
       await db('movies').insert({
@@ -70,6 +74,15 @@ describe.skipIf(!pgUrl && !requirePg)(
           room_id: roomAId,
           starts_at: startsAt,
           ends_at: endsAt,
+          format: '2D',
+          status: 'draft',
+        },
+        {
+          id: showtimeA2Id,
+          movie_id: movieId,
+          room_id: roomAId,
+          starts_at: startsAt2,
+          ends_at: endsAt2,
           format: '2D',
           status: 'draft',
         },
@@ -103,7 +116,7 @@ describe.skipIf(!pgUrl && !requirePg)(
         },
       ]);
       await db('showtimes')
-        .whereIn('id', [showtimeAId, showtimeBId])
+        .whereIn('id', [showtimeAId, showtimeA2Id, showtimeBId])
         .update({ status: 'on_sale', capacity_at_sale: 1 });
 
       const provider = new SeededSeatLayoutProvider([
@@ -118,6 +131,20 @@ describe.skipIf(!pgUrl && !requirePg)(
           cinemaName: 'Rạp A',
           roomName: 'P1',
           startsAtIso: startsAt.toISOString(),
+          rows: ['A'],
+          seats: [],
+        },
+        {
+          showtimeId: showtimeA2Id,
+          movieId,
+          movieTitle: 'Phim Soát Vé',
+          ageRating: 'P',
+          formatLabel: '2D',
+          durationMinutes: 120,
+          cinemaId: cinemaAId,
+          cinemaName: 'Rạp A',
+          roomName: 'P1',
+          startsAtIso: startsAt2.toISOString(),
           rows: ['A'],
           seats: [],
         },
@@ -152,7 +179,9 @@ describe.skipIf(!pgUrl && !requirePg)(
       if (createdHoldIds.length > 0) {
         await db('seat_holds').whereIn('id', createdHoldIds).del();
       }
-      await db('showtimes').whereIn('id', [showtimeAId, showtimeBId]).del();
+      await db('showtimes')
+        .whereIn('id', [showtimeAId, showtimeA2Id, showtimeBId])
+        .del();
       await db('seats').whereIn('room_id', [roomAId, roomBId]).del();
       await db('rooms').whereIn('id', [roomAId, roomBId]).del();
       await db('cinemas').whereIn('id', [cinemaAId, cinemaBId]).del();
@@ -300,7 +329,10 @@ describe.skipIf(!pgUrl && !requirePg)(
         bookingStatus: 'pending_payment',
         ticketStatus: 'valid',
       });
-      const otherShowtime = await seedTicket({ showtimeId: showtimeBId });
+      const otherShowtimeSameCinema = await seedTicket({
+        showtimeId: showtimeA2Id,
+      });
+      const otherCinemaTicket = await seedTicket({ showtimeId: showtimeBId });
 
       // Validation does NOT mutate status
       const preview = await checkInService.validateTicket(
@@ -353,15 +385,25 @@ describe.skipIf(!pgUrl && !requirePg)(
           )
         ).reasonCode,
       ).toBe('PAYMENT_NOT_CONFIRMED');
-      expect(
-        (
-          await checkInService.validateTicket(
-            showtimeAId,
-            otherShowtime.ticketCode,
-            staffA,
-          )
-        ).reasonCode,
-      ).toBe('WRONG_SHOWTIME');
+      const sameCinemaResult = await checkInService.validateTicket(
+        showtimeAId,
+        otherShowtimeSameCinema.ticketCode,
+        staffA,
+      );
+      expect(sameCinemaResult.valid).toBe(false);
+      expect(sameCinemaResult.reasonCode).toBe('WRONG_SHOWTIME');
+      expect(sameCinemaResult.ticket).not.toBeNull();
+
+      const otherCinemaResult = await checkInService.validateTicket(
+        showtimeAId,
+        otherCinemaTicket.ticketCode,
+        staffA,
+      );
+      expect(otherCinemaResult).toEqual({
+        valid: false,
+        reasonCode: 'WRONG_CINEMA',
+        ticket: null,
+      });
     });
   },
 );
