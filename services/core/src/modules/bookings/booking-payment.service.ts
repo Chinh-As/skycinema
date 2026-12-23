@@ -323,6 +323,16 @@ export class BookingPaymentService {
       );
     }
 
+    const hasRefundState =
+      record.refundStatus !== undefined && record.refundStatus !== 'none';
+    if (record.status === 'pending_payment' && !hasRefundState) {
+      throw new BookingsError(
+        409,
+        'REFUND_NOT_ALLOWED',
+        'Đơn đặt chỗ chưa thanh toán nên không thể hoàn tiền.',
+      );
+    }
+
     const idempotencyKey = buildRefundIdempotencyKey(
       record.id,
       record.paymentTransactionRef,
@@ -332,6 +342,13 @@ export class BookingPaymentService {
       { reason: input.reason },
       idempotencyKey,
     );
+    const mappedStatus =
+      result.data.status === 'succeeded' ? 'refunded' : result.data.status;
+    await this.repository.updateBookingRefundProjection({
+      bookingId: record.id,
+      refundId: result.data.refundId,
+      refundStatus: mappedStatus,
+    });
     return result.data;
   }
 }

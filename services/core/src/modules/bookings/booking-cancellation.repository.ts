@@ -37,6 +37,7 @@ export async function cancelBookingAtomic(
       .first<{
         id: string;
         booking_code: string;
+        customer_email: string;
         status: string;
         total_vnd: number;
         payment_transaction_ref: string | null;
@@ -125,6 +126,22 @@ export async function cancelBookingAtomic(
       actor_id: input.actor.id,
       created_at: serverNow,
     });
+    await trx('core_notification_outbox')
+      .insert({
+        idempotency_key: `booking_cancelled:${booking.id}`,
+        template_key: 'booking_cancelled',
+        recipient_email: String(booking.customer_email),
+        reference_type: 'booking',
+        reference_id: booking.id,
+        payload: JSON.stringify({
+          bookingCode: booking.booking_code,
+          refundAmountVnd: Number(booking.total_vnd),
+          refundStatus: 'pending',
+        }),
+        status: 'pending',
+      })
+      .onConflict('idempotency_key')
+      .ignore();
 
     return {
       bookingId: booking.id,
@@ -226,16 +243,59 @@ export async function handleRefundCallbackAtomic(
         'BOOKING_NOT_FOUND',
         'Không tìm thấy đơn đặt chỗ của callback hoàn tiền.',
       );
-    if (
-      booking.status !== 'cancelled' ||
-      booking.payment_transaction_ref !== payload.paymentTransactionId ||
-      Number(booking.total_vnd) !== payload.amountVnd ||
-      booking.cancellation_reason !== 'booking_cancelled'
-    ) {
+    const paymentEvent = await trx('booking_payment_events')
+      .where({
+        booking_id: booking.id,
+        payment_transaction_id: payload.paymentTransactionId,
+      })
+      .first<{
+        amount_vnd: number;
+        handling_outcome: string;
+      }>();
+    const matchesTx =
+      booking.payment_transaction_ref === payload.paymentTransactionId ||
+      Boolean(paymentEvent);
+    if (!matchesTx) {
       throw new BookingsError(
         409,
         'REFUND_CONFLICT',
-        'Callback hoàn tiền không khớp đơn đã hủy.',
+        'Callback hoàn tiền không khớp giao dịch của đơn đặt chỗ.',
+      );
+    }
+
+    let matchesReasonState = false;
+    switch (payload.reason) {
+      case 'booking_cancelled':
+        matchesReasonState =
+          booking.status === 'cancelled' &&
+          booking.cancellation_reason === 'booking_cancelled' &&
+          Number(booking.total_vnd) === payload.amountVnd;
+        break;
+      case 'showtime_cancelled':
+        matchesReasonState =
+          ['cancelled', 'confirmed'].includes(booking.status) &&
+          Number(booking.total_vnd) === payload.amountVnd;
+        break;
+      case 'booking_expired':
+        matchesReasonState =
+          (booking.status === 'expired' || booking.refund_status !== 'none') &&
+          (paymentEvent
+            ? Number(paymentEvent.amount_vnd)
+            : Number(booking.total_vnd)) === payload.amountVnd;
+        break;
+      case 'amount_mismatch':
+        matchesReasonState =
+          booking.refund_status !== 'none' &&
+          (paymentEvent
+            ? Number(paymentEvent.amount_vnd) === payload.amountVnd
+            : payload.amountVnd > 0);
+        break;
+    }
+    if (!matchesReasonState) {
+      throw new BookingsError(
+        409,
+        'REFUND_CONFLICT',
+        'Callback hoàn tiền không khớp trạng thái hoặc số tiền của đơn đặt chỗ.',
       );
     }
     if (booking.refund_id && booking.refund_id !== payload.refundId) {

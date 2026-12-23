@@ -213,6 +213,12 @@ export interface BookingsRepository {
   handlePaymentCallbackAtomic(
     payload: PaymentCallbackPayload,
   ): Promise<PaymentCallbackAck['data']>;
+
+  updateBookingRefundProjection(input: {
+    bookingId: string;
+    refundId: string | null;
+    refundStatus: 'pending' | 'failed' | 'refunded';
+  }): Promise<void>;
 }
 
 const BOOKING_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';

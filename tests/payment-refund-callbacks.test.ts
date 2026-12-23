@@ -99,4 +99,37 @@ describe('Payment refund callback sender', () => {
       errorCode: 'HTTP_TRANSIENT',
     });
   });
+
+  it('delivers booking_expired refund callbacks without rejecting as INVALID_REFUND_EVENT', async () => {
+    const expiredPayload = { ...payload, reason: 'booking_expired' as const };
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              accepted: true,
+              alreadyProcessed: false,
+              bookingRef: expiredPayload.bookingRef,
+              refundId: expiredPayload.refundId,
+              refundStatus: 'refunded',
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    const result = await sendRefundCallback({
+      rawBody: JSON.stringify(expiredPayload),
+      eventId: expiredPayload.paymentEventId,
+      bookingRef: expiredPayload.bookingRef,
+      requestId: 'request-2',
+      url: 'http://core.test/api/v1/internal/bookings/refund-callback',
+      secret,
+      timestampSec: 1797897600,
+      timeoutMs: 1000,
+      fetchImpl,
+    });
+    expect(result.kind).toBe('delivered');
+    expect(result.ack?.data.refundStatus).toBe('refunded');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
 });
