@@ -202,6 +202,31 @@ export async function listStaffShowtimes(
   }));
 }
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function findStaffShowtimeScope(
+  database: Knex,
+  showtimeId: string,
+): Promise<{ showtimeId: string; cinemaId: string } | null> {
+  if (!UUID_REGEX.test(showtimeId)) {
+    return null;
+  }
+  const row = await database('showtimes as s')
+    .join('rooms as r', 'r.id', 's.room_id')
+    .where('s.id', showtimeId)
+    .whereIn('s.status', ['on_sale', 'started', 'completed'])
+    .first<{ showtimeId: string; cinemaId: string }>(
+      's.id as showtimeId',
+      'r.cinema_id as cinemaId',
+    );
+  if (!row) return null;
+  return {
+    showtimeId: String(row.showtimeId),
+    cinemaId: String(row.cinemaId),
+  };
+}
+
 export async function listAudienceTickets(
   database: Knex,
   showtimeId: string,

@@ -36,6 +36,7 @@ export class BookingCheckInService {
       showtimeId,
       auth,
       this.layoutProvider,
+      this.database,
     );
     return confirmTicketCheckInAtomic(this.database, {
       ticketCode,

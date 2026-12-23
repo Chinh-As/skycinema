@@ -24,6 +24,7 @@ describe.skipIf(!pgUrl && !requirePg)(
     let showtimeAId: string;
     let showtimeA2Id: string;
     let showtimeBId: string;
+    let startedShowtimeId: string;
     let staffA: { userId: string; role: 'staff'; cinemaIds: string[] };
     let admin: { userId: string; role: 'admin'; cinemaIds: string[] };
     let checkInService: BookingCheckInService;
@@ -42,6 +43,7 @@ describe.skipIf(!pgUrl && !requirePg)(
       showtimeAId = randomUUID();
       showtimeA2Id = randomUUID();
       showtimeBId = randomUUID();
+      startedShowtimeId = randomUUID();
       staffA = { userId: randomUUID(), role: 'staff', cinemaIds: [cinemaAId] };
       admin = { userId: randomUUID(), role: 'admin', cinemaIds: [] };
 
@@ -49,6 +51,8 @@ describe.skipIf(!pgUrl && !requirePg)(
       const endsAt = new Date(startsAt.getTime() + 120 * 60_000);
       const startsAt2 = new Date(endsAt.getTime() + 60 * 60_000);
       const endsAt2 = new Date(startsAt2.getTime() + 120 * 60_000);
+      const startedAt = new Date(Date.now() - 20 * 60_000);
+      const startedEndsAt = new Date(Date.now() + 100 * 60_000);
       const suffix = movieId.slice(0, 6).toUpperCase();
 
       await db('movies').insert({
@@ -95,6 +99,15 @@ describe.skipIf(!pgUrl && !requirePg)(
           format: '2D',
           status: 'draft',
         },
+        {
+          id: startedShowtimeId,
+          movie_id: movieId,
+          room_id: roomAId,
+          starts_at: startedAt,
+          ends_at: startedEndsAt,
+          format: '2D',
+          status: 'draft',
+        },
       ]);
       // Trigger sets capacity_at_sale from room seats; seed 1 seat per room so on_sale constraint passes
       await db('seats').insert([
@@ -118,6 +131,9 @@ describe.skipIf(!pgUrl && !requirePg)(
       await db('showtimes')
         .whereIn('id', [showtimeAId, showtimeA2Id, showtimeBId])
         .update({ status: 'on_sale', capacity_at_sale: 1 });
+      await db('showtimes')
+        .where({ id: startedShowtimeId })
+        .update({ status: 'started', capacity_at_sale: 1 });
 
       const provider = new SeededSeatLayoutProvider([
         {
@@ -180,7 +196,12 @@ describe.skipIf(!pgUrl && !requirePg)(
         await db('seat_holds').whereIn('id', createdHoldIds).del();
       }
       await db('showtimes')
-        .whereIn('id', [showtimeAId, showtimeA2Id, showtimeBId])
+        .whereIn('id', [
+          showtimeAId,
+          showtimeA2Id,
+          showtimeBId,
+          startedShowtimeId,
+        ])
         .del();
       await db('seats').whereIn('room_id', [roomAId, roomBId]).del();
       await db('rooms').whereIn('id', [roomAId, roomBId]).del();
@@ -404,6 +425,38 @@ describe.skipIf(!pgUrl && !requirePg)(
         reasonCode: 'WRONG_CINEMA',
         ticket: null,
       });
+    });
+
+    it('allows staff audience and check-in after a showtime starts when layout lookup misses', async () => {
+      const { ticketCode } = await seedTicket({
+        showtimeId: startedShowtimeId,
+      });
+      const staffB = {
+        userId: randomUUID(),
+        role: 'staff' as const,
+        cinemaIds: [cinemaBId],
+      };
+
+      const rows = await audienceService.getAudience(startedShowtimeId, staffA);
+      expect(rows.some((row) => row.ticketCode === ticketCode)).toBe(true);
+
+      const preview = await checkInService.validateTicket(
+        startedShowtimeId,
+        ticketCode,
+        staffA,
+      );
+      expect(preview).toMatchObject({ valid: true, reasonCode: null });
+
+      const checkedIn = await checkInService.confirmCheckIn(
+        startedShowtimeId,
+        ticketCode,
+        staffA,
+      );
+      expect(checkedIn.checkInStatus).toBe('checked_in');
+
+      await expect(
+        audienceService.getAudience(startedShowtimeId, staffB),
+      ).rejects.toMatchObject({ status: 403 });
     });
   },
 );
