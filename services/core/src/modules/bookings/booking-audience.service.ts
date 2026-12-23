@@ -57,7 +57,12 @@ export class BookingAudienceService {
     showtimeId: string,
     auth: AuthenticatedUser | null,
   ): Promise<AudienceTicketDto[]> {
-    await resolveStaffShowtime(showtimeId, auth, this.layoutProvider);
+    await resolveStaffShowtime(
+      showtimeId,
+      auth,
+      this.layoutProvider,
+      this.database,
+    );
     return listAudienceTickets(this.database, showtimeId);
   }
 
@@ -70,6 +75,7 @@ export class BookingAudienceService {
       showtimeId,
       auth,
       this.layoutProvider,
+      this.database,
     );
     const ticket = await getTicketForValidation(
       this.database,
