@@ -1,4 +1,4 @@
-import { Router, type Request } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import {
@@ -39,6 +39,7 @@ const paymentTxParamsSchema = z.object({
 
 export interface BookingsRouterOptions {
   lookupRateLimitMax?: number;
+  requireLiveStaffAccess?: RequestHandler;
 }
 
 export function createBookingsRouter(
@@ -46,6 +47,8 @@ export function createBookingsRouter(
   options?: BookingsRouterOptions,
 ): Router {
   const router = Router();
+  const requireLiveAccess: RequestHandler =
+    options?.requireLiveStaffAccess ?? ((_req, _res, next) => next());
   const lookupLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: options?.lookupRateLimitMax ?? 15,
@@ -380,6 +383,7 @@ export function createBookingsRouter(
   router.post(
     '/admin/bookings/:bookingId/cancel',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         if (!req.auth || !['admin', 'manager'].includes(req.auth.role)) {
@@ -437,6 +441,7 @@ export function createBookingsRouter(
   router.post(
     '/admin/bookings/:bookingId/refund-retry',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         if (!req.auth || !['admin', 'manager'].includes(req.auth.role)) {
@@ -497,36 +502,50 @@ export function createBookingsRouter(
     }
   });
 
-  router.get('/staff/bookings', requireAuth, async (req, res, next) => {
-    try {
-      const query = staffBookingListQuerySchema.safeParse(req.query);
-      if (!query.success) {
-        throw new BookingsError(
-          400,
-          'VALIDATION_ERROR',
-          'Bộ lọc danh sách đặt chỗ không hợp lệ.',
-          query.error.flatten(),
+  router.get(
+    '/staff/bookings',
+    requireAuth,
+    requireLiveAccess,
+    async (req, res, next) => {
+      try {
+        const query = staffBookingListQuerySchema.safeParse(req.query);
+        if (!query.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Bộ lọc danh sách đặt chỗ không hợp lệ.',
+            query.error.flatten(),
+          );
+        }
+        const data = await service.getStaffBookings(
+          query.data,
+          req.auth ?? null,
         );
+        res.json({ data });
+      } catch (err) {
+        next(err);
       }
-      const data = await service.getStaffBookings(query.data, req.auth ?? null);
-      res.json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+    },
+  );
 
-  router.get('/staff/showtimes', requireAuth, async (req, res, next) => {
-    try {
-      const data = await service.getStaffShowtimes(req.auth ?? null);
-      res.json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+  router.get(
+    '/staff/showtimes',
+    requireAuth,
+    requireLiveAccess,
+    async (req, res, next) => {
+      try {
+        const data = await service.getStaffShowtimes(req.auth ?? null);
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   router.get(
     '/staff/showtimes/:showtimeId/audience',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -552,6 +571,7 @@ export function createBookingsRouter(
   router.post(
     '/staff/showtimes/:showtimeId/tickets/validate',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -578,6 +598,7 @@ export function createBookingsRouter(
   router.post(
     '/staff/showtimes/:showtimeId/check-ins',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -605,6 +626,7 @@ export function createBookingsRouter(
     '/admin/bookings/:bookingId/refund',
     requireAuth,
     requireRole('admin', 'manager'),
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = bookingIdParamsSchema.safeParse(req.params);

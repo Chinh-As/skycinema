@@ -29,7 +29,12 @@ import {
   verifyOAuthStateCookie,
   type GoogleOAuthProvider,
 } from './google-oauth';
-import { requireAllowedOrigin, requireAuth, requireRole } from './middleware';
+import {
+  createRequireCurrentAccess,
+  requireAllowedOrigin,
+  requireAuth,
+  requireRole,
+} from './middleware';
 import { clearBookingSessionCookies } from '../bookings/guest-session';
 import type { AuthRepository } from './repository';
 import { AuthHttpError, createAuthService } from './service';
@@ -462,7 +467,11 @@ export function createAdminUsersRouter(repo: AuthRepository): express.Router {
   const router = express.Router();
   const service = createAdminUsersService(repo);
 
-  router.use(requireAuth, requireRole('admin', 'manager'));
+  router.use(
+    requireAuth,
+    requireRole('admin', 'manager'),
+    createRequireCurrentAccess(repo),
+  );
 
   router.get('/', async (req, res) => {
     const query = parseSchema(adminUsersQuerySchema, req.query);

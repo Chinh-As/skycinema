@@ -71,6 +71,7 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
     });
     await database.migrate.latest();
     for (const seed of [
+      '002_auth_demo.cjs',
       '003_movies_demo.cjs',
       '004_cinemas_demo.cjs',
       '006_showtimes_booking_demo.cjs',
@@ -80,7 +81,7 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
     app = createApp({ database });
     adminToken = (
       await signAccessToken({
-        userId: randomUUID(),
+        userId: '00000000-0000-4000-8000-000000000001',
         role: 'admin',
         cinemaIds: [],
       })
@@ -244,6 +245,45 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         .set('Authorization', `Bearer ${customerToken}`)
         .expect(403);
       expect(errorCode(customer.body)).toBe('FORBIDDEN');
+    });
+
+    it('rejects a non-existent or locked admin JWT with live access check', async () => {
+      const ghostToken = (
+        await signAccessToken({
+          userId: randomUUID(),
+          role: 'admin',
+          cinemaIds: [],
+        })
+      ).accessToken;
+      const ghost = await request(app)
+        .get('/api/v1/admin/movies')
+        .set('Authorization', `Bearer ${ghostToken}`)
+        .expect(403);
+      expect(errorCode(ghost.body)).toBe('FORBIDDEN');
+
+      const lockedAdminId = randomUUID();
+      await database('users').insert({
+        id: lockedAdminId,
+        email: `locked-admin-${lockedAdminId}@sky.test`,
+        password_hash: null,
+        full_name: 'Locked Admin',
+        role: 'admin',
+        status: 'locked',
+        locked_at: new Date(),
+        locked_reason: 'Locked for test',
+      });
+      const lockedToken = (
+        await signAccessToken({
+          userId: lockedAdminId,
+          role: 'admin',
+          cinemaIds: [],
+        })
+      ).accessToken;
+      const locked = await request(app)
+        .get('/api/v1/admin/movies')
+        .set('Authorization', `Bearer ${lockedToken}`)
+        .expect(403);
+      expect(errorCode(locked.body)).toBe('FORBIDDEN');
     });
 
     it('creates a draft, publishes it, then deletes it', async () => {

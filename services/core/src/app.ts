@@ -13,6 +13,7 @@ import {
   createAuthRouter,
   createGoogleOAuthProvider,
   createKnexAuthRepository,
+  createRequireCurrentAccess,
   createUsersRouter,
   type AuthEmailDispatcher,
   type AuthRepository,
@@ -165,7 +166,7 @@ export function createAppWithLifecycle({
   app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use('/api/v1', createMoviesRouter(database));
-  app.use('/api/v1/admin', createAdminMoviesRouter(database));
+  app.use('/api/v1/admin', createAdminMoviesRouter(database, resolvedAuthRepo));
   app.use('/api/v1', createSchedulingRouter(database));
 
   const resolvedBookingsRepository =
@@ -208,6 +209,7 @@ export function createAppWithLifecycle({
     '/api/v1',
     createBookingsRouter(bookingsService, {
       lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
+      requireLiveStaffAccess: createRequireCurrentAccess(resolvedAuthRepo),
     }),
   );
 

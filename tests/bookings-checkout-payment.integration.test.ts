@@ -25,6 +25,10 @@ import {
 } from '@skycinema/contracts';
 import { signPaymentCallback } from '@skycinema/contracts/payment-signature';
 import { createApp } from '../services/core/src/app';
+import type {
+  AuthRepository,
+  UserRecord,
+} from '../services/core/src/modules/auth';
 import { signAccessToken } from '../services/core/src/modules/auth/jwt';
 import {
   KnexComboCatalogProvider,
@@ -1132,12 +1136,63 @@ describe.skipIf(!pgUrl && !requirePg)(
     it('enforces refund RBAC (Admin/Manager allowed, Staff denied) and idempotency (T034)', async () => {
       const repo = new InMemoryBookingsRepository();
       const fakePayment = new FakePaymentServiceClient();
+      const staffUserId = randomUUID();
+      const otherManagerUserId = randomUUID();
+      const adminUserId = randomUUID();
+      const lockedAdminUserId = randomUUID();
+      const demotedManagerUserId = randomUUID();
+      const otherManagerCinema = randomUUID();
+      const now = new Date();
+      const makeUser = (
+        id: string,
+        role: UserRecord['role'],
+        overrides: Partial<UserRecord> = {},
+      ): UserRecord => ({
+        id,
+        email: `${id}@sky.test`,
+        passwordHash: null,
+        fullName: 'Test User',
+        phone: null,
+        role,
+        status: 'active',
+        cinemaIds: [],
+        emailVerifiedAt: now,
+        lockedAt: null,
+        lockedReason: null,
+        lastLoginAt: null,
+        createdAt: now,
+        updatedAt: now,
+        ...overrides,
+      });
+      const users = new Map<string, UserRecord>(
+        [
+          makeUser(staffUserId, 'staff', { cinemaIds: [cinemaA] }),
+          makeUser(otherManagerUserId, 'manager', {
+            cinemaIds: [otherManagerCinema],
+          }),
+          makeUser(adminUserId, 'admin'),
+          makeUser(lockedAdminUserId, 'admin', {
+            status: 'locked',
+            lockedAt: now,
+            lockedReason: 'Locked for test',
+          }),
+          makeUser(demotedManagerUserId, 'staff', { cinemaIds: [cinemaA] }),
+        ].map((user) => [user.id, user]),
+      );
+      const authRepository = {
+        async findById(id: string) {
+          const user = users.get(id);
+          return user ? { ...user, cinemaIds: [...user.cinemaIds] } : null;
+        },
+      } as unknown as AuthRepository;
+
       const rbacApp = createApp({
         bookingsRepository: repo,
         seatLayoutProvider: new SeededSeatLayoutProvider(),
         comboCatalogProvider: new SeededComboCatalogProvider(),
         paymentServiceClient: fakePayment,
         paymentCallbackSecret: CALLBACK_SECRET,
+        authRepository,
       });
 
       const { guestCookie, booking } = await createGuestBookingViaApi(rbacApp, [
@@ -1150,23 +1205,37 @@ describe.skipIf(!pgUrl && !requirePg)(
 
       const staffToken = (
         await signAccessToken({
-          userId: randomUUID(),
+          userId: staffUserId,
           role: 'staff',
           cinemaIds: [cinemaA],
         })
       ).accessToken;
       const otherManagerToken = (
         await signAccessToken({
-          userId: randomUUID(),
+          userId: otherManagerUserId,
           role: 'manager',
-          cinemaIds: [randomUUID()],
+          cinemaIds: [otherManagerCinema],
         })
       ).accessToken;
       const adminToken = (
         await signAccessToken({
-          userId: randomUUID(),
+          userId: adminUserId,
           role: 'admin',
           cinemaIds: [],
+        })
+      ).accessToken;
+      const lockedAdminToken = (
+        await signAccessToken({
+          userId: lockedAdminUserId,
+          role: 'admin',
+          cinemaIds: [],
+        })
+      ).accessToken;
+      const demotedManagerToken = (
+        await signAccessToken({
+          userId: demotedManagerUserId,
+          role: 'manager',
+          cinemaIds: [cinemaA],
         })
       ).accessToken;
 
@@ -1193,6 +1262,38 @@ describe.skipIf(!pgUrl && !requirePg)(
         .send({ reason: 'booking_expired' });
       expect(adminRes2.status).toBe(200);
       expect(adminRes2.body.data.refundId).toBe(adminRes1.body.data.refundId);
+
+      const lockedRefund = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/refund`)
+        .set('Authorization', `Bearer ${lockedAdminToken}`)
+        .send({ reason: 'booking_expired' });
+      expect(lockedRefund.status).toBe(403);
+      expect(errorSchema.parse(lockedRefund.body).error.code).toBe('FORBIDDEN');
+
+      const demotedRefund = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/refund`)
+        .set('Authorization', `Bearer ${demotedManagerToken}`)
+        .send({ reason: 'booking_expired' });
+      expect(demotedRefund.status).toBe(403);
+      expect(errorSchema.parse(demotedRefund.body).error.code).toBe(
+        'FORBIDDEN',
+      );
+
+      const lockedShowtimes = await request(rbacApp)
+        .get('/api/v1/staff/showtimes')
+        .set('Authorization', `Bearer ${lockedAdminToken}`);
+      expect(lockedShowtimes.status).toBe(403);
+      expect(errorSchema.parse(lockedShowtimes.body).error.code).toBe(
+        'FORBIDDEN',
+      );
+
+      const demotedCancel = await request(rbacApp)
+        .post(`/api/v1/admin/bookings/${booking.id}/cancel`)
+        .set('Authorization', `Bearer ${demotedManagerToken}`);
+      expect(demotedCancel.status).toBe(403);
+      expect(errorSchema.parse(demotedCancel.body).error.code).toBe(
+        'FORBIDDEN',
+      );
     });
   },
 );

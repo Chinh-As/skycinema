@@ -37,6 +37,7 @@ export {
   type CreateUserInput,
 } from './repository';
 export {
+  createRequireCurrentAccess,
   requireAllowedOrigin,
   requireAuth,
   optionalAuth,
