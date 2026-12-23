@@ -577,33 +577,21 @@ describe('Refund amount hydration, outbox snapshot, and wrong-cinema privacy', (
     });
   });
 
-  it('hides ticket preview when validateTicket hits WRONG_CINEMA', async () => {
-    const db = ((table: string) => {
+  function createValidationMockDb(ticket: Record<string, unknown>) {
+    return ((table: string) => {
       const builder: Record<string, unknown> = {
         join: () => builder,
         joinRaw: () => builder,
         leftJoin: () => builder,
         whereRaw: () => builder,
-        first: async () =>
-          table.startsWith('tickets')
-            ? {
-                ticketId: 't-1',
-                ticketCode: 'TKT-OTHER',
-                ticketStatus: 'valid',
-                bookingId: 'b-1',
-                bookingCode: 'SKC-OTHER',
-                customerName: 'Secret Guest',
-                bookingStatus: 'confirmed',
-                showtimeId: 'show-1',
-                cinemaId: 'cinema-b',
-                seatCode: 'A1',
-                checkedInAt: null,
-              }
-            : undefined,
+        first: async () => (table.startsWith('tickets') ? ticket : undefined),
       };
       return builder;
     }) as unknown as Knex;
-    const service = new BookingAudienceService(db, {
+  }
+
+  function createAudienceService(db: Knex) {
+    return new BookingAudienceService(db, {
       async getShowtimeLayout() {
         return {
           layout: {
@@ -620,10 +608,27 @@ describe('Refund amount hydration, outbox snapshot, and wrong-cinema privacy', (
             rows: [],
             seats: [],
           },
-          source: 'cinemas_api',
+          source: 'cinemas_api' as const,
         };
       },
     });
+  }
+
+  it('hides ticket preview when validateTicket hits WRONG_CINEMA', async () => {
+    const db = createValidationMockDb({
+      ticketId: 't-1',
+      ticketCode: 'TKT-OTHER',
+      ticketStatus: 'valid',
+      bookingId: 'b-1',
+      bookingCode: 'SKC-OTHER',
+      customerName: 'Secret Guest',
+      bookingStatus: 'confirmed',
+      showtimeId: 'show-2',
+      cinemaId: 'cinema-b',
+      seatCode: 'A1',
+      checkedInAt: null,
+    });
+    const service = createAudienceService(db);
     const res = await service.validateTicket('show-1', 'tkt-other', {
       userId: 'staff-1',
       role: 'staff',
@@ -633,6 +638,87 @@ describe('Refund amount hydration, outbox snapshot, and wrong-cinema privacy', (
       valid: false,
       reasonCode: 'WRONG_CINEMA',
       ticket: null,
+    });
+  });
+
+  it('hides preview for cross-cinema tickets in unpaid, voided, and used states', async () => {
+    const cases = [
+      {
+        ticketStatus: 'valid',
+        bookingStatus: 'pending_payment',
+        checkedInAt: null,
+      },
+      {
+        ticketStatus: 'voided',
+        bookingStatus: 'confirmed',
+        checkedInAt: null,
+      },
+      {
+        ticketStatus: 'used',
+        bookingStatus: 'confirmed',
+        checkedInAt: '2099-01-01T10:05:00.000Z',
+      },
+    ];
+    for (const state of cases) {
+      const db = createValidationMockDb({
+        ticketId: 't-other',
+        ticketCode: `TKT-${state.ticketStatus}`,
+        bookingId: 'b-other',
+        bookingCode: 'SKC-OTHER',
+        customerName: 'Secret Guest',
+        showtimeId: 'show-2',
+        cinemaId: 'cinema-b',
+        seatCode: 'A1',
+        ...state,
+      });
+      const service = createAudienceService(db);
+      const res = await service.validateTicket(
+        'show-1',
+        `tkt-${state.ticketStatus}`,
+        {
+          userId: 'staff-1',
+          role: 'staff',
+          cinemaIds: ['cinema-a'],
+        },
+      );
+      expect(res).toEqual({
+        valid: false,
+        reasonCode: 'WRONG_CINEMA',
+        ticket: null,
+      });
+    }
+  });
+
+  it('returns WRONG_SHOWTIME preview for a valid ticket in the same cinema', async () => {
+    const db = createValidationMockDb({
+      ticketId: 't-same',
+      ticketCode: 'TKT-SAME',
+      ticketStatus: 'valid',
+      bookingId: 'b-same',
+      bookingCode: 'SKC-SAME',
+      customerName: 'Same Cinema Guest',
+      bookingStatus: 'confirmed',
+      showtimeId: 'show-2',
+      cinemaId: 'cinema-a',
+      seatCode: 'A1',
+      checkedInAt: null,
+    });
+    const service = createAudienceService(db);
+    const res = await service.validateTicket('show-1', 'tkt-same', {
+      userId: 'staff-1',
+      role: 'staff',
+      cinemaIds: ['cinema-a'],
+    });
+    expect(res).toEqual({
+      valid: false,
+      reasonCode: 'WRONG_SHOWTIME',
+      ticket: {
+        ticketCode: 'TKT-SAME',
+        bookingCode: 'SKC-SAME',
+        customerName: 'Same Cinema Guest',
+        seatCodes: ['A1'],
+        ticketStatus: 'valid',
+      },
     });
   });
 });
