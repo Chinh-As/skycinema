@@ -5,7 +5,7 @@
 - POST /api/v1/payments/transactions theo api.md Thái cung cấp và schema PR #2 ở commit 9e9cad07802947729579fcaa345c63dd5e26541a.
 - GET /api/v1/payments/transactions/:id phục vụ tra cứu nội bộ có cùng service secret; route GET này là phần Payment cung cấp, chưa coi là hợp đồng frontend/Core đã duyệt.
 - Migration cho payment_transactions, payment_refunds, payment_webhook_events; seed 3 giao dịch demo kết thúc, rerun không ghi đè.
-- Tạo/tra cứu/idempotency/xử lý đồng thời và hết hạn. Đã có simulation nội bộ mặc định tắt và worker callback opt-in; chưa có API refund hoặc tích hợp Core/frontend thật.
+- Tạo/tra cứu/idempotency/xử lý đồng thời, hết hạn, API hoàn tiền (`POST /api/v1/payments/transactions/:id/refund`), simulation nội bộ mặc định tắt và worker callback HMAC opt-in (kèm `refund-sender`), đã tích hợp với Core BFF và frontend.
 - Chỉ tạo giao dịch pending từ số tiền Core gửi. API này không kiểm chứng booking bằng cách đọc DB Core và không nhận yêu cầu browser thay cho Core.
 
 ## Callback và demo
@@ -68,7 +68,7 @@ curl.exe http://localhost:3002/api/v1/payments/transactions/THAY_TRANSACTION_UUI
 
 ## Migration, seed, kiểm thử
 
-Migration/seed tự chạy lúc khởi động container. Khi chạy Node, tạo .env của Payment từ mẫu, dùng DB localhost:5542 và lệnh db:migrate/db:seed trong workspace @skycinema/payment.
+Container backend không tự chạy migration/seed khi khởi động (`Dockerfile` chỉ chạy `npm run start`). Chạy riêng `npm run db:migrate -w @skycinema/payment` và `npm run db:seed -w @skycinema/payment` (khi chạy Node, tạo `.env` của Payment từ mẫu và dùng DB `localhost:5542`).
 
 Seed không gửi callback, không hoàn tiền, không gọi Core. Dữ liệu đã có được giữ nguyên. Bảng refund chỉ chuẩn bị cấu trúc; event được tạo atomic khi simulation ghi succeeded/failed. Khi quá hạn, worker, thao tác đọc hoặc mô phỏng muộn chuyển giao dịch sang expired và tạo một sự kiện payment.expired trong cùng transaction. Worker gửi lại cùng mã sự kiện nếu cần.
 
@@ -89,7 +89,7 @@ Test bao gồm schema/auth, concurrent duplicate, key conflict, deadline, ràng 
 
 - Đã chốt: frontend gọi qua Core BFF, Core kiểm tra chủ đơn, dùng X-Service-Secret, checkoutUrl dùng bookingRef, schema gom trong contracts/src/payment.ts. Không cần hỏi lại các quyết định này.
 - Code Payment và test đã dùng header mới; không tiếp tục nhận header X-Service-Token cũ. URL trả là URL đầy đủ trên PAYMENT_FRONTEND_URL với query bookingRef; vẫn khớp schema z.string().url().
-- Core gọi API hoàn tiền của Payment ở giai đoạn tích hợp tuần 2. Hiện chưa triển khai refund API; worker chỉ lưu ACK/refundRequired. Không thực hiện hoàn tiền hoặc thay đổi booking từ response chưa ghép thật.
+- Core gọi `POST /api/v1/payments/transactions/:id/refund` (kèm `Idempotency-Key` và `X-Service-Secret`) khi hủy đơn hoặc hoàn tiền về muộn; Payment gửi callback hoàn tiền ký HMAC về Core.
 - Tuần 1 có giao diện preview độc lập tại apps/web/src/features/payments; không gọi API Payment từ trình duyệt và không mang secret vào bundle.
 - Khi ghép PR Thái, giữ một bản schema, bỏ định nghĩa trùng trong index. Hợp đồng đầy đủ cho Core proxy, refund và email vé sẽ bổ sung ở bước tích hợp; không ngăn hoàn thành demo độc lập tuần 1.
 - Service token Ed25519 theo đề vẫn thuộc bước bảo mật tích hợp; shared secret + callback HMAC hiện chưa thay thế đầy đủ yêu cầu đó.

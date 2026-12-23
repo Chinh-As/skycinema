@@ -24,6 +24,6 @@ Mô-đun **Đặt chỗ & Vé** do Nguyễn Anh Thái phụ trách, đã đồng
 - **Playwright E2E (8 route × 3 chế độ trời × `data-motion="paused"` × `320/360/768/1280px` và luồng checkout)**: `npx playwright test tests/e2e/bookings-sky-sync.spec.ts tests/e2e/bookings-checkout-payment.spec.ts`
 - **`design-taste-frontend`**: Chạy tuần tự `copy-lint.mjs`, `consistency.mjs`, `assets/layout/check.mjs`, `perf.mjs` và `gate.mjs` trên local preview server (`apps/web/dist`) để kiểm tra tương phản, tập trung bàn phím, kích thước nút chạm và bố cục đáp ứng.
 
-## Làm sau
+## Trạng thái tích hợp
 
-- Hoàn thiện nối Core API thật cho hủy đơn, gửi email vé QR, lịch sử vé (`/bookings`), quầy check-in (`/admin/check-in`), danh sách khán giả (`/admin/showtimes/:showtimeId/audience`), đồng bộ trang `/payments` với Core BFF và bổ sung WebSocket cập nhật sơ đồ ghế thời gian thực.
+- Đã kết nối Core API thật cho toàn bộ luồng đặt vé: chọn/giữ ghế (kèm WebSocket `/api/v1/showtimes/:showtimeId/seats/stream` và SSE), combo theo rạp, checkout, thanh toán qua Core BFF (`/payments`), tra cứu (`/lookup`), lịch sử vé (`/bookings`), hủy/hoàn tiền (`/bookings/:bookingId`, `/admin/bookings`), quầy check-in hai bước (`/admin/check-in`) và danh sách khán giả theo suất (`/admin/showtimes/:showtimeId/audience`).

@@ -72,7 +72,7 @@ Tại thư mục gốc, trỏ Core vào PostgreSQL demo và chạy `npm run db:m
 | Manager · 10:00 · nháp              | `00000000-0000-4000-8000-000000000706` |
 | Ghế A2 bảo trì                      | `00000000-0000-4000-8000-000000000622` |
 
-- **Manager** đăng nhập bằng `manager@skycinema.demo` với mật khẩu demo `SkyCinema@2026`. Vào `/admin/showtimes`, chọn ngày và phòng trên. Với suất 10:00, chọn **Mở bán** khi còn hơn 15 phút. Đến 10:00 chọn **Bắt đầu chiếu**, rồi **Kết thúc suất** lúc 11:38. API tương ứng là `PATCH /api/v1/admin/showtimes/{id}` với `status` lần lượt là `on_sale`, `started`, `completed`. Bắt đầu sớm trả 409 `TOO_EARLY`. Có thể chạy `npm test -- tests/cinemas.test.ts -t "runs the manager demo"` với `CINEMAS_TEST_DATABASE_URL` trỏ tới PostgreSQL kiểm thử. Test mô phỏng thời gian bắt đầu và kết thúc trong ứng dụng.
+- **Manager** đăng nhập bằng `manager@skycinema.demo` với mật khẩu demo `SkyCinema@2026`. Vào `/admin/showtimes`, chọn ngày và phòng trên. Với suất 10:00, chọn **Mở bán** khi còn hơn 15 phút. Đến 10:00 chọn **Bắt đầu chiếu**, rồi **Kết thúc suất** lúc 11:38. API tương ứng là `PATCH /api/v1/admin/showtimes/{id}` với `status` lần lượt là `on_sale`, `started`, `completed`. Bắt đầu sớm trả 409 `TOO_EARLY`. Có thể chạy `npx vitest run tests/cinemas/ -t "runs the manager demo"` với `CINEMAS_TEST_DATABASE_URL` trỏ tới PostgreSQL kiểm thử. Test mô phỏng thời gian bắt đầu và kết thúc trong ứng dụng.
 - **Thái** mở `/showtimes/00000000-0000-4000-8000-000000000705/seats`. Kiểm tra A1 chọn được và A2 bị khóa. Với tiền tố `/api/v1/showtimes/{id}`, A2 có `isAvailable: false` ở `GET /seat-layout` và `status: unavailable` ở `GET /seats`. Gửi `POST /holds` với `{"seatIds":["00000000-0000-4000-8000-000000000622"]}` trả 409 `SEAT_UNAVAILABLE`. Giá thường 75.000 đ, VIP 95.000 đ, ghế đôi 190.000 đ/cặp. `GET /api/v1/combos?cinemaId=00000000-0000-4000-8000-000000000401` trả SOLO 65.000 đ và DUO 95.000 đ trên dữ liệu ban đầu.
 - **Chính** dùng suất 19:00, `capacity_at_sale = 9` gồm 2 chỗ thường, 3 VIP và 2 cặp ghế đôi. Phòng có 10 chỗ vật lý, A2 bảo trì. Xem [truy vấn đối chiếu](../../../../../docs/database/cinemas.md#chính--lấy-dữ-liệu-lấp-đầy-trong-core).
 
@@ -145,7 +145,7 @@ Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoản
 - Seed `004_cinemas_demo.cjs` tạo rạp `DEMO-CINEMA` (`00000000-0000-4000-8000-000000000401`) và phòng `ROOM-01` (`00000000-0000-4000-8000-000000000501`). Phòng có 8 mục ghế gồm 3 thường, 3 VIP và 2 ghế đôi, tổng sức chứa 10. Chạy lại seed giữ nguyên ID và các chỉnh sửa đã lưu.
 - Migration `202612070003_showtime_reporting.cjs` tạo bảng `showtimes` và view `cinema_report_showtimes`. Khóa ngoại dùng bảng `movies` từ migration của An.
 - Seed `005_showtimes_reporting_demo.cjs` chạy sau seed phim và phòng để tạo ba suất đã hoàn tất. Chạy lại seed giữ nguyên các suất đã tạo.
-- Chạy `npm test -- tests/cinemas.test.ts`. Đặt `CINEMAS_TEST_DATABASE_URL` trỏ đến PostgreSQL 17 dành cho kiểm thử để chạy ca tích hợp. Bộ test tạo rồi dọn một schema riêng. CI cấp sẵn database kiểm thử. Nếu biến chưa được đặt, lệnh chỉ chạy các ca không cần PostgreSQL.
+- Chạy `npx vitest run tests/cinemas/`. Đặt `CINEMAS_TEST_DATABASE_URL` trỏ đến PostgreSQL 17 dành cho kiểm thử để chạy ca tích hợp. Bộ test tạo rồi dọn một schema riêng. CI cấp sẵn database kiểm thử. Nếu biến chưa được đặt, lệnh chỉ chạy các ca không cần PostgreSQL.
 
 ### Kiểm tra tích hợp lịch chiếu và đặt chỗ
 
