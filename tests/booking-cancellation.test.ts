@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import { describe, expect, it, vi } from 'vitest';
 import { cancelBookingAtomic } from '../services/core/src/modules/bookings/booking-cancellation.repository';
+import { BookingCancellationService } from '../services/core/src/modules/bookings/booking-cancellation.service';
 
 function database(options: { checkedIn?: boolean } = {}) {
   const updates: Array<{ table: string; values: unknown }> = [];
@@ -114,5 +115,145 @@ describe('atomic booking cancellation', () => {
         actor: { type: 'user', id: 'customer-1' },
       }),
     ).rejects.toMatchObject({ code: 'BOOKING_ALREADY_CHECKED_IN' });
+  });
+});
+
+describe('BookingCancellationService RBAC and refund fallback', () => {
+  function makeBooking(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'booking-1',
+      bookingCode: 'SKY-BOOKING-1',
+      showtimeId: 'show-1',
+      showtimeSnapshot: {
+        showtimeId: 'show-1',
+        movieId: 'movie-1',
+        movieTitle: 'Movie',
+        ageRating: 'P',
+        formatLabel: '2D',
+        cinemaId: 'cinema-b',
+        cinemaName: 'Cinema B',
+        roomName: 'Room 1',
+        startsAtIso: '2099-12-22T12:00:00.000Z',
+      },
+      userId: 'customer-1',
+      guestSessionHash: null,
+      customerName: 'Customer',
+      customerEmail: 'customer@example.com',
+      customerPhone: '0900000000',
+      seatsSubtotalVnd: 250_000,
+      combosSubtotalVnd: 0,
+      totalVnd: 250_000,
+      status: 'confirmed',
+      holdExpiresAt: new Date('2099-12-22T10:00:00.000Z'),
+      confirmedAt: new Date('2026-12-22T09:00:00.000Z'),
+      cancelledAt: null,
+      expiredAt: null,
+      createdAt: new Date('2026-12-22T09:00:00.000Z'),
+      serverNow: new Date('2026-12-22T10:00:00.000Z'),
+      paymentTransactionRef: 'tx-1',
+      seats: [],
+      combos: [],
+      ticket: null,
+      refundStatus: 'none',
+      refundAmountVnd: 0,
+      statusHistory: [],
+      ...overrides,
+    };
+  }
+
+  function makeService(booking: ReturnType<typeof makeBooking>) {
+    const { db, inserts } = database();
+    const repository = {
+      findBookingByIdOrCode: vi.fn().mockResolvedValue(booking),
+    };
+    const layoutProvider = {
+      getShowtimeLayout: vi.fn().mockResolvedValue({
+        layout: booking.showtimeSnapshot,
+        source: 'cinemas_api',
+      }),
+    };
+    const paymentServiceClient = {
+      refundTransaction: vi.fn().mockResolvedValue({
+        data: { refundId: 'ref-1', status: 'succeeded' },
+      }),
+    };
+    const service = new BookingCancellationService(
+      db,
+      repository as never,
+      layoutProvider as never,
+      paymentServiceClient as never,
+      'secret',
+    );
+    return { service, paymentServiceClient, inserts };
+  }
+
+  it('blocks a manager from cancelling or retrying refund outside assigned cinemas', async () => {
+    const managerCtx = {
+      auth: {
+        userId: 'mgr-1',
+        role: 'manager' as const,
+        cinemaIds: ['cinema-a'],
+      },
+      guestSessionHash: null,
+      lookupBookingIds: [],
+      primaryActor: null,
+    };
+    const { service } = makeService(makeBooking());
+    await expect(
+      service.cancelBooking('booking-1', managerCtx, { allowStaff: true }),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+    const cancelledService = makeService(
+      makeBooking({ status: 'cancelled', refundStatus: 'failed' }),
+    );
+    await expect(
+      cancelledService.service.retryRefund('booking-1', managerCtx, {
+        allowStaff: true,
+      }),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+
+  it('records staff actor metadata on manager cancel and falls back refundAmountVnd=0 to totalVnd on retry', async () => {
+    const managerCtx = {
+      auth: {
+        userId: 'mgr-1',
+        role: 'manager' as const,
+        cinemaIds: ['cinema-b'],
+      },
+      guestSessionHash: null,
+      lookupBookingIds: [],
+      primaryActor: null,
+    };
+    const cancelCase = makeService(makeBooking());
+    await cancelCase.service.cancelBooking('booking-1', managerCtx, {
+      allowStaff: true,
+    });
+    expect(cancelCase.inserts[0]).toMatchObject({
+      table: 'booking_status_history',
+      values: expect.objectContaining({
+        actor_type: 'staff',
+        actor_id: 'mgr-1',
+        reason: 'Nhân viên quản lý hủy đơn đã thanh toán',
+      }),
+    });
+
+    const retryCase = makeService(
+      makeBooking({
+        status: 'cancelled',
+        refundStatus: 'failed',
+        refundAmountVnd: 0,
+        totalVnd: 250_000,
+      }),
+    );
+    await retryCase.service.retryRefund('booking-1', managerCtx, {
+      allowStaff: true,
+    });
+    expect(
+      retryCase.paymentServiceClient.refundTransaction,
+    ).toHaveBeenCalledWith(
+      'tx-1',
+      { reason: 'booking_cancelled', amountVnd: 250_000 },
+      expect.any(String),
+    );
   });
 });

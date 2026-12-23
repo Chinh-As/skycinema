@@ -22,6 +22,14 @@ async function hydrateBookingDetail(
   serverNow: Date,
 ): Promise<BookingDetailRecord> {
   const bookingId = String(bookingRow.id);
+  const refundStatus =
+    (bookingRow.refund_status as BookingDetailRecord['refundStatus']) ?? 'none';
+  const refundAmountVnd =
+    bookingRow.refund_amount_vnd != null
+      ? Number(bookingRow.refund_amount_vnd)
+      : refundStatus !== 'none'
+        ? Number(bookingRow.total_vnd)
+        : 0;
   const [seatRows, comboRows, ticketRows, historyRows] = await Promise.all([
     trx('booking_seats')
       .where('booking_id', bookingId)
@@ -121,10 +129,8 @@ async function hydrateBookingDetail(
           seatCode: String(ticketRows[0].seat_code ?? ''),
         }
       : null,
-    refundStatus:
-      (bookingRow.refund_status as BookingDetailRecord['refundStatus']) ??
-      'none',
-    refundAmountVnd: Number(bookingRow.refund_amount_vnd ?? 0),
+    refundStatus,
+    refundAmountVnd,
     statusHistory: historyRows.map((row) => ({
       fromStatus: (row.from_status as BookingStatusDto | null) ?? null,
       toStatus: row.to_status as BookingStatusDto,

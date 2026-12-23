@@ -167,14 +167,19 @@ export default function AdminBookingsPage() {
   }
 
   const { bookings: list, cinemas } = bookingsQuery.data;
-  const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+  const filteredList = requiresRefundOnly
+    ? list.filter((item) =>
+        ['required', 'pending', 'failed'].includes(item.refundStatus ?? ''),
+      )
+    : list;
+  const totalPages = Math.max(1, Math.ceil(filteredList.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const pagedList = list.slice(
+  const pagedList = filteredList.slice(
     (safePage - 1) * PAGE_SIZE,
     safePage * PAGE_SIZE,
   );
   const selectedBooking =
-    list.find((item) => item.bookingId === selectedBookingId) ??
+    filteredList.find((item) => item.bookingId === selectedBookingId) ??
     pagedList[0] ??
     null;
 
@@ -491,7 +496,7 @@ export default function AdminBookingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             {totalPages > 1 && (
               <span className="text-sm text-muted-foreground tabular-nums">
-                Trang {safePage} / {totalPages} · {list.length} đơn
+                Trang {safePage} / {totalPages} · {filteredList.length} đơn
               </span>
             )}
             <Pagination
@@ -627,48 +632,50 @@ export default function AdminBookingsPage() {
                     {isRefunding ? 'Đang thử lại…' : 'Thử lại hoàn tiền'}
                   </Button>
                 )}
-              {canRefund && selectedBooking.status === 'expired' && (
-                <Button
-                  type="button"
-                  variant="danger"
-                  className="w-full"
-                  disabled={isRefunding}
-                  onClick={() => {
-                    setIsRefunding(true);
-                    setActionError(null);
-                    void refundBookingAdmin(
-                      selectedBooking.bookingId,
-                      {
-                        reason:
-                          selectedBooking.status === 'expired'
-                            ? 'booking_expired'
-                            : 'booking_cancelled',
-                      },
-                      { accessToken },
-                    )
-                      .then((res) => {
-                        toast({
-                          title: 'Đã hoàn tiền',
-                          description: `Hoàn tiền ${formatPrice(res.amountVnd)} cho đơn ${selectedBooking.bookingCode}.`,
-                          variant: 'info',
-                        });
-                        return queryClient.invalidateQueries({
-                          queryKey: ['admin-bookings'],
-                        });
-                      })
-                      .catch((err) => {
-                        setActionError(
-                          err instanceof Error
-                            ? err.message
-                            : 'Không thể thực hiện hoàn tiền.',
-                        );
-                      })
-                      .finally(() => setIsRefunding(false));
-                  }}
-                >
-                  {isRefunding ? 'Đang hoàn tiền…' : 'Hoàn tiền đơn'}
-                </Button>
-              )}
+              {canRefund &&
+                selectedBooking.status === 'expired' &&
+                selectedBooking.refundStatus === 'required' && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    className="w-full"
+                    disabled={isRefunding}
+                    onClick={() => {
+                      setIsRefunding(true);
+                      setActionError(null);
+                      void refundBookingAdmin(
+                        selectedBooking.bookingId,
+                        {
+                          reason:
+                            selectedBooking.status === 'expired'
+                              ? 'booking_expired'
+                              : 'booking_cancelled',
+                        },
+                        { accessToken },
+                      )
+                        .then((res) => {
+                          toast({
+                            title: 'Đã hoàn tiền',
+                            description: `Hoàn tiền ${formatPrice(res.amountVnd)} cho đơn ${selectedBooking.bookingCode}.`,
+                            variant: 'info',
+                          });
+                          return queryClient.invalidateQueries({
+                            queryKey: ['admin-bookings'],
+                          });
+                        })
+                        .catch((err) => {
+                          setActionError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Không thể thực hiện hoàn tiền.',
+                          );
+                        })
+                        .finally(() => setIsRefunding(false));
+                    }}
+                  >
+                    {isRefunding ? 'Đang hoàn tiền…' : 'Hoàn tiền đơn'}
+                  </Button>
+                )}
               <Button asChild variant="outline" className="w-full">
                 <Link
                   to={`/admin/showtimes/${selectedBooking.showtimeId}/audience`}

@@ -16,7 +16,10 @@ export interface BookingCancellationRecord {
   releasedSeats?: { showtimeId: string; seatIds: string[] };
 }
 
-type CancellationActor = { type: 'user' | 'guest'; id: string };
+type CancellationActor = {
+  type: 'user' | 'guest' | 'staff' | 'admin';
+  id: string;
+};
 
 export async function cancelBookingAtomic(
   database: Knex,
@@ -24,6 +27,7 @@ export async function cancelBookingAtomic(
     bookingId: string;
     showtimeStartsAt: Date;
     actor: CancellationActor;
+    reason?: string;
   },
 ): Promise<BookingCancellationRecord> {
   return database.transaction(async (trx) => {
@@ -116,7 +120,7 @@ export async function cancelBookingAtomic(
       booking_id: booking.id,
       from_status: 'confirmed',
       to_status: 'cancelled',
-      reason: 'Khách hàng yêu cầu hủy đơn đã thanh toán',
+      reason: input.reason ?? 'Khách hàng yêu cầu hủy đơn đã thanh toán',
       actor_type: input.actor.type,
       actor_id: input.actor.id,
       created_at: serverNow,

@@ -39,8 +39,9 @@ const cinemaId = '22222222-2222-4222-8222-222222222222';
 const bookingId = '11111111-1111-4111-8111-111111111111';
 
 function booking(
-  refundStatus: 'none' | 'pending' | 'refunded',
-  status: 'cancelled' | 'confirmed' = 'cancelled',
+  refundStatus: 'none' | 'required' | 'pending' | 'failed' | 'refunded',
+  status: 'cancelled' | 'confirmed' | 'expired' = 'cancelled',
+  overrides: Partial<StaffBookingListItem> = {},
 ): StaffBookingListItem {
   return {
     bookingId,
@@ -62,6 +63,7 @@ function booking(
       status === 'cancelled'
         ? [{ label: 'Khách hủy đơn', atIso: '2026-12-22T10:00:00.000Z' }]
         : [],
+    ...overrides,
   };
 }
 
@@ -167,5 +169,36 @@ describe('AdminBookingsPage (T060)', () => {
       await screen.findByText(/Hoàn tiền: đang xử lý/),
     ).toBeInTheDocument();
     expect(screen.getAllByText('Đã hủy').length).toBeGreaterThan(0);
+  });
+
+  it('filters bookings needing refund and hides refund button for expired unpaid bookings', async () => {
+    const expiredUnpaid = booking('none', 'expired', {
+      bookingId: '33333333-3333-4333-8333-333333333333',
+      bookingCode: 'SKC-EXP-NONE',
+    });
+    const expiredRefundRequired = booking('required', 'expired', {
+      bookingId: '44444444-4444-4444-8444-444444444444',
+      bookingCode: 'SKC-EXP-REQ',
+    });
+    apiMocks.fetchStaffBookings.mockResolvedValue({
+      bookings: [expiredUnpaid, expiredRefundRequired],
+      cinemas: [{ cinemaId, name: 'SkyCinema' }],
+    });
+
+    renderPage();
+
+    expect((await screen.findAllByText('SKC-EXP-NONE')).length).toBeGreaterThan(
+      0,
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Hoàn tiền đơn' }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cần hoàn tiền' }));
+    expect(screen.queryByText('SKC-EXP-NONE')).not.toBeInTheDocument();
+    expect(screen.getAllByText('SKC-EXP-REQ').length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole('button', { name: 'Hoàn tiền đơn' }),
+    ).toBeInTheDocument();
   });
 });
