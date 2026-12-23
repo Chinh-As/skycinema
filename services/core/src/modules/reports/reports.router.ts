@@ -1,17 +1,30 @@
 import express from 'express';
+import type { Knex } from 'knex';
 import {
   reportsExportQuerySchema,
   reportsSummaryQuerySchema,
 } from '@skycinema/contracts';
 import { requireAuth, requireRole } from '../auth/middleware';
+import { requireCurrentCinemaAccess } from '../cinemas/cinema-permissions';
 import type { ReportsRepository } from './reports.repository';
 import { ReportsHttpError, createReportsService } from './reports.service';
 
-export function createReportsRouter(repo: ReportsRepository): express.Router {
+export function createReportsRouter(
+  repo: ReportsRepository,
+  db: Knex,
+): express.Router {
   const router = express.Router();
   const service = createReportsService(repo);
 
-  router.use(requireAuth, requireRole('admin', 'manager'));
+  router.use(
+    requireAuth,
+    requireRole('admin', 'manager'),
+    requireCurrentCinemaAccess(db),
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    },
+  );
 
   router.get('/summary', async (req, res, next) => {
     try {

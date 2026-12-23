@@ -8,6 +8,7 @@ export interface GracefulServerOptions {
   host?: string;
   logger: Logger;
   setDraining?: (value: boolean) => void;
+  onDrain?: () => void;
   onShutdown?: () => Promise<void>;
   shutdownTimeoutMs?: number;
 }
@@ -19,6 +20,7 @@ export function startGracefulServer({
   host = '0.0.0.0',
   logger,
   setDraining,
+  onDrain,
   onShutdown,
   shutdownTimeoutMs = 10_000,
 }: GracefulServerOptions) {
@@ -38,6 +40,7 @@ export function startGracefulServer({
     }, shutdownTimeoutMs);
     forceTimer.unref();
 
+    onDrain?.();
     server.close(() => {
       void (onShutdown?.() ?? Promise.resolve())
         .then(() => {

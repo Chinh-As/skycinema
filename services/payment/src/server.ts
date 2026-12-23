@@ -17,6 +17,12 @@ const worker =
         createCallbackWorker({
           database: db,
           url: env.PAYMENT_CALLBACK_URL,
+          refundUrl:
+            env.PAYMENT_REFUND_CALLBACK_URL ||
+            env.PAYMENT_CALLBACK_URL.replace(
+              /payment-callback$/,
+              'refund-callback',
+            ),
           secret: env.PAYMENT_CALLBACK_SECRET,
           timeoutMs: env.PAYMENT_CALLBACK_TIMEOUT_MS,
           maxAttempts: env.PAYMENT_CALLBACK_MAX_ATTEMPTS,

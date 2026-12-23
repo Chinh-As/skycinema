@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StaffBookingListItem } from '@skycinema/contracts';
+
+const apiMocks = vi.hoisted(() => ({
+  fetchStaffBookings: vi.fn(),
+  cancelBookingAdminRequest: vi.fn(),
+  refundBookingAdmin: vi.fn(),
+  retryBookingRefundAdmin: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock('../../apps/web/src/features/auth/auth-context', () => ({
+  useAuth: () => ({ user: { role: 'admin' }, accessToken: 'admin-token' }),
+}));
+
+vi.mock('../../apps/web/src/components/ui/toast-context', () => ({
+  useToast: () => ({ toast: apiMocks.toast }),
+}));
+
+vi.mock('../../apps/web/src/features/bookings/bookings-api', () => ({
+  fetchStaffBookings: (...args: unknown[]) =>
+    apiMocks.fetchStaffBookings(...args),
+  cancelBookingAdminRequest: (...args: unknown[]) =>
+    apiMocks.cancelBookingAdminRequest(...args),
+  refundBookingAdmin: (...args: unknown[]) =>
+    apiMocks.refundBookingAdmin(...args),
+  retryBookingRefundAdmin: (...args: unknown[]) =>
+    apiMocks.retryBookingRefundAdmin(...args),
+}));
+
+import AdminBookingsPage from '../../apps/web/src/features/bookings/pages/admin-bookings-page';
+
+const cinemaId = '22222222-2222-4222-8222-222222222222';
+const bookingId = '11111111-1111-4111-8111-111111111111';
+
+function booking(
+  refundStatus: 'none' | 'pending' | 'refunded',
+  status: 'cancelled' | 'confirmed' = 'cancelled',
+): StaffBookingListItem {
+  return {
+    bookingId,
+    bookingCode: 'SKC-20261222-ABCD2345',
+    status,
+    showtimeId: 'showtime-1',
+    movieTitle: 'Phim A',
+    cinemaId,
+    cinemaName: 'SkyCinema',
+    roomName: 'Phòng 1',
+    startsAtIso: '2099-12-22T20:00:00.000Z',
+    customerNameMasked: 'N*** A***',
+    seats: [{ code: 'A1', type: 'standard', priceVnd: 75000, seatCount: 1 }],
+    totalVnd: 75000,
+    refundStatus,
+    refundAmountVnd: refundStatus === 'none' ? 0 : 75000,
+    checkInStatus: 'not_checked_in',
+    statusHistory:
+      status === 'cancelled'
+        ? [{ label: 'Khách hủy đơn', atIso: '2026-12-22T10:00:00.000Z' }]
+        : [],
+  };
+}
+
+function renderPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/admin/bookings']}>
+        <Routes>
+          <Route path="/admin/bookings" element={<AdminBookingsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('AdminBookingsPage (T060)', () => {
+  beforeEach(() => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.setAttribute('open', '');
+      },
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.removeAttribute('open');
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('shows the Core refund state and safely refreshes after a retry', async () => {
+    apiMocks.fetchStaffBookings
+      .mockResolvedValueOnce({
+        bookings: [booking('pending')],
+        cinemas: [{ cinemaId, name: 'SkyCinema' }],
+      })
+      .mockResolvedValue({
+        bookings: [booking('refunded')],
+        cinemas: [{ cinemaId, name: 'SkyCinema' }],
+      });
+    apiMocks.retryBookingRefundAdmin.mockResolvedValue({
+      bookingId,
+      bookingStatus: 'cancelled',
+      refundStatus: 'refunded',
+      refundAmountVnd: 75000,
+      refundId: null,
+    });
+
+    renderPage();
+
+    expect(
+      (await screen.findAllByText('SKC-20261222-ABCD2345')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText(/Hoàn tiền: đang xử lý/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại hoàn tiền' }));
+
+    expect(apiMocks.retryBookingRefundAdmin).toHaveBeenCalledWith(bookingId, {
+      accessToken: 'admin-token',
+    });
+    expect(await screen.findByText(/Hoàn tiền: đã hoàn/)).toBeInTheDocument();
+    expect(screen.getAllByText('Đã hủy').length).toBeGreaterThan(0);
+  });
+
+  it('cancels the selected Core booking and refreshes its refund state', async () => {
+    apiMocks.fetchStaffBookings
+      .mockResolvedValueOnce({
+        bookings: [booking('none', 'confirmed')],
+        cinemas: [{ cinemaId, name: 'SkyCinema' }],
+      })
+      .mockResolvedValue({
+        bookings: [booking('pending')],
+        cinemas: [{ cinemaId, name: 'SkyCinema' }],
+      });
+    apiMocks.cancelBookingAdminRequest.mockResolvedValue({
+      bookingId,
+      bookingStatus: 'cancelled',
+      refundStatus: 'pending',
+      refundAmountVnd: 75000,
+      refundId: null,
+    });
+
+    renderPage();
+
+    expect(
+      (await screen.findAllByText('SKC-20261222-ABCD2345')).length,
+    ).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Hủy' })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy' }));
+
+    expect(apiMocks.cancelBookingAdminRequest).toHaveBeenCalledWith(bookingId, {
+      accessToken: 'admin-token',
+    });
+    expect(
+      await screen.findByText(/Hoàn tiền: đang xử lý/),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('Đã hủy').length).toBeGreaterThan(0);
+  });
+});

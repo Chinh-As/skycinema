@@ -3,7 +3,6 @@ import type { ShowtimeSeatsResponse } from '@skycinema/contracts';
 
 const NOW = new Date('2026-12-14T10:00:00.000Z');
 const SEATS_URL = '**/api/v1/showtimes/demo-showtime-01/seats';
-const STREAM_URL = '**/api/v1/showtimes/demo-showtime-01/seats/stream';
 const ROUTE = '/showtimes/demo-showtime-01/seats';
 
 function seatMap(withHold = false): ShowtimeSeatsResponse {
@@ -49,7 +48,10 @@ function seatMap(withHold = false): ShowtimeSeatsResponse {
 test.beforeEach(async ({ page }) => {
   await page.clock.install({ time: NOW });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.route(STREAM_URL, (route) => route.abort('failed'));
+  // Seat updates use WebSocket; remove it so the page falls back to polling.
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, 'WebSocket');
+  });
 });
 
 test('keeps selected seats on background failure and restores controls only after recovery', async ({
@@ -60,6 +62,7 @@ test('keeps selected seats on background failure and restores controls only afte
     unavailable ? route.abort('failed') : route.fulfill({ json: seatMap() }),
   );
   await page.goto(ROUTE);
+  await page.getByRole('button', { name: '1', exact: true }).click();
   const seat = page.getByRole('button', { name: /^Ghế A1,/ });
   await seat.click();
   await expect(seat).toHaveAttribute('aria-pressed', 'true');
@@ -107,6 +110,7 @@ test('keeps initial load errors and retry behavior', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Ghế A1,/ })).toHaveCount(0);
   await page.route(SEATS_URL, (route) => route.fulfill({ json: seatMap() }));
   await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await page.getByRole('button', { name: '1', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Ghế A1,/ })).toBeEnabled();
 });
 

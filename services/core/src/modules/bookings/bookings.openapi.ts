@@ -1,8 +1,11 @@
 import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import {
+  bookingCancellationResponseSchema,
   bookingCombosResponseSchema,
   bookingDetailResponseSchema,
+  checkInResponseSchema,
+  confirmCheckInRequestSchema,
   createBookingRequestSchema,
   createSeatHoldRequestSchema,
   createSeatHoldResponseSchema,
@@ -11,10 +14,17 @@ import {
   lookupBookingResponseSchema,
   paymentCallbackAckSchema,
   paymentCallbackPayloadSchema,
+  refundCallbackAckSchema,
+  refundCallbackPayloadSchema,
   paymentTransactionResponseSchema,
   releaseSeatHoldResponseSchema,
   seatHoldDetailResponseSchema,
   showtimeSeatsResponseSchema,
+  showtimeAudienceResponseSchema,
+  staffBookingListQuerySchema,
+  staffBookingListResponseSchema,
+  staffShowtimesResponseSchema,
+  ticketValidationResponseSchema,
 } from '@skycinema/contracts';
 
 export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
@@ -49,7 +59,7 @@ export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
     method: 'post',
     path: '/api/v1/showtimes/{showtimeId}/holds',
     summary:
-      'Tạo hoặc thay thế nguyên tử phiên giữ ghế với thời hạn do server quyết định',
+      'Tạo hoặc thay thế nguyên tử phiên giữ ghế với expectedTicketCount 1–8 và thời hạn do server quyết định',
     security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
     request: {
       params: z.object({ showtimeId: z.string().min(1) }),
@@ -61,13 +71,15 @@ export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
     },
     responses: {
       201: {
-        description: 'Giữ ghế thành công',
+        description:
+          'Giữ ghế thành công; expiresAtIso và serverNowIso là mốc thời gian do Core cấp. Hạn giữ tối đa 5 phút và bị rút ngắn tại mốc đóng bán online trước giờ chiếu 15 phút.',
         content: {
           'application/json': { schema: createSeatHoldResponseSchema },
         },
       },
       400: {
-        description: 'Dữ liệu chọn ghế không hợp lệ / quá 8 chỗ / lẻ ghế đôi',
+        description:
+          'Dữ liệu chọn ghế không hợp lệ, quá 8 vé, thiếu một ghế đôi, hoặc SEAT_COUNT_MISMATCH khi tổng seat_count server-resolved không bằng expectedTicketCount.',
         content: { 'application/json': { schema: errorSchema } },
       },
       404: {
@@ -356,6 +368,61 @@ export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: 'post',
+    path: '/api/v1/bookings/{bookingId}/cancel',
+    summary:
+      'Hủy đơn đã thanh toán đủ điều kiện và khởi tạo hoàn tiền toàn phần',
+    security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
+    request: { params: z.object({ bookingId: z.string().min(1) }) },
+    responses: {
+      200: {
+        description:
+          'Đơn đã hủy; trạng thái hoàn tiền được trả riêng và có thể còn pending',
+        content: {
+          'application/json': {
+            schema: z.object({ data: bookingCancellationResponseSchema }),
+          },
+        },
+      },
+      403: {
+        description: 'Không sở hữu đơn đặt chỗ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      409: {
+        description:
+          'Đơn chưa thanh toán, đã check-in hoặc quá hạn hủy 60 phút',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/bookings/{bookingId}/refund-retry',
+    summary: 'Thử lại hoàn tiền cho đơn đã hủy bằng cùng mã hoàn tiền lũy đẳng',
+    security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
+    request: { params: z.object({ bookingId: z.string().min(1) }) },
+    responses: {
+      200: {
+        description: 'Trạng thái hoàn tiền hiện tại',
+        content: {
+          'application/json': {
+            schema: z.object({ data: bookingCancellationResponseSchema }),
+          },
+        },
+      },
+      403: {
+        description: 'Không sở hữu đơn đặt chỗ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      409: {
+        description: 'Đơn chưa bị hủy',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
     path: '/api/v1/internal/bookings/payment-callback',
     summary:
       'Nhận callback kết quả thanh toán (succeeded, failed, expired) từ Payment Service (xác minh HMAC-SHA256, chống trùng, phát hành vé)',
@@ -384,6 +451,215 @@ export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
       },
       401: {
         description: 'Chữ ký HMAC hoặc dấu thời gian không hợp lệ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/internal/bookings/refund-callback',
+    summary: 'Nhận kết quả hoàn tiền từ Payment bằng callback HMAC lũy đẳng',
+    security: [{ paymentHmac: [] }],
+    request: {
+      headers: z.object({
+        'X-Payment-Timestamp': z.string(),
+        'X-Payment-Signature': z.string(),
+      }),
+      body: {
+        content: {
+          'application/json': { schema: refundCallbackPayloadSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'ACK kết quả callback; callback trùng không lặp hiệu ứng',
+        content: { 'application/json': { schema: refundCallbackAckSchema } },
+      },
+      400: {
+        description: 'Payload callback không hợp lệ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      401: {
+        description: 'Chữ ký HMAC hoặc dấu thời gian không hợp lệ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      409: {
+        description: 'Callback không khớp booking hoặc giao dịch hoàn tiền',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/staff/bookings',
+    summary: 'Liệt kê đặt chỗ trong phạm vi rạp được phân công',
+    security: [{ bearerAuth: [] }],
+    request: { query: staffBookingListQuerySchema },
+    responses: {
+      200: {
+        description: 'Danh sách đặt chỗ với thông tin liên hệ đã che',
+        content: {
+          'application/json': { schema: staffBookingListResponseSchema },
+        },
+      },
+      400: {
+        description: 'Bộ lọc danh sách không hợp lệ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      403: {
+        description: 'Không thuộc phạm vi rạp được phân công',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/staff/showtimes',
+    summary:
+      'Liệt kê suất chiếu trong phạm vi rạp được phân công của nhân viên',
+    security: [{ bearerAuth: [] }],
+    responses: {
+      200: {
+        description: 'Danh sách suất chiếu được phép soát',
+        content: {
+          'application/json': { schema: staffShowtimesResponseSchema },
+        },
+      },
+      403: {
+        description: 'Không có vai trò hoặc phạm vi rạp hợp lệ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/staff/showtimes/{showtimeId}/audience',
+    summary: 'Danh sách vé theo suất chiếu, loại trừ email và số điện thoại',
+    security: [{ bearerAuth: [] }],
+    request: { params: z.object({ showtimeId: z.string().min(1) }) },
+    responses: {
+      200: {
+        description: 'Danh sách khán giả an toàn PII',
+        content: {
+          'application/json': { schema: showtimeAudienceResponseSchema },
+        },
+      },
+      403: {
+        description: 'Không thuộc phạm vi rạp của suất chiếu',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/staff/showtimes/{showtimeId}/tickets/validate',
+    summary: 'Kiểm tra vé mà chưa tiêu thụ lượt vào cổng',
+    security: [{ bearerAuth: [] }],
+    request: {
+      params: z.object({ showtimeId: z.string().min(1) }),
+      body: {
+        content: {
+          'application/json': { schema: confirmCheckInRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Kết quả xem trước xác thực vé',
+        content: {
+          'application/json': { schema: ticketValidationResponseSchema },
+        },
+      },
+      403: {
+        description: 'Không thuộc phạm vi rạp của suất chiếu',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/staff/showtimes/{showtimeId}/check-ins',
+    summary: 'Xác nhận check-in nguyên tử cho một vé đã kiểm tra',
+    security: [{ bearerAuth: [] }],
+    request: {
+      params: z.object({ showtimeId: z.string().min(1) }),
+      body: {
+        content: {
+          'application/json': { schema: confirmCheckInRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Check-in thành công',
+        content: { 'application/json': { schema: checkInResponseSchema } },
+      },
+      403: {
+        description: 'Không thuộc phạm vi rạp của suất chiếu',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      409: {
+        description:
+          'Vé đã dùng, đã hủy, chưa thanh toán hoặc không thuộc suất chiếu',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/admin/bookings/{bookingId}/cancel',
+    summary: 'Hủy đặt chỗ với quyền quản trị và áp dụng chính sách hoàn tiền',
+    security: [{ bearerAuth: [] }],
+    request: { params: z.object({ bookingId: z.string().min(1) }) },
+    responses: {
+      200: {
+        description: 'Đơn đã hủy; refund status được trả riêng',
+        content: {
+          'application/json': {
+            schema: z.object({ data: bookingCancellationResponseSchema }),
+          },
+        },
+      },
+      403: {
+        description: 'Chỉ admin hoặc manager được phép',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      409: {
+        description: 'Không đáp ứng chính sách hủy',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/admin/bookings/{bookingId}/refund-retry',
+    summary: 'Thử lại hoàn tiền cho đơn đã hủy với quyền quản trị',
+    security: [{ bearerAuth: [] }],
+    request: { params: z.object({ bookingId: z.string().min(1) }) },
+    responses: {
+      200: {
+        description: 'Trạng thái hoàn tiền sau lần thử',
+        content: {
+          'application/json': {
+            schema: z.object({ data: bookingCancellationResponseSchema }),
+          },
+        },
+      },
+      403: {
+        description: 'Chỉ admin hoặc manager được phép',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      409: {
+        description: 'Đơn chưa thể thử lại hoàn tiền',
         content: { 'application/json': { schema: errorSchema } },
       },
     },

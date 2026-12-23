@@ -202,7 +202,10 @@ export async function fetchShowtimeSeatMap(
 export async function createSeatHold(
   showtimeId: string,
   seatIds: readonly string[],
-  options?: { accessToken?: string | null },
+  options?: {
+    accessToken?: string | null;
+    expectedTicketCount?: number;
+  },
 ): Promise<SeatHoldSession> {
   if (seatIds.length === 0) {
     throw new Error('Vui lòng chọn ít nhất 1 ghế trước khi giữ chỗ.');
@@ -211,7 +214,12 @@ export async function createSeatHold(
   try {
     const parsed = await apiClient.post(
       `/showtimes/${encodeURIComponent(showtimeId)}/holds`,
-      { seatIds: [...seatIds] },
+      {
+        seatIds: [...seatIds],
+        ...(options?.expectedTicketCount !== undefined
+          ? { expectedTicketCount: options.expectedTicketCount }
+          : {}),
+      },
       {
         schema: createSeatHoldResponseSchema,
         accessToken: options?.accessToken ?? undefined,

@@ -160,7 +160,7 @@ export function createAppWithLifecycle({
   app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
   app.use(
     '/api/v1/admin/reports',
-    createReportsRouter(createKnexReportsRepository(database)),
+    createReportsRouter(createKnexReportsRepository(database), database),
   );
   app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
@@ -202,12 +202,12 @@ export function createAppWithLifecycle({
     resolvedPaymentServiceClient,
     paymentCallbackSecret ?? env.PAYMENT_CALLBACK_SECRET,
     seatEventBus,
+    database,
   );
   app.use(
     '/api/v1',
     createBookingsRouter(bookingsService, {
       lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
-      seatEventBus,
     }),
   );
 

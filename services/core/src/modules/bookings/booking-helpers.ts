@@ -4,6 +4,9 @@ import type {
   ShowtimeLayout,
 } from '@skycinema/contracts';
 import { BookingsError } from './bookings.errors';
+import { hasStaffCinemaScope } from '../auth/middleware';
+import type { AuthenticatedUser } from '../auth/types';
+import { isBookingContextOwner } from './guest-session';
 import type {
   BookingDetailRecord,
   BookingShowtimeSnapshot,
@@ -81,6 +84,13 @@ export function toBookingDetailData(
       phoneMasked: maskPhone(record.customerPhone),
     },
     ticket: record.ticket ? { ...record.ticket } : null,
+    tickets:
+      record.tickets ??
+      (record.ticket
+        ? [{ ...record.ticket, seatCode: record.seats[0]?.seatCode ?? '' }]
+        : []),
+    refundStatus: record.refundStatus ?? 'none',
+    refundAmountVnd: record.refundAmountVnd ?? 0,
     statusHistory: record.statusHistory.map((h) => ({ ...h })),
   };
 }
@@ -89,15 +99,34 @@ export function isDirectBookingOwner(
   booking: BookingDetailRecord,
   context: BookingRequestContext,
 ): boolean {
-  const userMatch =
-    context.auth !== null &&
-    booking.userId !== null &&
-    booking.userId === context.auth.userId;
-  const guestMatch =
-    context.guestSessionHash !== null &&
-    booking.guestSessionHash !== null &&
-    booking.guestSessionHash === context.guestSessionHash;
-  return userMatch || guestMatch;
+  return isBookingContextOwner(booking, context);
+}
+
+export async function resolveStaffShowtime(
+  showtimeId: string,
+  auth: AuthenticatedUser | null,
+  layoutProvider: SeatLayoutProvider,
+): Promise<ShowtimeLayout> {
+  if (!auth)
+    throw new BookingsError(401, 'UNAUTHORIZED', 'Vui lòng đăng nhập.');
+  if (!['admin', 'staff', 'manager'].includes(auth.role)) {
+    throw new BookingsError(403, 'FORBIDDEN', 'Bạn không có quyền soát vé.');
+  }
+  const provided = await layoutProvider.getShowtimeLayout(showtimeId);
+  if (!provided)
+    throw new BookingsError(
+      404,
+      'SHOWTIME_NOT_FOUND',
+      'Không tìm thấy suất chiếu.',
+    );
+  if (!hasStaffCinemaScope(auth, provided.layout.cinemaId)) {
+    throw new BookingsError(
+      403,
+      'FORBIDDEN',
+      'Bạn không được phân công tại rạp của suất chiếu này.',
+    );
+  }
+  return provided.layout;
 }
 
 export function resolveBookingVisibility(

@@ -22,7 +22,7 @@ async function hydrateBookingDetail(
   serverNow: Date,
 ): Promise<BookingDetailRecord> {
   const bookingId = String(bookingRow.id);
-  const [seatRows, comboRows, ticketRow, historyRows] = await Promise.all([
+  const [seatRows, comboRows, ticketRows, historyRows] = await Promise.all([
     trx('booking_seats')
       .where('booking_id', bookingId)
       .orderBy('seat_code', 'asc')
@@ -44,8 +44,16 @@ async function hydrateBookingDetail(
         'line_total_vnd',
       ),
     trx('tickets')
-      .where('booking_id', bookingId)
-      .first('ticket_code', 'qr_payload', 'status', 'issued_at'),
+      .leftJoin('booking_seats', 'tickets.booking_seat_id', 'booking_seats.id')
+      .where('tickets.booking_id', bookingId)
+      .orderBy('tickets.issued_at', 'asc')
+      .select(
+        'tickets.ticket_code',
+        'tickets.qr_payload',
+        'tickets.status',
+        'tickets.issued_at',
+        'booking_seats.seat_code',
+      ),
     trx('booking_status_history')
       .where('booking_id', bookingId)
       .orderBy('created_at', 'asc')
@@ -97,14 +105,26 @@ async function hydrateBookingDetail(
       unitPriceVnd: Number(row.unit_price_vnd),
       lineTotalVnd: Number(row.line_total_vnd),
     })),
-    ticket: ticketRow
+    tickets: ticketRows.map((ticket) => ({
+      ticketCode: String(ticket.ticket_code),
+      qrPayload: String(ticket.qr_payload),
+      status: ticket.status as 'valid' | 'used' | 'voided',
+      issuedAtIso: new Date(ticket.issued_at).toISOString(),
+      seatCode: String(ticket.seat_code ?? ''),
+    })),
+    ticket: ticketRows[0]
       ? {
-          ticketCode: String(ticketRow.ticket_code),
-          qrPayload: String(ticketRow.qr_payload),
-          status: ticketRow.status as 'valid' | 'used' | 'voided',
-          issuedAtIso: new Date(ticketRow.issued_at).toISOString(),
+          ticketCode: String(ticketRows[0].ticket_code),
+          qrPayload: String(ticketRows[0].qr_payload),
+          status: ticketRows[0].status as 'valid' | 'used' | 'voided',
+          issuedAtIso: new Date(ticketRows[0].issued_at).toISOString(),
+          seatCode: String(ticketRows[0].seat_code ?? ''),
         }
       : null,
+    refundStatus:
+      (bookingRow.refund_status as BookingDetailRecord['refundStatus']) ??
+      'none',
+    refundAmountVnd: Number(bookingRow.refund_amount_vnd ?? 0),
     statusHistory: historyRows.map((row) => ({
       fromStatus: (row.from_status as BookingStatusDto | null) ?? null,
       toStatus: row.to_status as BookingStatusDto,

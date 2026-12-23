@@ -132,6 +132,7 @@ test.describe('Spec 007 Real Seat Map, Hold, Booking & Ticket Lookup Flow', () =
     await expect(unavailableBtn).toBeDisabled();
 
     // Select A1 and create hold
+    await page.getByRole('button', { name: '1', exact: true }).click();
     await page.getByRole('button', { name: /Ghế A1.*Trống/i }).click();
     await page.getByRole('button', { name: /Giữ ghế/i }).click();
     await expect(

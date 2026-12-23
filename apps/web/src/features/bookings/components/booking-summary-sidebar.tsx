@@ -22,6 +22,7 @@ interface BookingSummarySidebarProps {
   isSubmitting: boolean;
   isSalesClosed: boolean;
   availabilityStale?: boolean;
+  ticketCount?: number | null;
   selectionError: string | null;
   onRemoveSeat: (seatId: string) => void;
   onHoldAndContinue: () => void;
@@ -36,6 +37,7 @@ export function BookingSummarySidebar({
   isSubmitting,
   isSalesClosed,
   availabilityStale = false,
+  ticketCount,
   selectionError,
   onRemoveSeat,
   onHoldAndContinue,
@@ -53,6 +55,7 @@ export function BookingSummarySidebar({
     selectedSeats.length === 0 ||
     isSubmitting ||
     isSalesClosed ||
+    (ticketCount !== undefined && totalUnits !== ticketCount) ||
     availabilityStale;
 
   return (

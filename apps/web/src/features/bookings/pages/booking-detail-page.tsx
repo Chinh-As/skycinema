@@ -12,9 +12,11 @@ import { useToast } from '@/components/ui/toast-context';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
 import {
   BookingNotFoundError,
+  cancelBookingRequest,
   cancelBookingPreview,
   createBookingPayment,
   fetchBookingById,
+  retryBookingRefund,
 } from '../bookings-api';
 import { canCancelBooking } from '../bookings-logic';
 import { BoardingPassTicket } from '../components/boarding-pass-ticket';
@@ -28,6 +30,7 @@ export default function BookingDetailPage() {
   const { toast } = useToast();
   const { accessToken } = useAuth();
   const [isPaying, setIsPaying] = useState(false);
+  const [isRetryingRefund, setIsRetryingRefund] = useState(false);
 
   const fromLookup =
     typeof location.state === 'object' &&
@@ -134,21 +137,35 @@ export default function BookingDetailPage() {
     setIsCancelling(true);
     setCancelError(null);
     try {
-      const res = await cancelBookingPreview(booking.bookingId);
-      queryClient.setQueryData(['booking-detail', resolvedId], res.booking);
+      let message: string;
+      if (booking.demoMode) {
+        const res = await cancelBookingPreview(booking.bookingId);
+        queryClient.setQueryData(['booking-detail', resolvedId], res.booking);
+        message =
+          res.refundedVnd > 0
+            ? `Đã hủy đặt chỗ ${res.booking.bookingCode}. Hoàn tiền giả lập toàn bộ: ${formatPrice(res.refundedVnd)}.`
+            : `Đã hủy đặt chỗ ${res.booking.bookingCode} và giải phóng ghế.`;
+      } else {
+        const res = await cancelBookingRequest(booking.bookingId, {
+          accessToken,
+        });
+        await bookingQuery.refetch();
+        message =
+          res.refundStatus === 'refunded'
+            ? `Đã hủy đơn ${booking.bookingCode}; hoàn tiền ${formatPrice(res.refundAmountVnd)} thành công.`
+            : res.refundStatus === 'failed'
+              ? `Đơn ${booking.bookingCode} đã hủy; hoàn tiền thất bại và có thể thử lại.`
+              : `Đơn ${booking.bookingCode} đã hủy; yêu cầu hoàn tiền đang được xử lý.`;
+      }
       await queryClient.invalidateQueries({
         queryKey: ['bookings-history-all'],
       });
       setIsCancelOpen(false);
-      const message =
-        res.refundedVnd > 0
-          ? `Đã hủy đặt chỗ ${res.booking.bookingCode} trong phiên xem trước. Hoàn tiền giả lập toàn bộ: ${formatPrice(res.refundedVnd)}.`
-          : `Đã hủy đặt chỗ ${res.booking.bookingCode} và giải phóng ghế trong phiên xem trước.`;
       setCancelSuccessMessage(message);
       toast({
-        title: 'Đã hủy đặt chỗ (dữ liệu mẫu)',
+        title: 'Đã hủy đặt chỗ',
         description: message,
-        variant: 'info',
+        variant: booking.demoMode ? 'info' : 'success',
       });
     } catch (error) {
       setCancelError(
@@ -156,6 +173,37 @@ export default function BookingDetailPage() {
       );
     } finally {
       setIsCancelling(false);
+    }
+  };
+
+  const handleRetryRefund = async () => {
+    if (isRetryingRefund) return;
+    setIsRetryingRefund(true);
+    try {
+      const result = await retryBookingRefund(booking.bookingId, {
+        accessToken,
+      });
+      await bookingQuery.refetch();
+      toast({
+        title:
+          result.refundStatus === 'refunded'
+            ? 'Đã hoàn tiền'
+            : 'Đang xử lý hoàn tiền',
+        description:
+          result.refundStatus === 'failed'
+            ? 'Payment vẫn báo lỗi; bạn có thể thử lại sau.'
+            : `Trạng thái hoàn tiền: ${result.refundStatus}.`,
+        variant: result.refundStatus === 'failed' ? 'error' : 'success',
+      });
+    } catch (error) {
+      toast({
+        title: 'Không thể thử lại hoàn tiền',
+        description:
+          error instanceof Error ? error.message : 'Vui lòng thử lại sau.',
+        variant: 'error',
+      });
+    } finally {
+      setIsRetryingRefund(false);
     }
   };
 
@@ -225,6 +273,7 @@ export default function BookingDetailPage() {
             phone: booking.customerPhoneDisplay,
           }}
           qrPayload={booking.qrPayload ?? booking.ticketCode}
+          tickets={booking.tickets}
         />
 
         <section
@@ -245,6 +294,14 @@ export default function BookingDetailPage() {
                 {cancelCheck.reason}
               </p>
             )}
+            {booking.status === 'cancelled' &&
+              booking.refundStatus &&
+              booking.refundStatus !== 'none' && (
+                <p className="pt-1 font-semibold text-foreground">
+                  Trạng thái hoàn tiền: {booking.refundStatus} ·{' '}
+                  {formatPrice(booking.refundAmountVnd ?? 0)}
+                </p>
+              )}
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-3">
@@ -288,18 +345,32 @@ export default function BookingDetailPage() {
                 Tiếp tục thanh toán
               </Button>
             )}
-            {booking.demoMode && cancelCheck.allowed && (
-              <Button
-                type="button"
-                variant="danger"
-                onClick={() => {
-                  setCancelError(null);
-                  setIsCancelOpen(true);
-                }}
-              >
-                Hủy đặt chỗ
-              </Button>
-            )}
+            {!booking.demoMode &&
+              booking.status === 'cancelled' &&
+              ['pending', 'failed'].includes(booking.refundStatus ?? '') && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  loading={isRetryingRefund}
+                  disabled={isRetryingRefund}
+                  onClick={() => void handleRetryRefund()}
+                >
+                  Thử lại hoàn tiền
+                </Button>
+              )}
+            {(booking.demoMode || booking.status === 'confirmed') &&
+              cancelCheck.allowed && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  onClick={() => {
+                    setCancelError(null);
+                    setIsCancelOpen(true);
+                  }}
+                >
+                  Hủy đặt chỗ
+                </Button>
+              )}
           </div>
         </section>
 
@@ -360,7 +431,7 @@ export default function BookingDetailPage() {
               </p>
               {cancelCheck.isPaidRefund && (
                 <p className="text-base font-semibold text-foreground tabular-nums">
-                  Số tiền hoàn giả lập toàn bộ: {formatPrice(booking.totalVnd)}
+                  Số tiền hoàn toàn bộ: {formatPrice(booking.totalVnd)}
                 </p>
               )}
             </div>

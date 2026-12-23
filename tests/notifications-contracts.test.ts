@@ -128,6 +128,12 @@ describe('notification contracts', () => {
         referenceType: 'booking',
       }),
     ).toThrow();
+    expect(() =>
+      enqueueNotificationEmailSchema.parse({
+        ...bookingTicket,
+        unexpected: true,
+      }),
+    ).toThrow();
   });
 
   it('validates the idempotency header and response', () => {

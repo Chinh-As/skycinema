@@ -262,5 +262,54 @@ describe.skipIf(!pgUrl && !requirePg)(
       expect(csvRes.text.startsWith('\uFEFF')).toBe(true);
       expect(csvRes.text).toContain('229000');
     });
+
+    it('revokes report and CSV access immediately for stale manager JWTs', async () => {
+      const mgrToken = (
+        await signAccessToken({
+          userId: managerId,
+          role: 'manager',
+          cinemaIds: [cinemaA],
+        })
+      ).accessToken;
+      const query = `from=2026-12-20&to=2026-12-20&cinemaId=${cinemaA}`;
+      const noScope = 'from=2026-12-20&to=2026-12-20';
+      const get = (path: string) =>
+        request(app).get(path).set('Authorization', `Bearer ${mgrToken}`);
+
+      // Removed from cinema A: explicit scope is 403, implicit scope leaks nothing.
+      await db('user_cinema_assignments').where({ user_id: managerId }).del();
+      expect((await get(`/api/v1/admin/reports/summary?${query}`)).status).toBe(
+        403,
+      );
+      expect(
+        (await get(`/api/v1/admin/reports/export.csv?${query}`)).status,
+      ).toBe(403);
+      const implicit = await get(`/api/v1/admin/reports/summary?${noScope}`);
+      expect(implicit.status).toBe(200);
+      expect(implicit.body.data.kpis.revenueVnd).toBe(0);
+      const implicitCsv = await get(
+        `/api/v1/admin/reports/export.csv?${noScope}`,
+      );
+      expect(implicitCsv.text).not.toContain('229000');
+
+      await db('user_cinema_assignments').insert({
+        user_id: managerId,
+        cinema_id: cinemaA,
+      });
+
+      // Locked account and changed role: both endpoints are 403.
+      for (const patch of [{ status: 'locked' }, { role: 'staff' }]) {
+        await db('users').where({ id: managerId }).update(patch);
+        expect(
+          (await get(`/api/v1/admin/reports/summary?${query}`)).status,
+        ).toBe(403);
+        expect(
+          (await get(`/api/v1/admin/reports/export.csv?${query}`)).status,
+        ).toBe(403);
+        await db('users')
+          .where({ id: managerId })
+          .update({ status: 'active', role: 'manager' });
+      }
+    });
   },
 );

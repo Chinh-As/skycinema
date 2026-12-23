@@ -90,5 +90,107 @@ describe.skipIf(!pgUrl && !requirePg)(
       expect(webhook).toBeDefined();
       expect(webhook.refund_id).toBe(first.body.data.refundId);
     });
+
+    it('T036: inserts pending refund before gateway call, reuses stable refundId on retry after failure, and enforces one refund per payment under concurrency', async () => {
+      const paymentId = randomUUID();
+      const now = new Date();
+      await db('payment_transactions').insert({
+        id: paymentId,
+        booking_ref: `SKC-RF2-${paymentId.slice(0, 8)}`,
+        caller_service: 'core',
+        idempotency_key: `tx-${paymentId}`,
+        request_hash: 'b'.repeat(64),
+        amount_vnd: 200_000,
+        currency: 'VND',
+        description: 'Test durable refund retry',
+        status: 'succeeded',
+        expires_at: new Date(now.getTime() + 300_000),
+        completed_at: now,
+        created_at: now,
+        updated_at: now,
+      });
+
+      const seenRefundIds: string[] = [];
+      let shouldFail = true;
+      let sawPendingRowBeforeReturn = false;
+
+      const flakyGateway = new SimulatorGatewayAdapter();
+      flakyGateway.refundCharge = async (input) => {
+        seenRefundIds.push(input.refundId);
+        const row = await db('payment_refunds')
+          .where({ id: input.refundId })
+          .first();
+        if (row?.status === 'pending') {
+          sawPendingRowBeforeReturn = true;
+        }
+        if (shouldFail) {
+          return { status: 'failed', failureCode: 'SIM_GATEWAY_TIMEOUT' };
+        }
+        return { status: 'succeeded' };
+      };
+
+      const retryService = createPaymentService({
+        database: db,
+        frontendUrl: 'http://localhost:8080',
+        gateway: flakyGateway,
+      });
+      const retryApp = express();
+      retryApp.use(express.json());
+      retryApp.use(
+        '/api/v1/payments/transactions',
+        createPaymentRouter({ secret: TEST_SECRET, service: retryService }),
+      );
+
+      const key = `refund:booking-2:${paymentId}`;
+
+      // 1. First attempt fails at gateway -> pending row existed before gateway call, persisted as failed
+      const failed = await request(retryApp)
+        .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+        .set('X-Service-Secret', TEST_SECRET)
+        .set('Idempotency-Key', key)
+        .send({ reason: 'booking_cancelled' });
+      expect(sawPendingRowBeforeReturn).toBe(true);
+      expect(failed.status).toBe(201);
+      expect(failed.body.data.status).toBe('failed');
+      const stableRefundId = failed.body.data.refundId;
+
+      // 2. Concurrent retry after failure -> same refundId reused, only 1 row in payment_refunds
+      shouldFail = false;
+      const [r1, r2] = await Promise.all([
+        request(retryApp)
+          .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+          .set('X-Service-Secret', TEST_SECRET)
+          .set('Idempotency-Key', key)
+          .send({ reason: 'booking_cancelled' }),
+        request(retryApp)
+          .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+          .set('X-Service-Secret', TEST_SECRET)
+          .set('Idempotency-Key', key)
+          .send({ reason: 'booking_cancelled' }),
+      ]);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      expect(r1.body.data.refundId).toBe(stableRefundId);
+      expect(r2.body.data.refundId).toBe(stableRefundId);
+      expect(seenRefundIds.every((id) => id === stableRefundId)).toBe(true);
+
+      const refundRows = await db('payment_refunds').where({
+        payment_id: paymentId,
+      });
+      expect(refundRows).toHaveLength(1);
+      expect(refundRows[0].status).toBe('succeeded');
+
+      // 3. Different idempotency key for same payment must NOT create a second refund
+      const secondKey = await request(retryApp)
+        .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+        .set('X-Service-Secret', TEST_SECRET)
+        .set('Idempotency-Key', `refund:other:${paymentId}`)
+        .send({ reason: 'booking_cancelled' });
+      expect([200, 409]).toContain(secondKey.status);
+      const finalRows = await db('payment_refunds').where({
+        payment_id: paymentId,
+      });
+      expect(finalRows).toHaveLength(1);
+    });
   },
 );

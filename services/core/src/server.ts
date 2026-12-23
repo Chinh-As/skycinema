@@ -5,6 +5,7 @@ import { env } from './config';
 import { db } from './db';
 import { startHoldReaperWorker } from './modules/bookings/hold-reaper-worker';
 import { SeatEventBus } from './modules/bookings/seat-stream';
+import { createSeatWebSocketAdapter } from './modules/bookings/seat-websocket';
 import { HttpNotificationServiceClient } from './modules/notifications/notification-client';
 import { startOutboxDispatcherWorker } from './modules/notifications/outbox-worker';
 
@@ -13,6 +14,9 @@ const telemetryPromise = startTelemetry({ serviceName: 'skycinema-core' });
 
 const seatEventBus = new SeatEventBus(db, env.REDIS_URL);
 void seatEventBus.startListening();
+const seatWebSocketRef: {
+  current?: ReturnType<typeof createSeatWebSocketAdapter>;
+} = {};
 
 const reaper = startHoldReaperWorker({
   database: db,
@@ -38,12 +42,13 @@ const { app, setDraining } = createAppWithLifecycle({
   seatEventBus,
 });
 
-startGracefulServer({
+const server = startGracefulServer({
   app,
   service: 'core',
   port: env.PORT,
   logger,
   setDraining,
+  onDrain: () => seatWebSocketRef.current?.close(),
   onShutdown: async () => {
     const telemetry = await telemetryPromise;
     await Promise.all([
@@ -55,3 +60,10 @@ startGracefulServer({
     await db.destroy();
   },
 });
+
+seatWebSocketRef.current = createSeatWebSocketAdapter(
+  server.server,
+  seatEventBus,
+  env.CORS_ORIGIN,
+  logger,
+);

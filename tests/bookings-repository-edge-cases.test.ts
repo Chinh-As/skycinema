@@ -37,6 +37,7 @@ function createLockWaitMockDb(options: {
       where: () => builder,
       whereRaw: () => builder,
       andWhere: () => builder,
+      leftJoin: () => builder,
       orderBy: () => builder,
       select: async () => [],
       forUpdate: () => {

@@ -16,6 +16,8 @@ import {
   paymentRefundResponseSchema,
   paymentTransactionRequestSchema,
   paymentTransactionResponseSchema,
+  refundCallbackAckSchema,
+  refundCallbackPayloadSchema,
 } from '@skycinema/contracts';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
@@ -105,6 +107,8 @@ registry.register(
   paymentCallbackPayloadSchema.clone(),
 );
 registry.register('PaymentCallbackAck', paymentCallbackAckSchema.clone());
+registry.register('RefundCallbackPayload', refundCallbackPayloadSchema.clone());
+registry.register('RefundCallbackAck', refundCallbackAckSchema.clone());
 registry.registerPath({
   method: 'post',
   path: '/api/v1/payments/transactions/{id}/simulate',

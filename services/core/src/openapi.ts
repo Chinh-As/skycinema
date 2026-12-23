@@ -12,6 +12,8 @@ import {
   paymentTransactionRequestSchema,
   paymentTransactionResponseSchema,
   paymentSimulationRequestSchema,
+  refundCallbackAckSchema,
+  refundCallbackPayloadSchema,
 } from '@skycinema/contracts';
 import { registerAuthOpenApi } from './modules/auth/openapi';
 import { registerBookingsOpenApi } from './modules/bookings/bookings.openapi';
@@ -52,6 +54,16 @@ registry.registerComponent(
   'schemas',
   'PaymentCallbackAck',
   toOpenApiSchemaComponent(paymentCallbackAckSchema),
+);
+registry.registerComponent(
+  'schemas',
+  'RefundCallbackPayload',
+  toOpenApiSchemaComponent(refundCallbackPayloadSchema),
+);
+registry.registerComponent(
+  'schemas',
+  'RefundCallbackAck',
+  toOpenApiSchemaComponent(refundCallbackAckSchema),
 );
 registry.registerComponent('securitySchemes', 'bearerAuth', {
   type: 'http',

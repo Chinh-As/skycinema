@@ -26,6 +26,7 @@ describe('payment refund contracts', () => {
       { reason: 'booking_cancelled', amountVnd: 0 },
       { reason: 'booking_cancelled', amountVnd: 10.5 },
       { reason: 'booking_cancelled', extra: true },
+      { reason: 'booking_cancelled', amountVnd: 50000, bookingId: 'forged' },
     ]) {
       expect(() => paymentRefundRequestSchema.parse(bad)).toThrow();
     }

@@ -2,6 +2,19 @@ import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import type { UserRole } from '@skycinema/contracts';
 import { env } from '../../config';
 import { verifyAccessToken } from './jwt';
+import type { AuthenticatedUser } from './types';
+
+export function hasStaffCinemaScope(
+  auth: AuthenticatedUser | null | undefined,
+  serverCinemaId: string,
+): boolean {
+  return Boolean(
+    auth &&
+    (auth.role === 'admin' ||
+      ((auth.role === 'staff' || auth.role === 'manager') &&
+        auth.cinemaIds.includes(serverCinemaId))),
+  );
+}
 
 function sendAuthError(
   req: Request,
