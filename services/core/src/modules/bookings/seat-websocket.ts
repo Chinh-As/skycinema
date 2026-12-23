@@ -4,6 +4,16 @@ import type { SeatEventBus } from './seat-stream';
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
+const MAX_PAYLOAD_BYTES = 4096;
+
+function normalizeOrigin(origin: string): string {
+  try {
+    return new URL(origin).origin;
+  } catch {
+    return origin;
+  }
+}
+
 export interface SeatWebSocketLogger {
   info: (payload: Record<string, unknown>, message: string) => void;
   warn: (payload: Record<string, unknown>, message: string) => void;
@@ -21,15 +31,12 @@ export function createSeatWebSocketAdapter(
       .split(',')
       .map((origin) => origin.trim())
       .filter(Boolean)
-      .map((origin) => {
-        try {
-          return new URL(origin).origin;
-        } catch {
-          return origin;
-        }
-      }),
+      .map(normalizeOrigin),
   );
-  const websocketServer = new WebSocketServer({ noServer: true });
+  const websocketServer = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_PAYLOAD_BYTES,
+  });
   const clients = new Set<WebSocket>();
 
   const upgrade = (
@@ -37,7 +44,9 @@ export function createSeatWebSocketAdapter(
     socket: import('node:stream').Duplex,
     head: Buffer,
   ) => {
-    const origin = request.headers.origin;
+    const origin = request.headers.origin
+      ? normalizeOrigin(request.headers.origin)
+      : '';
     let showtimeId: string;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
@@ -95,16 +104,33 @@ export function createSeatWebSocketAdapter(
       showtimeId: string,
     ) => {
       clients.add(client);
-      const send = (payload: unknown) => {
-        if (client.readyState === WebSocket.OPEN)
-          client.send(JSON.stringify(payload));
+      let isAlive = true;
+      let cleanedUp = false;
+      let unsubscribe: () => void = () => undefined;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (heartbeat !== null) clearInterval(heartbeat);
+        unsubscribe();
+        clients.delete(client);
       };
+      const send = (payload: unknown) => {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(JSON.stringify(payload), (err) => {
+            if (err) cleanup();
+          });
+        }
+      };
+      client.on('pong', () => {
+        isAlive = true;
+      });
       send({
         type: 'heartbeat',
         showtimeId,
         serverNowIso: new Date().toISOString(),
       });
-      const unsubscribe = bus.subscribe(showtimeId, (event) => {
+      unsubscribe = bus.subscribe(showtimeId, (event) => {
         if (
           event.showtimeId !== showtimeId ||
           !Number.isFinite(Date.parse(event.serverNowIso)) ||
@@ -128,7 +154,16 @@ export function createSeatWebSocketAdapter(
           })),
         });
       });
-      const heartbeat = setInterval(() => {
+      heartbeat = setInterval(() => {
+        if (!isAlive) {
+          cleanup();
+          client.terminate();
+          return;
+        }
+        isAlive = false;
+        if (client.readyState === WebSocket.OPEN) {
+          client.ping(() => undefined);
+        }
         send({
           type: 'heartbeat',
           showtimeId,
@@ -136,11 +171,6 @@ export function createSeatWebSocketAdapter(
         });
       }, HEARTBEAT_INTERVAL_MS);
       heartbeat.unref?.();
-      const cleanup = () => {
-        clearInterval(heartbeat);
-        unsubscribe();
-        clients.delete(client);
-      };
       client.on('close', cleanup);
       client.on('error', cleanup);
       client.on('message', () => undefined);

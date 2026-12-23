@@ -20,6 +20,7 @@ export class SeatEventBus {
   private listenerClient: import('pg').PoolClient | null = null;
   private redisSubscriber: RedisClientType | null = null;
   private redisPublisher: RedisClientType | null = null;
+  private transportMode: 'none' | 'redis' | 'pg' = 'none';
   private started = false;
 
   constructor(database?: Knex, redisUrl?: string) {
@@ -28,13 +29,21 @@ export class SeatEventBus {
     this.emitter.setMaxListeners(0);
   }
 
+  private isRedisListening(): boolean {
+    return (
+      this.transportMode === 'redis' && Boolean(this.redisSubscriber?.isReady)
+    );
+  }
+
   async startListening(): Promise<void> {
     if (this.started || !this.db) return;
 
     if (this.redisUrl) {
+      let publisher: RedisClientType | null = null;
+      let subscriber: RedisClientType | null = null;
       try {
-        const publisher = createClient({ url: this.redisUrl });
-        const subscriber = publisher.duplicate();
+        publisher = createClient({ url: this.redisUrl });
+        subscriber = publisher.duplicate();
         publisher.on('error', () => undefined);
         subscriber.on('error', () => undefined);
         await Promise.all([publisher.connect(), subscriber.connect()]);
@@ -43,37 +52,54 @@ export class SeatEventBus {
         });
         this.redisPublisher = publisher;
         this.redisSubscriber = subscriber;
+        this.transportMode = 'redis';
         this.started = true;
         return;
       } catch {
-        await Promise.allSettled([
-          this.redisPublisher?.quit(),
-          this.redisSubscriber?.quit(),
-        ]);
+        await Promise.allSettled([publisher?.quit(), subscriber?.quit()]);
         this.redisPublisher = null;
         this.redisSubscriber = null;
+        this.transportMode = 'none';
       }
     }
 
-    this.started = true;
+    let client: import('pg').PoolClient | null = null;
+    const handleDisconnect = () => {
+      if (client && this.listenerClient === client) {
+        this.listenerClient = null;
+        this.transportMode = 'none';
+        this.started = false;
+      }
+    };
     try {
-      const client =
+      client =
         (await this.db.client.acquireConnection()) as import('pg').PoolClient;
-      this.listenerClient = client;
       client.on('notification', (msg) => {
         if (msg.channel === SEAT_EVENTS_CHANNEL && msg.payload)
           this.emitPayload(msg.payload);
       });
+      client.on('error', handleDisconnect);
+      client.on('end', handleDisconnect);
       await client.query(`LISTEN ${SEAT_EVENTS_CHANNEL}`);
+      this.listenerClient = client;
+      this.transportMode = 'pg';
+      this.started = true;
     } catch {
+      if (client) {
+        client.removeListener('error', handleDisconnect);
+        client.removeListener('end', handleDisconnect);
+        await this.db.client.releaseConnection(client).catch(() => undefined);
+      }
       this.started = false;
       this.listenerClient = null;
+      this.transportMode = 'none';
     }
   }
 
   async stop(): Promise<void> {
     const client = this.listenerClient;
     this.listenerClient = null;
+    this.transportMode = 'none';
     this.started = false;
     if (client && this.db) {
       try {
@@ -101,12 +127,14 @@ export class SeatEventBus {
   }
 
   async publish(event: SeatDeltaEvent, trx?: Knex.Transaction): Promise<void> {
+    const serialized = JSON.stringify(event);
     if (this.redisPublisher?.isReady) {
       try {
-        await this.redisPublisher.publish(
-          SEAT_EVENTS_CHANNEL,
-          JSON.stringify(event),
-        );
+        await this.redisPublisher.publish(SEAT_EVENTS_CHANNEL, serialized);
+        if (this.isRedisListening()) {
+          return;
+        }
+        this.emitter.emit(event.showtimeId, event);
         return;
       } catch {
         // Fall through to PostgreSQL/local delivery when Redis is unavailable.
@@ -117,15 +145,16 @@ export class SeatEventBus {
       try {
         await runner.raw('SELECT pg_notify(?, ?)', [
           SEAT_EVENTS_CHANNEL,
-          JSON.stringify(event),
+          serialized,
         ]);
+        if (this.transportMode === 'pg' && this.listenerClient) {
+          return;
+        }
       } catch {
         // Fall through to local emitter when LISTEN/NOTIFY is unavailable.
       }
     }
-    if (!this.started) {
-      this.emitter.emit(event.showtimeId, event);
-    }
+    this.emitter.emit(event.showtimeId, event);
   }
 
   subscribe(

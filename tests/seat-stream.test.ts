@@ -116,6 +116,55 @@ describe('public seat WebSocket transport', () => {
     expect(() => unsubscribe()).not.toThrow();
     expect(subscribe).toHaveBeenCalledWith('show-1', expect.any(Function));
   });
+
+  it('closes client connections that exceed maxPayload', async () => {
+    const client = connect('/api/v1/showtimes/show-1/seats/stream');
+    await once(client, 'message');
+    const closePromise = once(client, 'close');
+    client.send('x'.repeat(5000));
+    const [code] = await closePromise;
+    expect(code).toBe(1009);
+  });
+});
+
+describe('SeatEventBus transport fallback', () => {
+  it('emits locally when PG listener drops after startListening', async () => {
+    const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+    const client = {
+      on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+        const list = listeners.get(event) ?? [];
+        list.push(cb);
+        listeners.set(event, list);
+      }),
+      removeListener: vi.fn(),
+      query: vi.fn().mockResolvedValue(undefined),
+    };
+    const db = {
+      client: {
+        acquireConnection: vi.fn().mockResolvedValue(client),
+        releaseConnection: vi.fn().mockResolvedValue(undefined),
+      },
+      raw: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Knex;
+    const bus = new SeatEventBus(db);
+    await bus.startListening();
+
+    // Simulate PostgreSQL listener connection drop
+    for (const cb of listeners.get('end') ?? []) cb();
+
+    const received: SeatDeltaEvent[] = [];
+    bus.subscribe('show-1', (event) => received.push(event));
+    await bus.publish({
+      showtimeId: 'show-1',
+      changedSeats: [{ seatId: 'A1', status: 'available' }],
+      serverNowIso: '2026-12-22T00:00:00.000Z',
+    });
+
+    expect(received).toHaveLength(1);
+    expect(received[0]?.changedSeats).toEqual([
+      { seatId: 'A1', status: 'available' },
+    ]);
+  });
 });
 
 describe('seat stream HTTP route', () => {

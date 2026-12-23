@@ -196,6 +196,10 @@ export default function SeatSelectionPage() {
   }, [seatMapQuery.data]);
 
   const activeSeats = seatMapQuery.data?.seats ?? [];
+  const activeSeatsRef = useRef(activeSeats);
+  useEffect(() => {
+    activeSeatsRef.current = activeSeats;
+  }, [activeSeats]);
 
   useEffect(() => {
     if (!holdSession) {
@@ -212,7 +216,7 @@ export default function SeatSelectionPage() {
       setRemainingSeconds(nextRemaining);
 
       if (nextRemaining <= 0) {
-        const releasedCodes = activeSeats
+        const releasedCodes = activeSeatsRef.current
           .filter((seat) => holdSession.seatIds.includes(seat.id))
           .map((seat) => seat.code);
 
@@ -234,7 +238,7 @@ export default function SeatSelectionPage() {
     updateTimer();
     const intervalId = window.setInterval(updateTimer, 1000);
     return () => window.clearInterval(intervalId);
-  }, [holdSession, activeSeats, queryClient, showtimeId]);
+  }, [holdSession, queryClient, showtimeId, accessToken]);
 
   const proceedToCheckout = (
     data: ShowtimeSeatMapData,
