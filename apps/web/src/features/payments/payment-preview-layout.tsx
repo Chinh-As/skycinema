@@ -7,6 +7,7 @@ import {
   parsePreview,
   PREVIEW_BOOKING_REF,
   PREVIEW_STORAGE_KEY,
+  IS_PREVIEW_ENABLED,
   readPreview,
   type PreviewSnapshot,
   type PreviewStatus,
@@ -14,10 +15,14 @@ import {
 import { PaymentPreviewContext } from './payment-preview-context';
 import { SkyBand } from '../../components/sky/sky-band';
 import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import { EmptyState } from '../../components/ui/empty-state';
 import './payments.css';
 
 import LivePayment from './live-payment';
-export default function PaymentPreviewLayout() {
+export default function PaymentPreviewLayout({
+  previewEnabled = IS_PREVIEW_ENABLED,
+}: { previewEnabled?: boolean } = {}) {
   const [params] = useSearchParams();
   const ref = params.get('bookingRef') ?? params.get('bookingId');
   if (
@@ -26,7 +31,39 @@ export default function PaymentPreviewLayout() {
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(ref))
   )
     return <LivePayment key={ref} reference={ref} />;
+  if (!previewEnabled) return <MissingBookingPaymentState />;
   return <PreviewLayout />;
+}
+
+function MissingBookingPaymentState() {
+  return (
+    <>
+      <title>Thanh toán · SkyCinema</title>
+      <SkyBand title="Thanh toán" />
+      <div className="page-container py-12 md:py-16">
+        <div
+          role="alert"
+          className="mx-auto max-w-xl rounded-panel border border-border bg-card shadow-panel"
+        >
+          <EmptyState
+            variant="not-found"
+            title="Không tìm thấy phiên thanh toán"
+            description="Vui lòng mở trang thanh toán từ đơn đặt chỗ của bạn hoặc tra cứu vé bằng mã đặt chỗ."
+            action={
+              <>
+                <Button asChild>
+                  <Link to="/lookup">Tra cứu vé</Link>
+                </Button>
+                <Button asChild variant="secondary">
+                  <Link to="/">Về trang chủ</Link>
+                </Button>
+              </>
+            }
+          />
+        </div>
+      </div>
+    </>
+  );
 }
 function PreviewLayout() {
   const [params] = useSearchParams();

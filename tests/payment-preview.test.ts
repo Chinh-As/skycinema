@@ -25,13 +25,14 @@ import {
   completePreview,
   createPreview,
   formatCountdown,
+  isPaymentPreviewEnabled,
   normalizePreview,
   PREVIEW_BOOKING_REF,
   PREVIEW_STORAGE_KEY,
   readPreview,
 } from '../apps/web/src/features/payments/demo-payment';
 
-function mount(path = '/payments') {
+function mount(path = '/payments', previewEnabled?: boolean) {
   return render(
     createElement(
       MemoryRouter,
@@ -41,7 +42,12 @@ function mount(path = '/payments') {
         null,
         createElement(
           Route,
-          { path: '/payments', element: createElement(PaymentPreviewLayout) },
+          {
+            path: '/payments',
+            element: createElement(PaymentPreviewLayout, {
+              ...(previewEnabled === undefined ? {} : { previewEnabled }),
+            }),
+          },
           createElement(Route, {
             index: true,
             element: createElement(PaymentPage),
@@ -81,6 +87,16 @@ afterEach(() => {
 });
 
 describe('Payment preview state boundaries', () => {
+  it('gates preview mode on dev builds or explicit VITE_ENABLE_PREVIEW', () => {
+    expect(isPaymentPreviewEnabled({ DEV: false })).toBe(false);
+    expect(
+      isPaymentPreviewEnabled({ DEV: false, VITE_ENABLE_PREVIEW: 'false' }),
+    ).toBe(false);
+    expect(isPaymentPreviewEnabled({ DEV: true })).toBe(true);
+    expect(
+      isPaymentPreviewEnabled({ DEV: false, VITE_ENABLE_PREVIEW: 'true' }),
+    ).toBe(true);
+  });
   it('expires exactly at the deadline and cannot subsequently succeed', () => {
     const initial = createPreview(1000);
     expect(normalizePreview(initial, initial.expiresAt - 1).status).toBe(
@@ -109,6 +125,35 @@ describe('Payment preview state boundaries', () => {
 });
 
 describe('Payment preview screens', () => {
+  it.each([
+    '/payments',
+    `/payments?bookingRef=${PREVIEW_BOOKING_REF}`,
+    `/payments/result?bookingRef=${PREVIEW_BOOKING_REF}`,
+  ])(
+    'renders missing-booking state instead of preview controls at %s when preview is disabled',
+    (path) => {
+      mount(path, false);
+      expect(
+        screen.getByRole('heading', {
+          name: 'Không tìm thấy phiên thanh toán',
+        }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole('link', { name: 'Tra cứu vé' }).getAttribute('href'),
+      ).toBe('/lookup');
+      expect(
+        screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href'),
+      ).toBe('/');
+      expect(screen.queryByText('Bản xem trước · Dữ liệu mẫu')).toBeNull();
+      expect(
+        screen.queryByRole('button', {
+          name: 'Mô phỏng thanh toán thành công',
+        }),
+      ).toBeNull();
+      expect(sessionStorage.getItem(PREVIEW_STORAGE_KEY)).toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
   it('closing confirmation leaves the pending preview untouched', () => {
     mount();
     fireEvent.click(
