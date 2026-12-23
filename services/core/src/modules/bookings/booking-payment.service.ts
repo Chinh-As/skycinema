@@ -74,30 +74,38 @@ export class BookingPaymentService {
       );
     }
 
-    let existingStatus: string | null = null;
     if (record.paymentTransactionRef) {
       const existingTx = await this.paymentServiceClient.getTransaction(
         record.paymentTransactionRef,
       );
       if (existingTx) {
-        existingStatus = existingTx.data.status;
-        if (existingStatus === 'pending') {
+        const existingStatus = existingTx.data.status;
+        if (existingStatus === 'pending' || existingStatus === 'succeeded') {
           return { fresh: false, response: existingTx };
         }
       }
     }
 
-    const failedEvents = await this.repository.countFailedPaymentEvents(
-      record.id,
-    );
-    const attemptNo =
-      existingStatus === 'failed' || existingStatus === 'expired'
-        ? Math.max(2, failedEvents + 2)
-        : failedEvents + 1;
-    const idempotencyKey =
-      attemptNo === 1
-        ? `tx-init:${record.bookingCode}`
-        : `tx-init:${record.bookingCode}:${attemptNo}`;
+    let idempotencyKey: string;
+    if (record.paymentTransactionRef) {
+      // Previous transaction is failed/expired (or missing upstream):
+      // anchor the retry key on that unique transaction ID so repeated retries
+      // never collide even before callbacks arrive, and never regress backwards.
+      idempotencyKey =
+        `tx-init:${record.bookingCode}:${record.paymentTransactionRef}`.slice(
+          0,
+          128,
+        );
+    } else {
+      const failedEvents = await this.repository.countFailedPaymentEvents(
+        record.id,
+      );
+      const attemptNo = failedEvents + 1;
+      idempotencyKey =
+        attemptNo === 1
+          ? `tx-init:${record.bookingCode}`
+          : `tx-init:${record.bookingCode}:${attemptNo}`;
+    }
 
     const totalSeatCount = record.seats.reduce(
       (sum, s) => sum + s.seatCount,

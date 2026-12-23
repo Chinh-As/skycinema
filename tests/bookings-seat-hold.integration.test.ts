@@ -631,6 +631,99 @@ describe('PgBookingsRepository post-lock wall-clock checks', () => {
     expect(res.status).toBe('expired');
     expect(updates[0]).toMatchObject({ status: 'expired' });
   });
+
+  it('acquires sorted seat advisory locks before hold lock and FOR UPDATE in createBookingFromHold', async () => {
+    const events: string[] = [];
+    const postLockNow = new Date('2026-12-20T19:05:00.500Z');
+    const holdExpiresAt = new Date('2026-12-20T19:05:00.000Z');
+
+    const mockTrxFn = Object.assign(
+      (table: string) => {
+        let isForUpdate = false;
+        const builder = {
+          where: () => builder,
+          andWhere: () => builder,
+          forUpdate: () => {
+            isForUpdate = true;
+            events.push(`forUpdate:${table}`);
+            return builder;
+          },
+          select: async () => {
+            if (table === 'seat_hold_items') {
+              return [{ seat_id: 'seat-B2' }, { seat_id: 'seat-A1' }];
+            }
+            return [];
+          },
+          first: async () => {
+            if (table === 'seat_holds' && !isForUpdate) {
+              return { showtime_id: 'st-lock-test' };
+            }
+            return {
+              id: 'hold-1',
+              showtime_id: 'st-lock-test',
+              holder_type: 'guest',
+              user_id: null,
+              guest_session_hash: 'hash-1',
+              status: 'expired',
+              expires_at: holdExpiresAt.toISOString(),
+            };
+          },
+        };
+        return builder;
+      },
+      {
+        raw: async (sql: string, bindings?: unknown[]) => {
+          if (sql.includes('pg_advisory_xact_lock')) {
+            events.push(`lock:${String(bindings?.[0] ?? '')}`);
+            return { rows: [] };
+          }
+          if (sql.includes('clock_timestamp()')) {
+            events.push('clock_timestamp');
+            return { rows: [{ server_now: postLockNow }] };
+          }
+          throw new Error(`Unexpected SQL: ${sql}`);
+        },
+      },
+    );
+
+    const mockDb = {
+      transaction: async <T>(fn: (trx: typeof mockTrxFn) => Promise<T>) =>
+        fn(mockTrxFn),
+    } as unknown as Knex;
+
+    const pgRepo = new PgBookingsRepository(mockDb);
+    const startsAt = new Date('2026-12-20T19:30:00.000Z');
+    await expect(
+      pgRepo.createBookingFromHold({
+        holdId: 'hold-1',
+        startsAt,
+        showtimeSnapshot: {
+          showtimeId: 'st-lock-test',
+          movieId: 'movie-1',
+          movieTitle: 'Movie 1',
+          ageRating: 'P',
+          formatLabel: '2D',
+          cinemaId: 'cinema-1',
+          cinemaName: 'Cinema 1',
+          roomName: 'Room 1',
+          startsAtIso: startsAt.toISOString(),
+        },
+        context: { auth: null, guestSessionHash: 'hash-1' },
+        customerName: 'Test User',
+        customerEmail: 'test@skycinema.vn',
+        customerPhone: '0901234567',
+        combos: [],
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'HOLD_EXPIRED' });
+
+    expect(events).toEqual([
+      'lock:st-lock-test:seat:seat-A1',
+      'lock:st-lock-test:seat:seat-B2',
+      'lock:hold:hold-1',
+      'forUpdate:seat_holds',
+      'clock_timestamp',
+    ]);
+  });
 });
 
 // Live PostgreSQL 17 integration suite — strictly requires dedicated CORE_TEST_DATABASE_URL (never falls back to DATABASE_URL)
@@ -676,6 +769,7 @@ describe.skipIf(!shouldRunPgSuite)(
 
     const cleanupTestHolds = async () => {
       if (!pgDb) return;
+      await pgDb('bookings').where('showtime_id', pgTestShowtimeId).del();
       await pgDb('seat_holds').where('showtime_id', pgTestShowtimeId).del();
     };
 
@@ -1056,6 +1150,112 @@ describe.skipIf(!shouldRunPgSuite)(
         .set('Cookie', cookieB)
         .send({ seatIds: ['seat-H3-H4'], expectedTicketCount: 2 });
       expect(retryCouple.status).toBe(201);
+    });
+
+    it('races createBookingFromHold against createOrReplaceHoldAtomic on the same seat without PostgreSQL deadlocks (40P01)', async () => {
+      if (!pgDb || !pgApp) {
+        throw new Error('PostgreSQL test app was not initialized');
+      }
+
+      const pgRepo = new PgBookingsRepository(pgDb);
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      const actorA = {
+        holderType: 'guest' as const,
+        userId: null,
+        guestSessionHash: `race-a-${randomUUID()}`,
+      };
+      const actorB = {
+        holderType: 'guest' as const,
+        userId: null,
+        guestSessionHash: `race-b-${randomUUID()}`,
+      };
+      const targetSeat = {
+        id: 'seat-E5',
+        code: 'E5',
+        row: 'E',
+        col: 5,
+        type: 'vip' as const,
+        priceVnd: 95_000,
+        seatCount: 1 as const,
+      };
+
+      const holdA = await pgRepo.createOrReplaceHoldAtomic({
+        showtimeId: pgTestShowtimeId,
+        startsAt,
+        actor: actorA,
+        seats: [targetSeat],
+      });
+
+      const [checkoutOutcome, holdOutcome] = await Promise.allSettled([
+        pgRepo.createBookingFromHold({
+          holdId: holdA.holdId,
+          startsAt,
+          showtimeSnapshot: {
+            showtimeId: pgTestShowtimeId,
+            movieId: 'movie-pg-race',
+            movieTitle: 'PG Race Movie',
+            ageRating: 'P',
+            formatLabel: '2D',
+            cinemaId: 'cinema-pg-race',
+            cinemaName: 'PG Race Cinema',
+            roomName: 'Room 1',
+            startsAtIso: startsAt.toISOString(),
+          },
+          context: {
+            auth: null,
+            guestSessionHash: actorA.guestSessionHash,
+          },
+          customerName: 'Race Actor A',
+          customerEmail: 'race-a@skycinema.vn',
+          customerPhone: '0901234567',
+          combos: [],
+        }),
+        pgRepo.createOrReplaceHoldAtomic({
+          showtimeId: pgTestShowtimeId,
+          startsAt,
+          actor: actorB,
+          seats: [targetSeat],
+        }),
+      ]);
+
+      for (const outcome of [checkoutOutcome, holdOutcome]) {
+        if (outcome.status === 'rejected') {
+          expect((outcome.reason as { code?: string })?.code).not.toBe('40P01');
+        }
+      }
+
+      expect(
+        [checkoutOutcome.status, holdOutcome.status].filter(
+          (s) => s === 'fulfilled',
+        ).length,
+      ).toBe(1);
+      if (
+        checkoutOutcome.status === 'fulfilled' &&
+        holdOutcome.status === 'rejected'
+      ) {
+        expect(holdOutcome.reason).toMatchObject({
+          status: 409,
+          code: 'SEAT_CONFLICT',
+        });
+      }
+
+      const activeHoldItems = await pgDb('seat_hold_items')
+        .where({
+          showtime_id: pgTestShowtimeId,
+          seat_id: targetSeat.id,
+          is_active: true,
+        })
+        .count<{ count: string }[]>('* as count');
+      const activeBookingSeats = await pgDb('booking_seats')
+        .where({
+          showtime_id: pgTestShowtimeId,
+          seat_id: targetSeat.id,
+          is_active: true,
+        })
+        .count<{ count: string }[]>('* as count');
+      expect(
+        Number(activeHoldItems[0].count) + Number(activeBookingSeats[0].count),
+      ).toBeLessThanOrEqual(1);
     });
   },
 );
