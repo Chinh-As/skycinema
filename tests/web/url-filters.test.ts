@@ -9,6 +9,7 @@ import {
 import {
   applyShowtimeChanges,
   parseShowtimeFilters,
+  firstShowtimeDate,
   resolveDate,
 } from '../../apps/web/src/features/movies/showtime-filters';
 
@@ -121,6 +122,25 @@ describe('showtime filters on the URL', () => {
       },
     );
     expect(next.toString()).toBe('date=2026-12-22');
+  });
+
+  it('opens a movie on the first date that can still be booked', () => {
+    const showtime = (startsAt: string, onlineBookingClosed: boolean) => ({
+      id: startsAt,
+      movieId: 'm',
+      cinemaId: 'c',
+      roomName: 'Phòng 1',
+      format: '2D' as const,
+      startsAt,
+      priceFrom: 75_000,
+      soldOut: false,
+      onlineBookingClosed,
+    });
+    const closed = showtime('2026-12-23T12:30:00Z', true);
+    const open = showtime('2026-12-24T03:00:00Z', false);
+    expect(firstShowtimeDate([closed, open])).toBe('2026-12-24');
+    expect(firstShowtimeDate([closed])).toBe('2026-12-23');
+    expect(firstShowtimeDate([])).toBeNull();
   });
 
   it('falls back to the first available date', () => {
