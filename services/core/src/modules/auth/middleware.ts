@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import type { UserRole } from '@skycinema/contracts';
 import { env } from '../../config';
 import { verifyAccessToken } from './jwt';
-import type { AuthenticatedUser } from './types';
+import type { AuthenticatedUser, UserRecord } from './types';
 
 export function hasStaffCinemaScope(
   auth: AuthenticatedUser | null | undefined,
@@ -143,6 +143,42 @@ export function requireRole(...allowedRoles: UserRole[]): RequestHandler {
     }
 
     next();
+  };
+}
+
+/**
+ * Enforces live account status, role and cinema scope against the repository.
+ */
+export function createRequireCurrentAccess(users: {
+  findById(id: string): Promise<UserRecord | null>;
+}): RequestHandler {
+  return async (req, res, next) => {
+    try {
+      const claims = req.auth;
+      const user = claims ? await users.findById(claims.userId) : null;
+      if (
+        !claims ||
+        !user ||
+        user.status !== 'active' ||
+        user.role !== claims.role
+      ) {
+        sendAuthError(
+          req,
+          res,
+          403,
+          'FORBIDDEN',
+          'Quyền truy cập đã thay đổi. Vui lòng đăng nhập lại.',
+        );
+        return;
+      }
+      req.auth = {
+        ...claims,
+        cinemaIds: claims.cinemaIds.filter((id) => user.cinemaIds.includes(id)),
+      };
+      next();
+    } catch (err) {
+      next(err);
+    }
   };
 }
 

@@ -779,6 +779,23 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
       try {
         return await knex.transaction(async (trx) => {
           const now = new Date();
+          const existing = await trx<DbUserRow>('users')
+            .where({ id: userId })
+            .forUpdate()
+            .first();
+          if (!existing) {
+            return null;
+          }
+
+          const existingAssignments = await trx<DbAssignmentRow>(
+            'user_cinema_assignments',
+          )
+            .select('cinema_id')
+            .where({ user_id: userId });
+          const previousCinemaIds = existingAssignments.map(
+            (row) => row.cinema_id,
+          );
+
           const updates: Record<string, unknown> = { updated_at: now };
           if (input.fullName !== undefined) {
             updates.full_name = input.fullName;
@@ -799,6 +816,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
             return null;
           }
 
+          let finalCinemaIds = previousCinemaIds;
           if (input.cinemaIds !== undefined) {
             await trx('user_cinema_assignments')
               .where({ user_id: userId })
@@ -813,19 +831,32 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
                 })),
               );
             }
-            return mapRowToRecord(updated, uniqueCinemaIds);
+            finalCinemaIds = uniqueCinemaIds;
           }
 
-          const existingAssignments = await trx<DbAssignmentRow>(
-            'user_cinema_assignments',
-          )
-            .select('cinema_id')
-            .where({ user_id: userId });
+          const roleChanged =
+            input.role !== undefined && input.role !== existing.role;
+          const sameCinemas = (a: string[], b: string[]) => {
+            if (a.length !== b.length) return false;
+            const sortedA = [...a].sort();
+            const sortedB = [...b].sort();
+            return sortedA.every((id, idx) => id === sortedB[idx]);
+          };
+          const cinemasChanged =
+            input.cinemaIds !== undefined &&
+            !sameCinemas(previousCinemaIds, finalCinemaIds);
 
-          return mapRowToRecord(
-            updated,
-            existingAssignments.map((row) => row.cinema_id),
-          );
+          if (roleChanged || cinemasChanged) {
+            await trx('refresh_tokens')
+              .where({ user_id: userId })
+              .whereNull('revoked_at')
+              .update({
+                revoked_at: now,
+                revoked_reason: 'permissions_changed',
+              });
+          }
+
+          return mapRowToRecord(updated, finalCinemaIds);
         });
       } catch (error) {
         if (isPgForeignKeyViolation(error)) {
