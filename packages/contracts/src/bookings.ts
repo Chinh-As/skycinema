@@ -19,6 +19,25 @@ export const bookingCombosResponseSchema = z.object({
 });
 export type BookingCombosResponse = z.infer<typeof bookingCombosResponseSchema>;
 
+/** Cinema-scoped combo catalog (`GET /bookings/combos?cinemaId=`). */
+export const bookingCombosQuerySchema = z.strictObject({
+  cinemaId: z.string().uuid('Mã rạp không hợp lệ.'),
+});
+export type BookingCombosQuery = z.infer<typeof bookingCombosQuerySchema>;
+
+export const bookingComboItemSchema = comboCatalogItemSchema;
+export type BookingComboItem = ComboCatalogItem;
+
+export const cinemaBookingCombosResponseSchema = z.object({
+  data: z.object({
+    cinemaId: z.string().uuid(),
+    combos: z.array(bookingComboItemSchema),
+  }),
+});
+export type CinemaBookingCombosResponse = z.infer<
+  typeof cinemaBookingCombosResponseSchema
+>;
+
 export const seatHoldDetailSeatSchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1),

@@ -11,6 +11,12 @@ import {
 const REVEAL_DURATION_MS = 1200;
 
 function readInitialMode(): SkyMode {
+  try {
+    const saved = localStorage.getItem(SKY_MODE_STORAGE_KEY);
+    if (isSkyMode(saved)) return saved;
+  } catch {
+    // Fall back to the server-rendered document attribute.
+  }
   const current = document.documentElement.dataset.sky;
   return isSkyMode(current) ? current : 'day';
 }

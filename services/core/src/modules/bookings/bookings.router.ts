@@ -2,12 +2,14 @@ import { Router, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import {
+  adminBookingRefundRequestSchema,
+  bookingCombosQuerySchema,
   createBookingRequestSchema,
   paymentSimulationRequestSchema,
   createSeatHoldRequestSchema,
   lookupBookingRequestSchema,
 } from '@skycinema/contracts';
-import { optionalAuth } from '../auth/middleware';
+import { optionalAuth, requireAuth, requireRole } from '../auth/middleware';
 import { BookingsError } from './bookings.errors';
 import type { BookingsService } from './bookings.service';
 import {
@@ -15,6 +17,7 @@ import {
   resolveBookingActor,
   resolveBookingRequestContext,
 } from './guest-session';
+import { createSeatStreamHandler, SeatEventBus } from './seat-stream';
 
 const showtimeIdParamsSchema = z.object({
   showtimeId: z.string().trim().min(1, 'Mã suất chiếu không hợp lệ.'),
@@ -35,6 +38,7 @@ const paymentTxParamsSchema = z.object({
 
 export interface BookingsRouterOptions {
   lookupRateLimitMax?: number;
+  seatEventBus?: import('./seat-stream').SeatEventBus;
 }
 
 export function createBookingsRouter(
@@ -58,6 +62,12 @@ export function createBookingsRouter(
       });
     },
   });
+
+  const seatEventBus = options?.seatEventBus ?? new SeatEventBus();
+  router.get(
+    '/showtimes/:showtimeId/seats/stream',
+    createSeatStreamHandler(seatEventBus),
+  );
 
   router.get(
     '/showtimes/:showtimeId/seats',
@@ -174,9 +184,18 @@ export function createBookingsRouter(
     }
   });
 
-  router.get('/bookings/combos', async (_req, res, next) => {
+  router.get('/bookings/combos', async (req, res, next) => {
     try {
-      const data = await service.listBookingCombos();
+      const query = bookingCombosQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          query.error.issues[0]?.message ?? 'Mã rạp (cinemaId) không hợp lệ.',
+          query.error.flatten(),
+        );
+      }
+      const data = await service.listBookingCombos(query.data.cinemaId);
       res.json({ data });
     } catch (err) {
       next(err);
@@ -352,6 +371,42 @@ export function createBookingsRouter(
       next(err);
     }
   });
+
+  router.post(
+    '/admin/bookings/:bookingId/refund',
+    requireAuth,
+    requireRole('admin', 'manager'),
+    async (req, res, next) => {
+      try {
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            params.error.issues[0]?.message ?? 'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+        const body = adminBookingRefundRequestSchema.safeParse(req.body);
+        if (!body.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            body.error.issues[0]?.message ?? 'Yêu cầu hoàn tiền không hợp lệ.',
+            body.error.flatten(),
+          );
+        }
+        const data = await service.refundBooking(
+          params.data.bookingId,
+          body.data,
+          req.auth!,
+        );
+        res.status(200).json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   return router;
 }

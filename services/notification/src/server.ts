@@ -1,14 +1,45 @@
-import { createApp } from './app';
+import pino from 'pino';
+import { startGracefulServer, startTelemetry } from '@skycinema/service-kit';
+import { createAppWithLifecycle } from './app';
 import { env } from './config';
 import { db } from './db';
-const server = createApp().listen(env.PORT, '0.0.0.0', () =>
-  console.log('notification listening on ' + env.PORT),
-);
-const shutdown = () => {
-  server.close(() => {
-    void db.destroy().then(() => process.exit(0));
-  });
-  setTimeout(() => process.exit(1), 10000).unref();
-};
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+import {
+  createNotificationEmailService,
+  createNotificationMailer,
+} from './modules/emails/service';
+import { startNotificationEmailWorker } from './modules/emails/worker';
+
+const logger = pino({ level: env.LOG_LEVEL });
+const telemetryPromise = startTelemetry({
+  serviceName: 'skycinema-notification',
+});
+
+const worker = /^[a-f0-9]{64}$/i.test(env.DEMO_PAYLOAD_KEY)
+  ? startNotificationEmailWorker({
+      service: createNotificationEmailService({
+        database: db,
+        encryptionKey: env.DEMO_PAYLOAD_KEY,
+        mailer: createNotificationMailer({
+          host: env.SMTP_HOST,
+          port: env.SMTP_PORT,
+          from: env.SMTP_FROM,
+        }),
+      }),
+    })
+  : null;
+
+const { app, setDraining } = createAppWithLifecycle();
+
+startGracefulServer({
+  app,
+  service: 'notification',
+  port: env.PORT,
+  logger,
+  setDraining,
+  onShutdown: async () => {
+    const telemetry = await telemetryPromise;
+    await worker?.stop();
+    await telemetry.shutdown();
+    await db.destroy();
+  },
+});

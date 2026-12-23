@@ -488,6 +488,7 @@ function AdminUsersContent() {
       />
 
       <UserStatusDialog
+        key={`${statusTarget?.id ?? ''}:${Boolean(statusTarget)}`}
         open={Boolean(statusTarget)}
         onClose={() => setStatusTarget(null)}
         targetUser={statusTarget}

@@ -7,8 +7,11 @@ import {
   paymentCallbackPayloadSchema,
   paymentTransactionRequestSchema,
   paymentTransactionResponseSchema,
+  scheduleListSchema,
+  scheduleQuerySchema,
   showtimeSeatsResponseSchema,
 } from '@skycinema/contracts';
+import { fetchOnSaleShowtimes } from '../apps/web/src/features/bookings/seat-map-api';
 import {
   signPaymentCallback,
   verifyPaymentCallbackSignature,
@@ -507,7 +510,9 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
         ),
       ),
     );
-    const arrayRes = await arrayProvider.listActiveCombos();
+    const arrayRes = await arrayProvider.listActiveCombos(
+      '00000000-0000-4000-8000-0000000000c1',
+    );
     expect(arrayRes.source).toBe('cinemas_api');
     expect(arrayRes.combos.map((c) => c.id)).toEqual(['combo-a']);
 
@@ -533,7 +538,9 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
         ),
       ),
     );
-    const wrappedRes = await wrappedProvider.listActiveCombos();
+    const wrappedRes = await wrappedProvider.listActiveCombos(
+      '00000000-0000-4000-8000-0000000000c1',
+    );
     expect(wrappedRes.source).toBe('cinemas_api');
     expect(wrappedRes.combos[0]?.id).toBe('combo-wrapped');
 
@@ -544,9 +551,13 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
         .fn<typeof fetch>()
         .mockResolvedValue(new Response(null, { status: 500 })),
     );
-    expect((await httpErrProvider.listActiveCombos()).source).toBe(
-      'seeded_fallback',
-    );
+    expect(
+      (
+        await httpErrProvider.listActiveCombos(
+          '00000000-0000-4000-8000-0000000000c1',
+        )
+      ).source,
+    ).toBe('seeded_fallback');
 
     const badSchemaProvider = new CinemasApiComboCatalogProvider(
       'http://core:3001',
@@ -557,18 +568,26 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
           new Response(JSON.stringify({ wrong: true }), { status: 200 }),
         ),
     );
-    expect((await badSchemaProvider.listActiveCombos()).source).toBe(
-      'seeded_fallback',
-    );
+    expect(
+      (
+        await badSchemaProvider.listActiveCombos(
+          '00000000-0000-4000-8000-0000000000c1',
+        )
+      ).source,
+    ).toBe('seeded_fallback');
 
     const throwProvider = new CinemasApiComboCatalogProvider(
       'http://core:3001',
       fallback,
       vi.fn<typeof fetch>().mockRejectedValue(new Error('timeout')),
     );
-    expect((await throwProvider.listActiveCombos()).source).toBe(
-      'seeded_fallback',
-    );
+    expect(
+      (
+        await throwProvider.listActiveCombos(
+          '00000000-0000-4000-8000-0000000000c1',
+        )
+      ).source,
+    ).toBe('seeded_fallback');
 
     expect(
       createDefaultComboCatalogProvider('http://core:3001'),
@@ -623,5 +642,51 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
     });
     expect(seatMap.data.seats[0]?.status).toBe('unavailable');
     expect(seatMap.data.seats[0]?.isAvailable).toBe(false);
+  });
+
+  it('sends scheduleQuerySchema-compliant params in fetchOnSaleShowtimes and parses scheduleListSchema (T014)', async () => {
+    const validResponse = {
+      data: [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          movieId: '33333333-3333-4333-8333-333333333333',
+          roomId: '44444444-4444-4444-8444-444444444444',
+          cinemaId: '55555555-5555-4555-8555-555555555555',
+          cinemaName: 'SkyCinema Nguyễn Trãi',
+          roomName: 'Phòng 01',
+          movieTitle: 'Đào, Phở và Piano',
+          ageRating: 'T13',
+          durationMinutes: 100,
+          posterUrl: null,
+          startsAtIso: '2026-12-20T19:30:00+07:00',
+          endsAtIso: '2026-12-20T14:10:00.000Z',
+          format: '2D',
+          status: 'on_sale',
+          minPriceVnd: 75_000,
+          onlineBookingClosed: false,
+          capacityAtSale: 100,
+          prices: { standard: 75_000, vip: 95_000, couple: 180_000 },
+        },
+      ],
+      pagination: { page: 1, pageSize: 20, total: 1 },
+    };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify(validResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    expect(() => scheduleListSchema.parse(validResponse)).not.toThrow();
+    const movieId = '33333333-3333-4333-8333-333333333333';
+    const items = await fetchOnSaleShowtimes({ movieId });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.startsAtIso).toBe('2026-12-20T19:30:00+07:00');
+
+    const calledUrl = new URL(String(fetchSpy.mock.calls[0]?.[0]), 'http://x');
+    const queryObj = Object.fromEntries(calledUrl.searchParams.entries());
+    expect(queryObj).not.toHaveProperty('status');
+    expect(queryObj).not.toHaveProperty('limit');
+    expect(() => scheduleQuerySchema.parse(queryObj)).not.toThrow();
   });
 });

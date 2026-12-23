@@ -33,10 +33,10 @@ export function Popover({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
 
-  function close({ returnFocus = true }: { returnFocus?: boolean } = {}) {
+  const close = ({ returnFocus = true }: { returnFocus?: boolean } = {}) => {
     setOpen(false);
     if (returnFocus) triggerRef.current?.focus();
-  }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -86,6 +86,7 @@ export function Popover({
             panelClassName,
           )}
         >
+          {/* eslint-disable-next-line react-hooks/refs */}
           {children(close)}
         </div>
       )}

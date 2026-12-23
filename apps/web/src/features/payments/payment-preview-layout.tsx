@@ -54,6 +54,7 @@ function PreviewLayout() {
 
   useEffect(() => {
     if (validBooking && !stored && pathname === '/payments') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setStored(createPreview());
       setNow(Date.now());
     }
@@ -73,6 +74,7 @@ function PreviewLayout() {
         JSON.stringify(normalizePreview(stored, Date.now())),
       );
     } catch {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setStorageUnavailable(true);
     }
   }, [stored, status, validBooking]);

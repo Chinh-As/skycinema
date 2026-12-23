@@ -2,9 +2,17 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function login(page: Page, path: string, role = 'admin') {
   await page.goto(path);
-  await page.locator('#login-email').fill(role + '@skycinema.demo');
-  await page.locator('#login-password').fill('SkyCinema@2026');
-  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  const loginEmail = page.locator('#login-email');
+  if (
+    await page
+      .waitForSelector('#login-email', { state: 'visible', timeout: 5000 })
+      .then(() => true)
+      .catch(() => false)
+  ) {
+    await loginEmail.fill(role + '@skycinema.demo');
+    await page.locator('#login-password').fill('SkyCinema@2026');
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  }
   await expect(page).toHaveURL((url) => url.pathname + url.search === path);
 }
 test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => {

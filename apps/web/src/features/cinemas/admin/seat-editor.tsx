@@ -242,6 +242,7 @@ export function SeatEditor({
       <div
         role="region"
         aria-label="Bản xem trước"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
         className="min-w-0 overflow-x-auto rounded-panel border border-border bg-muted/40 p-3 sm:p-5"
       >

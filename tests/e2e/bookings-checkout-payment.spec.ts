@@ -13,6 +13,10 @@ test.describe('Bookings End-to-End Weekly Flow (Spec 005)', () => {
     page,
     request,
   }) => {
+    await page.route(
+      '**/api/v1/showtimes/demo-showtime-01/seats/stream',
+      (route) => route.abort('failed'),
+    );
     // 1. Chọn ghế trên sơ đồ thật
     await page.goto('/showtimes/demo-showtime-01/seats');
     await expect(

@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+export const IS_PREVIEW_ENABLED =
+  import.meta.env.DEV || import.meta.env.VITE_ENABLE_PREVIEW === 'true';
+
+export async function loadDemoPaymentPreview() {
+  if (!IS_PREVIEW_ENABLED) return null;
+  return import('./demo-payment');
+}
+
 export const PREVIEW_BOOKING_REF = 'SKY-DEMO-0001';
 export const PREVIEW_STORAGE_KEY = 'skycinema.payment-preview.v1';
 export const PREVIEW_DURATION_MS = 5 * 60_000;

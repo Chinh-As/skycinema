@@ -20,7 +20,7 @@ Mô-đun **Đặt chỗ & Vé** do Nguyễn Anh Thái phụ trách, đã đồng
 
 ## Kiểm thử & Kiểm định
 
-- **Unit & Integration tests**: `npx vitest run tests/bookings-logic.test.ts tests/bookings-seat-map.test.ts tests/bookings-checkout-payment.integration.test.ts`
+- **Unit & Integration tests**: `npx vitest run tests/bookings-logic.test.ts tests/bookings-seat-map.test.ts tests/bookings-checkout-payment.integration.test.ts tests/bookings-pg-and-availability.integration.test.ts tests/bookings-repository-edge-cases.test.ts`
 - **Playwright E2E (8 route × 3 chế độ trời × `data-motion="paused"` × `320/360/768/1280px` và luồng checkout)**: `npx playwright test tests/e2e/bookings-sky-sync.spec.ts tests/e2e/bookings-checkout-payment.spec.ts`
 - **`design-taste-frontend`**: Chạy tuần tự `copy-lint.mjs`, `consistency.mjs`, `assets/layout/check.mjs`, `perf.mjs` và `gate.mjs` trên local preview server (`apps/web/dist`) để kiểm tra tương phản, tập trung bàn phím, kích thước nút chạm và bố cục đáp ứng.
 

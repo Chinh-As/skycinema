@@ -2,7 +2,18 @@
 
 SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi rạp tại Việt Nam. Hệ thống hỗ trợ tìm phim và suất chiếu, chọn ghế, thanh toán giả lập, nhận vé QR qua email, vận hành rạp và báo cáo. Nhóm chọn bổ sung đăng nhập Google, cập nhật ghế bằng WebSocket và trợ lý tra cứu dùng LLM.
 
-**Trạng thái hiện tại:** đã triển khai local các mô-đun Core (`auth` cơ bản, `movies`, `cinemas`, `bookings`), `payment` (giao dịch, simulator và callback worker), `notification` (gửi email mẫu qua Mailpit) cùng các màn hình React tương ứng (`movies`, `cinemas`, `bookings`, `auth` đăng nhập/đăng ký, `assistant`, `payments` preview). Các phần còn lại (xác thực email/đổi mật khẩu/refresh token/hồ sơ/quản trị user, nối UI thanh toán thật qua Core, hủy đơn/email vé QR/check-in API/WebSocket ghế, `reports` và triển khai cloud) đang tiếp tục hoàn thiện.
+**Trạng thái hiện tại:** đã triển khai và kiểm chứng cục bộ toàn bộ các luồng chính gồm `auth` (refresh cookie xoay vòng, thu hồi tức thì 0 giây, xác thực email, quên/đổi mật khẩu, hồ sơ, quản trị người dùng `/admin/users`), `movies`, `cinemas`, `bookings` (giữ ghế nguyên tử, SSE real-time `LISTEN/NOTIFY`, reaper tự hết hạn, combo theo rạp, thanh toán thật & hoàn tiền trễ), `payment` (giao dịch, simulator, callback HMAC & refund API), `notification` (outbox từ Core → email giao dịch + QR qua Mailpit), `reports` (dashboard `/admin` và phân tích Recharts/CSV `/admin/reports`), trợ lý công khai `/assistant`, cùng gói dùng chung `@skycinema/service-kit` (Pino, graceful shutdown 503 drain, W3C `traceparent`, Prometheus `/metrics`). Chưa triển khai cloud (Vercel/Render).
+
+### Migration sản xuất (Production)
+
+Container backend **không** còn chạy `db:seed` khi khởi động. Khi triển khai môi trường production, chạy migration tách bước trước khi khởi động replicas:
+
+```bash
+npm run check:migrations
+npm run db:migrate -w @skycinema/core
+npm run db:migrate -w @skycinema/payment
+npm run db:migrate -w @skycinema/notification
+```
 
 ## 1. Thông tin đồ án
 
@@ -318,6 +329,8 @@ Số lượng dữ liệu cụ thể do nhóm thống nhất để đủ kiểm 
 npm run typecheck
 npm run lint
 npm run format:check
+npm run check:quiet
+npm run test:quiet
 npm test
 npm run test:coverage
 npm run build

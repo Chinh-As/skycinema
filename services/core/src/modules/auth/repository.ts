@@ -149,6 +149,13 @@ export class DuplicateEmailError extends Error {
   }
 }
 
+export class InvalidCinemaAssignmentError extends Error {
+  constructor() {
+    super('Một hoặc nhiều cụm rạp không tồn tại');
+    this.name = 'InvalidCinemaAssignmentError';
+  }
+}
+
 export class OAuthAccountConflictError extends Error {
   constructor(message = 'Tài khoản Google đã được liên kết') {
     super(message);
@@ -304,6 +311,15 @@ function isPgUniqueViolation(error: unknown): boolean {
   );
 }
 
+function isPgForeignKeyViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === '23503'
+  );
+}
+
 function escapeIlike(value: string): string {
   return value
     .replaceAll('\\', '\\\\')
@@ -376,6 +392,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
             email_verified_at: input.emailVerifiedAt ?? null,
           })
           .returning('*');
+        if (!inserted) throw new Error('User insert returned no row');
         return mapRowToRecord(inserted, []);
       } catch (error) {
         if (isPgUniqueViolation(error)) {
@@ -411,6 +428,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
           ip_address: input.ipAddress,
         })
         .returning('*');
+      if (!inserted) throw new Error('Refresh token insert returned no row');
       return mapRefreshTokenRow(inserted);
     },
 
@@ -436,6 +454,8 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
               ip_address: newToken.ipAddress,
             })
             .returning('*');
+          if (!inserted)
+            throw new Error('Refresh token insert returned no row');
 
           const updatedCount = await trx('refresh_tokens')
             .where({ id: oldTokenId })
@@ -499,6 +519,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
           expires_at: input.expiresAt,
         })
         .returning('*');
+      if (!inserted) throw new Error('Action token insert returned no row');
       return mapActionTokenRow(inserted);
     },
 
@@ -725,6 +746,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
               email_verified_at: input.emailVerifiedAt ?? null,
             })
             .returning('*');
+          if (!inserted) throw new Error('User insert returned no row');
 
           const uniqueCinemaIds = [...new Set(input.cinemaIds)];
           if (uniqueCinemaIds.length > 0) {
@@ -743,6 +765,9 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
         if (isPgUniqueViolation(error)) {
           throw new DuplicateEmailError();
         }
+        if (isPgForeignKeyViolation(error)) {
+          throw new InvalidCinemaAssignmentError();
+        }
         throw error;
       }
     },
@@ -751,54 +776,63 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
       userId: string,
       input: AdminUpdateUserInput,
     ): Promise<UserRecord | null> {
-      return knex.transaction(async (trx) => {
-        const now = new Date();
-        const updates: Record<string, unknown> = { updated_at: now };
-        if (input.fullName !== undefined) {
-          updates.full_name = input.fullName;
-        }
-        if (input.phone !== undefined) {
-          updates.phone = input.phone;
-        }
-        if (input.role !== undefined) {
-          updates.role = input.role;
-        }
-
-        const [updated] = await trx<DbUserRow>('users')
-          .where({ id: userId })
-          .update(updates)
-          .returning('*');
-
-        if (!updated) {
-          return null;
-        }
-
-        if (input.cinemaIds !== undefined) {
-          await trx('user_cinema_assignments').where({ user_id: userId }).del();
-          const uniqueCinemaIds = [...new Set(input.cinemaIds)];
-          if (uniqueCinemaIds.length > 0) {
-            await trx('user_cinema_assignments').insert(
-              uniqueCinemaIds.map((cinemaId) => ({
-                user_id: userId,
-                cinema_id: cinemaId,
-                assigned_by: input.assignedBy,
-              })),
-            );
+      try {
+        return await knex.transaction(async (trx) => {
+          const now = new Date();
+          const updates: Record<string, unknown> = { updated_at: now };
+          if (input.fullName !== undefined) {
+            updates.full_name = input.fullName;
           }
-          return mapRowToRecord(updated, uniqueCinemaIds);
+          if (input.phone !== undefined) {
+            updates.phone = input.phone;
+          }
+          if (input.role !== undefined) {
+            updates.role = input.role;
+          }
+
+          const [updated] = await trx<DbUserRow>('users')
+            .where({ id: userId })
+            .update(updates)
+            .returning('*');
+
+          if (!updated) {
+            return null;
+          }
+
+          if (input.cinemaIds !== undefined) {
+            await trx('user_cinema_assignments')
+              .where({ user_id: userId })
+              .del();
+            const uniqueCinemaIds = [...new Set(input.cinemaIds)];
+            if (uniqueCinemaIds.length > 0) {
+              await trx('user_cinema_assignments').insert(
+                uniqueCinemaIds.map((cinemaId) => ({
+                  user_id: userId,
+                  cinema_id: cinemaId,
+                  assigned_by: input.assignedBy,
+                })),
+              );
+            }
+            return mapRowToRecord(updated, uniqueCinemaIds);
+          }
+
+          const existingAssignments = await trx<DbAssignmentRow>(
+            'user_cinema_assignments',
+          )
+            .select('cinema_id')
+            .where({ user_id: userId });
+
+          return mapRowToRecord(
+            updated,
+            existingAssignments.map((row) => row.cinema_id),
+          );
+        });
+      } catch (error) {
+        if (isPgForeignKeyViolation(error)) {
+          throw new InvalidCinemaAssignmentError();
         }
-
-        const existingAssignments = await trx<DbAssignmentRow>(
-          'user_cinema_assignments',
-        )
-          .select('cinema_id')
-          .where({ user_id: userId });
-
-        return mapRowToRecord(
-          updated,
-          existingAssignments.map((row) => row.cinema_id),
-        );
-      });
+        throw error;
+      }
     },
 
     async updateUserStatusAndRevokeIfLocked(
@@ -874,6 +908,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
             provider_email: input.providerEmail,
           })
           .returning('*');
+        if (!inserted) throw new Error('OAuth account insert returned no row');
         return mapOAuthAccountRow(inserted);
       } catch (error) {
         if (isPgUniqueViolation(error)) {
@@ -908,6 +943,7 @@ export function createKnexAuthRepository(knex: Knex): AuthRepository {
               email_verified_at: now,
             })
             .returning('*');
+          if (!inserted) throw new Error('User insert returned no row');
 
           await trx('user_oauth_accounts').insert({
             user_id: inserted.id,

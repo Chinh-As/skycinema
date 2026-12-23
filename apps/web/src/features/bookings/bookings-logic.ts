@@ -152,7 +152,7 @@ export function maskFullName(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '***';
   if (parts.length === 1) {
-    const word = parts[0];
+    const word = parts[0] ?? '';
     return `${word.slice(0, 1)}***`;
   }
   return `${parts[0]} *** ${parts[parts.length - 1]}`;

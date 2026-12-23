@@ -5,5 +5,6 @@ export default defineConfig({
   platform: 'node',
   target: 'node22',
   outDir: 'dist',
-  noExternal: ['@skycinema/contracts'],
+  noExternal: ['@skycinema/contracts', '@skycinema/service-kit'],
+  external: ['redis', 'rate-limit-redis'],
 });

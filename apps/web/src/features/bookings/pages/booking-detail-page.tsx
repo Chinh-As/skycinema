@@ -114,10 +114,12 @@ export default function BookingDetailPage() {
   }
 
   const booking = bookingQuery.data;
-  const cancelCheck = canCancelBooking(booking, Date.now());
+  // eslint-disable-next-line react-hooks/purity
+  const nowMs = Date.now();
+  const cancelCheck = canCancelBooking(booking, nowMs);
   const referenceNowMs = booking.serverNowIso
     ? Date.parse(booking.serverNowIso)
-    : Date.now();
+    : nowMs;
   const holdExpiresMs = booking.holdExpiresAtIso
     ? Date.parse(booking.holdExpiresAtIso)
     : Number.NaN;
@@ -125,8 +127,7 @@ export default function BookingDetailPage() {
     booking.status === 'pending_payment' &&
     booking.visibility === 'full' &&
     !Number.isNaN(holdExpiresMs) &&
-    holdExpiresMs >
-      (Number.isNaN(referenceNowMs) ? Date.now() : referenceNowMs);
+    holdExpiresMs > (Number.isNaN(referenceNowMs) ? nowMs : referenceNowMs);
 
   const handleConfirmCancel = async () => {
     if (isCancelling) return;

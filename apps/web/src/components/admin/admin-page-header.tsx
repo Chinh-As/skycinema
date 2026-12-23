@@ -13,7 +13,7 @@ export function AdminPageHeader({
   actions,
 }: AdminPageHeaderProps) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="flex min-w-0 flex-wrap items-end justify-between gap-4">
       <div className="grid gap-2">
         {sampleData && (
           <Badge tone="highlight" className="justify-self-start">

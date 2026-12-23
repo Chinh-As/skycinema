@@ -7,10 +7,33 @@ const optionalNonEmptyUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+const optionalBooleanFlag = z.preprocess(
+  (value) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  z.enum(['true', 'false']).optional(),
+);
+
+const optionalPositiveInt = z.preprocess(
+  (value) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  z.coerce.number().int().positive().optional(),
+);
+
+const optionalSecret = (name: string) =>
+  z
+    .string()
+    .trim()
+    .min(32, `${name} phải có ít nhất 32 ký tự.`)
+    .optional()
+    .or(z.literal(''))
+    .transform((v) => (v ? v : undefined));
+
 const DEV_FALLBACK_JWT_SECRET =
   'local-dev-only-jwt-secret-change-in-production';
+const DEV_FALLBACK_PAYMENT_CALLBACK_SECRET =
+  'local_dev_payment_callback_secret_only';
 
-const rawEnv = z
+const envSchema = z
   .object({
     NODE_ENV: z
       .enum(['development', 'test', 'production'])
@@ -22,17 +45,24 @@ const rawEnv = z
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
+    ENABLE_API_DOCS: optionalBooleanFlag,
+    DB_POOL_MIN: z.coerce.number().int().min(0).default(0),
+    DB_POOL_MAX: z.coerce.number().int().min(1).default(5),
+    DB_ACQUIRE_TIMEOUT_MS: z.coerce.number().int().positive().default(60000),
+    DB_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
+    DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
+    RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
+    RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
+    AUTH_RATE_LIMIT_MAX: optionalPositiveInt,
+    REDIS_URL: optionalNonEmptyUrl,
+    METRICS_TOKEN: optionalSecret('METRICS_TOKEN'),
     CINEMAS_API_BASE_URL: optionalNonEmptyUrl,
-    PAYMENT_SIMULATION_ENABLED: z.enum(['true', 'false']).default('false'),
-    PAYMENT_CALLBACK_ENABLED: z.enum(['true', 'false']).default('false'),
     PAYMENT_API_BASE_URL: optionalNonEmptyUrl,
-    PAYMENT_SERVICE_SECRET: z
-      .string()
-      .trim()
-      .min(32, 'PAYMENT_SERVICE_SECRET phải có ít nhất 32 ký tự.')
-      .optional()
-      .or(z.literal(''))
-      .transform((v) => (v ? v : undefined)),
+    PAYMENT_SIMULATION_ENABLED: optionalBooleanFlag,
+    PAYMENT_CALLBACK_ENABLED: optionalBooleanFlag,
+    PAYMENT_SERVICE_SECRET: optionalSecret('PAYMENT_SERVICE_SECRET'),
+    NOTIFICATION_API_BASE_URL: optionalNonEmptyUrl,
+    NOTIFICATION_SERVICE_SECRET: optionalSecret('NOTIFICATION_SERVICE_SECRET'),
     PAYMENT_REQUEST_TIMEOUT_MS: z.coerce
       .number()
       .int()
@@ -42,14 +72,16 @@ const rawEnv = z
     PAYMENT_CALLBACK_SECRET: z
       .string()
       .min(16)
-      .default('local_dev_payment_callback_secret_only'),
+      .default(DEV_FALLBACK_PAYMENT_CALLBACK_SECRET),
     JWT_ACCESS_SECRET: z.string().min(32).optional(),
     JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
     REFRESH_TOKEN_TTL_SECONDS: z.coerce
       .number()
       .int()
       .positive()
-      .default(604800),
+      .default(7 * 24 * 60 * 60),
+    EMAIL_VERIFICATION_REQUIRED: optionalBooleanFlag,
+    APP_PUBLIC_URL: z.string().url().default('http://localhost:5173'),
     EMAIL_VERIFY_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
     PASSWORD_RESET_TTL_SECONDS: z.coerce
       .number()
@@ -57,8 +89,8 @@ const rawEnv = z
       .positive()
       .default(1800),
     APP_BASE_URL: z.string().url().default('http://localhost:5173'),
-    NOTIFICATION_API_URL: z.string().url().optional(),
-    NOTIFICATION_SERVICE_TOKEN: z.string().min(16).optional(),
+    NOTIFICATION_API_URL: optionalNonEmptyUrl,
+    NOTIFICATION_SERVICE_TOKEN: optionalSecret('NOTIFICATION_SERVICE_TOKEN'),
     GOOGLE_CLIENT_ID: z
       .string()
       .trim()
@@ -72,18 +104,51 @@ const rawEnv = z
     GOOGLE_REDIRECT_URI: optionalNonEmptyUrl,
   })
   .superRefine((val, ctx) => {
-    if (val.NODE_ENV === 'production' && !val.JWT_ACCESS_SECRET) {
+    if (val.DB_POOL_MAX < val.DB_POOL_MIN) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['JWT_ACCESS_SECRET'],
-        message:
-          'JWT_ACCESS_SECRET (tối thiểu 32 ký tự) là bắt buộc trong môi trường production',
+        path: ['DB_POOL_MAX'],
+        message: 'DB_POOL_MAX phải lớn hơn hoặc bằng DB_POOL_MIN',
       });
     }
+    if (val.NODE_ENV !== 'production') return;
+    const requireStrong = (
+      path: string,
+      value: string | undefined,
+      forbidden: string[] = [],
+    ) => {
+      if (!value || value.length < 32 || forbidden.includes(value)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [path],
+          message: `${path} (tối thiểu 32 ký tự, không dùng giá trị mặc định) là bắt buộc trong môi trường production`,
+        });
+      }
+    };
+    requireStrong('JWT_ACCESS_SECRET', val.JWT_ACCESS_SECRET, [
+      DEV_FALLBACK_JWT_SECRET,
+    ]);
+    requireStrong('PAYMENT_SERVICE_SECRET', val.PAYMENT_SERVICE_SECRET);
+    requireStrong(
+      'NOTIFICATION_SERVICE_SECRET',
+      val.NOTIFICATION_SERVICE_SECRET,
+    );
+    requireStrong('PAYMENT_CALLBACK_SECRET', val.PAYMENT_CALLBACK_SECRET, [
+      DEV_FALLBACK_PAYMENT_CALLBACK_SECRET,
+    ]);
   })
-  .parse(process.env);
+  .transform((val) => ({
+    ...val,
+    ENABLE_API_DOCS:
+      val.ENABLE_API_DOCS === undefined
+        ? val.NODE_ENV !== 'production'
+        : val.ENABLE_API_DOCS === 'true',
+    JWT_ACCESS_SECRET: val.JWT_ACCESS_SECRET ?? DEV_FALLBACK_JWT_SECRET,
+    EMAIL_VERIFICATION_REQUIRED: val.EMAIL_VERIFICATION_REQUIRED === 'true',
+  }));
 
-export const env = {
-  ...rawEnv,
-  JWT_ACCESS_SECRET: rawEnv.JWT_ACCESS_SECRET ?? DEV_FALLBACK_JWT_SECRET,
-};
+export function parseEnv(source: NodeJS.ProcessEnv) {
+  return envSchema.parse(source);
+}
+
+export const env = parseEnv(process.env);

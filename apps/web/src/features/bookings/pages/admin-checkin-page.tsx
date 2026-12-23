@@ -20,11 +20,11 @@ import { Select } from '@/components/ui/select';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast-context';
 import { cn } from '@/lib/utils';
-import { DEMO_SHOWTIME_OPTIONS } from '@/mocks/bookings';
 import {
   checkTicketPreview,
   confirmCheckInPreview,
   fetchShowtimeAudience,
+  loadPreviewShowtimeOptions,
 } from '../bookings-api';
 import type { TicketValidationResult } from '../bookings-logic';
 
@@ -79,6 +79,12 @@ export default function AdminCheckInPage() {
     queryKey: ['admin-showtime-audience', activeShowtimeId],
     queryFn: () => fetchShowtimeAudience(activeShowtimeId),
   });
+  const showtimeOptionsQuery = useQuery({
+    queryKey: ['preview-showtime-options'],
+    queryFn: loadPreviewShowtimeOptions,
+    staleTime: Infinity,
+  });
+  const showtimeOptions = showtimeOptionsQuery.data ?? [];
 
   const handleCheckTicket = async (codeOverride?: string) => {
     const code = codeOverride ?? ticketCodeInput;
@@ -179,8 +185,8 @@ export default function AdminCheckInPage() {
   const pendingCount = audienceList.length - checkedInCount;
 
   const activeShowtimeMeta =
-    DEMO_SHOWTIME_OPTIONS.find((s) => s.showtimeId === activeShowtimeId) ??
-    DEMO_SHOWTIME_OPTIONS[0];
+    showtimeOptions.find((s) => s.showtimeId === activeShowtimeId) ??
+    showtimeOptions[0];
 
   return (
     <div className="grid min-w-0 gap-6">
@@ -220,17 +226,20 @@ export default function AdminCheckInPage() {
                   setConfirmBanner(null);
                 }}
               >
-                <option value="demo-showtime-01">
-                  Đào, Phở và Piano · Phòng 03 · 20/12/2026 19:30
-                </option>
-                <option value="demo-showtime-02">
-                  Đào, Phở và Piano · Phòng 02 · 20/12/2026 21:45
-                </option>
+                {showtimeOptions
+                  .filter(
+                    (option) => option.showtimeId !== 'demo-showtime-closed',
+                  )
+                  .map((option) => (
+                    <option key={option.showtimeId} value={option.showtimeId}>
+                      {option.label} · {option.roomName} · {option.timeLabel}
+                    </option>
+                  ))}
               </Select>
             )}
           </Field>
           <p className="text-sm text-muted-foreground">
-            {activeShowtimeMeta.label} · {activeShowtimeMeta.roomName}
+            {activeShowtimeMeta?.label} · {activeShowtimeMeta?.roomName}
           </p>
         </div>
 

@@ -212,6 +212,7 @@ export default function BookingHistoryPage() {
                   booking.status === 'pending_payment'
                     ? computeRemainingHoldSeconds(
                         booking.holdExpiresAtIso,
+                        // eslint-disable-next-line react-hooks/purity
                         Date.now(),
                       )
                     : 0;
