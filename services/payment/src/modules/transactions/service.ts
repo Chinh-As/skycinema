@@ -314,35 +314,24 @@ export function createPaymentService(options: {
           reason: stableRefund.reason,
           confirmedAtIso: completedAt.toISOString(),
         };
-        await trx('payment_webhook_events')
-          .insert({
-            id: webhookEventId,
-            payment_id: payment.id,
-            refund_id: stableRefund.id,
-            event_type: 'payment.refunded',
-            payload: webhookPayload,
-            raw_body: JSON.stringify(webhookPayload),
-            delivery_status: 'pending',
-            attempt_count: 0,
-            max_attempts: maxWebhookAttempts,
-            next_attempt_at: completedAt,
-            request_id:
-              params.requestId && /^[0-9a-f-]{36}$/i.test(params.requestId)
-                ? params.requestId
-                : randomUUID(),
-            created_at: completedAt,
-            updated_at: completedAt,
-          })
-          .onConflict(['payment_id', 'event_type'])
-          .merge({
-            payload: webhookPayload,
-            raw_body: JSON.stringify(webhookPayload),
-            delivery_status: 'pending',
-            attempt_count: 0,
-            next_attempt_at: completedAt,
-            delivered_at: null,
-            updated_at: completedAt,
-          });
+        await trx('payment_webhook_events').insert({
+          id: webhookEventId,
+          payment_id: payment.id,
+          refund_id: stableRefund.id,
+          event_type: 'payment.refunded',
+          payload: webhookPayload,
+          raw_body: JSON.stringify(webhookPayload),
+          delivery_status: 'pending',
+          attempt_count: 0,
+          max_attempts: maxWebhookAttempts,
+          next_attempt_at: completedAt,
+          request_id:
+            params.requestId && /^[0-9a-f-]{36}$/i.test(params.requestId)
+              ? params.requestId
+              : randomUUID(),
+          created_at: completedAt,
+          updated_at: completedAt,
+        });
         return {
           status: result.status,
           failureCode: result.failureCode ?? null,
