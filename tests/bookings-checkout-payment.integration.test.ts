@@ -391,6 +391,70 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
     expect(notConfigured.status).toBe(503);
   });
 
+  it('US3: returns existing succeeded payment transaction without creating a duplicate charge when callback is still in flight', async () => {
+    const { guestCookie, booking } = await createGuestBookingViaApi(app, [
+      'seat-B3',
+    ]);
+
+    const createTx1 = await request(app)
+      .post(`/api/v1/bookings/${booking.id}/payments`)
+      .set('Cookie', guestCookie);
+    expect(createTx1.status).toBe(201);
+    const tx1 = paymentTransactionResponseSchema.parse(createTx1.body).data;
+    expect(paymentClient.createdRequests).toHaveLength(1);
+
+    // Payment marks transaction succeeded while callback to Core has not arrived yet
+    paymentClient.transactions.get(tx1.paymentTransactionId)!.status =
+      'succeeded';
+
+    const replayTx = await request(app)
+      .post(`/api/v1/bookings/${booking.id}/payments`)
+      .set('Cookie', guestCookie);
+    expect(replayTx.status).toBe(200);
+    const replayed = paymentTransactionResponseSchema.parse(replayTx.body).data;
+    expect(replayed.paymentTransactionId).toBe(tx1.paymentTransactionId);
+    expect(replayed.status).toBe('succeeded');
+    expect(paymentClient.createdRequests).toHaveLength(1);
+  });
+
+  it('US3: assigns distinct idempotency keys across consecutive failed retries before callbacks arrive', async () => {
+    const { guestCookie, booking } = await createGuestBookingViaApi(app, [
+      'seat-B4',
+    ]);
+
+    const createTx1 = await request(app)
+      .post(`/api/v1/bookings/${booking.id}/payments`)
+      .set('Cookie', guestCookie);
+    expect(createTx1.status).toBe(201);
+    const tx1 = paymentTransactionResponseSchema.parse(createTx1.body).data;
+    expect(paymentClient.createdRequests[0]?.idempotencyKey).toBe(
+      `tx-init:${booking.bookingCode}`,
+    );
+
+    // First failure without callback (failedEvents === 0)
+    paymentClient.transactions.get(tx1.paymentTransactionId)!.status = 'failed';
+    const retryTx2 = await request(app)
+      .post(`/api/v1/bookings/${booking.id}/payments`)
+      .set('Cookie', guestCookie);
+    expect(retryTx2.status).toBe(201);
+    const tx2 = paymentTransactionResponseSchema.parse(retryTx2.body).data;
+    expect(tx2.paymentTransactionId).not.toBe(tx1.paymentTransactionId);
+    const key2 = paymentClient.createdRequests[1]?.idempotencyKey;
+    expect(key2).toMatch(new RegExp(`^tx-init:${booking.bookingCode}:`));
+
+    // Second failure without callback (failedEvents still === 0)
+    paymentClient.transactions.get(tx2.paymentTransactionId)!.status = 'failed';
+    const retryTx3 = await request(app)
+      .post(`/api/v1/bookings/${booking.id}/payments`)
+      .set('Cookie', guestCookie);
+    expect(retryTx3.status).toBe(201);
+    const tx3 = paymentTransactionResponseSchema.parse(retryTx3.body).data;
+    expect(tx3.paymentTransactionId).not.toBe(tx2.paymentTransactionId);
+    const key3 = paymentClient.createdRequests[2]?.idempotencyKey;
+    expect(key3).toMatch(new RegExp(`^tx-init:${booking.bookingCode}:`));
+    expect(key3).not.toBe(key2);
+  });
+
   it('US3: verifies HMAC callback, rejects invalid/stale signatures (401), enforces idempotency, issues 1 ticket (Q4), and flags late/mismatched payments', async () => {
     const { guestCookie, booking } = await createGuestBookingViaApi(app, [
       'seat-B2',

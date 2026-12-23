@@ -181,6 +181,31 @@ export async function createBookingFromHold(
   input: CreateBookingFromHoldInput,
 ): Promise<BookingDetailRecord> {
   return db.transaction(async (trx) => {
+    // Plain reads (no row locks) to determine seat advisory lock keys in the
+    // exact same sorted order used by createOrReplaceHoldAtomic (deadlock-free).
+    const holdMeta = await trx('seat_holds')
+      .where('id', input.holdId)
+      .first<{ showtime_id: string }>('showtime_id');
+    if (holdMeta) {
+      const seatRows = await trx('seat_hold_items')
+        .where('hold_id', input.holdId)
+        .andWhere('is_active', true)
+        .select<{ seat_id: string }[]>('seat_id');
+      const seatLockKeys = Array.from(
+        new Set(
+          seatRows.map(
+            (row) =>
+              `${String(holdMeta.showtime_id)}:seat:${String(row.seat_id)}`,
+          ),
+        ),
+      ).sort();
+      for (const key of seatLockKeys) {
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [
+          key,
+        ]);
+      }
+    }
+
     await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [
       `hold:${input.holdId}`,
     ]);
