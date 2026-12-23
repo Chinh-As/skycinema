@@ -1,27 +1,8 @@
 import { formatWeekday, fromDateKey, toDateKey } from '../../lib/format';
 import { normalizeSearchText } from '../../lib/text';
+import type { AssistantIntent, AssistantKind } from '@skycinema/contracts';
 import type { TimeSlot } from '../movies/movie-filters';
 import type { Cinema, ShowtimeFormat } from '../movies/types';
-
-export type QuestionKind =
-  | 'personal'
-  | 'action'
-  | 'greeting'
-  | 'price'
-  | 'coming-soon'
-  | 'schedule'
-  | 'movie'
-  | 'now-showing'
-  | 'unknown';
-
-export type ParsedQuestion = {
-  kind: QuestionKind;
-  movieId: string | null;
-  cinemaId: string | null;
-  date: string | null;
-  timeSlot: TimeSlot | null;
-  format: ShowtimeFormat | null;
-};
 
 export type QuestionContext = {
   today: string;
@@ -30,6 +11,11 @@ export type QuestionContext = {
 };
 
 const DAY_MS = 86_400_000;
+const SCHEDULE_KINDS = new Set<AssistantKind>([
+  'now-showing',
+  'schedule',
+  'price',
+]);
 
 const PERSONAL =
   /\b(ve cua toi|ve da mua|lich su (dat|mua|giao dich)|tai khoan|mat khau|email|so dien thoai|thong tin ca nhan|don hang)\b/;
@@ -42,6 +28,8 @@ const COMING_SOON =
   /\b(sap chieu|sap ra|sap co|sap khoi chieu|sap toi|phim moi)\b/;
 const SCHEDULE =
   /\b(lich chieu|suat|gio chieu|may gio|luc nao|khi nao|bao gio|chieu luc|con ve|con cho|rap nao)\b/;
+const CINEMAS =
+  /\b(rap nao|nhung rap|cac rap|may rap|bao nhieu rap|danh sach rap)\b/;
 const NOW_SHOWING = /\b(dang chieu|phim gi|phim nao|co phim|xem gi|phim hay)\b/;
 
 const WEEKDAYS: [RegExp, string][] = [
@@ -112,8 +100,14 @@ function findDate(lower: string, plain: string, today: string) {
   const withMarks = hasMarks(lower);
   const explicit = plain.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/);
   if (explicit) {
-    const year = Number(explicit[3] ?? today.slice(0, 4));
-    return toValidDateKey(year, Number(explicit[2]), Number(explicit[1]));
+    const day = Number(explicit[1]);
+    const month = Number(explicit[2]);
+    if (explicit[3]) return toValidDateKey(Number(explicit[3]), month, day);
+    const year = Number(today.slice(0, 4));
+    const thisYear = toValidDateKey(year, month, day);
+    return thisYear && thisYear < today
+      ? toValidDateKey(year + 1, month, day)
+      : thisYear;
   }
   const dayOnly = plain.match(/\bngay (\d{1,2})\b/);
   if (dayOnly) {
@@ -151,8 +145,8 @@ function findTimeSlot(lower: string, plain: string): TimeSlot | null {
 
 function kindOf(
   plain: string,
-  entities: Omit<ParsedQuestion, 'kind'>,
-): QuestionKind {
+  entities: Omit<AssistantIntent, 'kind'>,
+): AssistantKind {
   const hasWhen = Boolean(
     entities.date || entities.timeSlot || entities.cinemaId,
   );
@@ -160,6 +154,14 @@ function kindOf(
   if (ACTION.test(plain)) return 'action';
   if (!entities.movieId && GREETING.test(plain.trim())) return 'greeting';
   if (PRICE.test(plain)) return 'price';
+  if (
+    !hasWhen &&
+    !entities.movieId &&
+    !entities.format &&
+    CINEMAS.test(plain)
+  ) {
+    return 'cinemas';
+  }
   if (hasWhen || entities.format || SCHEDULE.test(plain)) return 'schedule';
   if (entities.movieId) return 'movie';
   if (COMING_SOON.test(plain)) return 'coming-soon';
@@ -167,10 +169,29 @@ function kindOf(
   return 'unknown';
 }
 
+export function completeIntent(
+  intent: AssistantIntent,
+  parsed: AssistantIntent,
+): AssistantIntent {
+  if (!SCHEDULE_KINDS.has(intent.kind)) return intent;
+  const conditions = {
+    cinemaId: intent.cinemaId ?? parsed.cinemaId,
+    date: intent.date ?? parsed.date,
+    timeSlot: intent.timeSlot ?? parsed.timeSlot,
+    format: intent.format ?? parsed.format,
+  };
+  const narrowed = Object.values(conditions).some(Boolean);
+  return {
+    ...intent,
+    ...conditions,
+    kind: intent.kind === 'now-showing' && narrowed ? 'schedule' : intent.kind,
+  };
+}
+
 export function parseQuestion(
   question: string,
   context: QuestionContext,
-): ParsedQuestion {
+): AssistantIntent {
   let lower = question.normalize('NFC').toLowerCase().replace(/\s+/g, ' ');
   let plain = cleanPlain(question);
 
@@ -186,7 +207,7 @@ export function parseQuestion(
   const cinema = context.cinemas.find((item) =>
     cinemaAliases(item).some((alias) => plain.includes(` ${alias} `)),
   );
-  const format = plain.match(/\b(imax|3d|2d)\b/)?.[1].toUpperCase() as
+  const format = plain.match(/\b(imax|3d|2d)\b/)?.[1]?.toUpperCase() as
     ShowtimeFormat | undefined;
 
   const entities = {
@@ -195,6 +216,7 @@ export function parseQuestion(
     date: findDate(lower, plain, context.today),
     timeSlot: findTimeSlot(lower, plain),
     format: format ?? null,
+    movieIds: [],
   };
   return { kind: kindOf(plain, entities), ...entities };
 }

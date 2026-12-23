@@ -1,3 +1,4 @@
+import { ASSISTANT_HISTORY_MAX } from '@skycinema/contracts';
 import { useMutation } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { demoResponse } from '../../lib/demo-response';
@@ -12,9 +13,14 @@ import {
 export const ASSISTANT_DEMO_STATES = ['loading', 'error'] as const;
 export type AssistantDemoState = (typeof ASSISTANT_DEMO_STATES)[number];
 
-type AskVariables = { question: string; signal: AbortSignal };
+type AskVariables = {
+  question: string;
+  history: string[];
+  signal: AbortSignal;
+};
 
 const EMPTY_ANSWER: AssistantAnswer = {
+  source: null,
   segments: [],
   movies: [],
   links: [],
@@ -28,10 +34,10 @@ export function useAssistantChat(demoState: AssistantDemoState | null) {
 
   const mutation = useMutation({
     mutationKey: ['assistant', 'ask'],
-    mutationFn: async ({ question, signal }: AskVariables) => {
+    mutationFn: async ({ question, history, signal }: AskVariables) => {
       if (demoState) return demoResponse(demoState, EMPTY_ANSWER);
       const { assistantApi } = await import('./assistant-api');
-      return assistantApi.ask(question, { signal });
+      return assistantApi.ask(question, { history, signal });
     },
   });
 
@@ -41,12 +47,12 @@ export function useAssistantChat(demoState: AssistantDemoState | null) {
     setEntries((previous) => [...previous, { ...message, id }]);
   };
 
-  const run = (question: string) => {
+  const run = (question: string, history: string[]) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     mutation.mutate(
-      { question, signal: controller.signal },
+      { question, history, signal: controller.signal },
       {
         onSuccess: (answer) => {
           if (controllerRef.current !== controller) return;
@@ -60,14 +66,17 @@ export function useAssistantChat(demoState: AssistantDemoState | null) {
   const send = (input: string) => {
     const question = input.trim().slice(0, QUESTION_MAX_LENGTH);
     if (!question || mutation.isPending) return false;
+    const history = entries
+      .flatMap((entry) => (entry.role === 'user' ? [entry.text] : []))
+      .slice(-ASSISTANT_HISTORY_MAX);
     push({ role: 'user', text: question });
-    run(question);
+    run(question, history);
     return true;
   };
 
   const retry = () => {
-    const question = mutation.variables?.question;
-    if (question && mutation.isError) run(question);
+    if (!mutation.variables || !mutation.isError) return;
+    run(mutation.variables.question, mutation.variables.history);
   };
 
   const cancel = () => {

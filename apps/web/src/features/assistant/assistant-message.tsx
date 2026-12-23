@@ -3,7 +3,13 @@ import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { formatDuration } from '../../lib/format';
 import { Poster } from '../movies/components/poster';
-import type { AssistantAnswer } from './types';
+import type { AnswerSource, AssistantAnswer } from './types';
+
+const SOURCE_LABELS: Record<NonNullable<AnswerSource>, string> = {
+  ai: 'AI tra cứu từ dữ liệu SkyCinema',
+  keywords:
+    'AI đang gián đoạn, Mây trả lời theo từ khóa nên có thể chưa đúng phim bạn hỏi',
+};
 
 type ChipListProps = {
   label: string;
@@ -42,7 +48,11 @@ export function AssistantReply({
 }: AssistantReplyProps) {
   return (
     <div className="grid gap-3">
-      <p className="text-xs text-muted-foreground">Câu trả lời minh họa</p>
+      {answer.source && (
+        <p className="text-xs text-muted-foreground">
+          {SOURCE_LABELS[answer.source]}
+        </p>
+      )}
       <p className="text-[15px] leading-6 text-foreground">
         {answer.segments.map((segment, index) =>
           segment.strong ? (

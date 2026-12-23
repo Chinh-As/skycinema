@@ -128,7 +128,8 @@ export function AssistantPanel({
             id={noteId}
             className="border-b border-border pb-3 text-sm leading-6 text-muted-foreground"
           >
-            Trợ lý chỉ tra cứu thông tin, không đặt vé thay bạn.
+            Mây dùng AI của Google để hiểu câu hỏi, chỉ tra cứu và không đặt vé
+            thay bạn. Đừng nhập thông tin cá nhân.
           </p>
           <div className="py-4">
             <QuestionChips
