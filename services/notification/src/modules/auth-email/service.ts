@@ -103,6 +103,7 @@ export function createAuthEmailService(options: {
             ),
             payload_key_version: 1,
             payload_expires_at: new Date(started.getTime() + 15 * 60000),
+            dispatch_mode: 'sync',
             status: 'sending',
             attempt_count: 1,
             max_attempts: 1,
