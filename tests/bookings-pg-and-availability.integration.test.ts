@@ -213,6 +213,15 @@ describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
     }
     const userId = randomUUID();
     insertedUserIds.push(userId);
+    await pgDb('roles')
+      .insert({
+        code: 'customer',
+        name: 'Khách hàng',
+        description:
+          'Đặt vé trực tuyến, xem lịch sử đặt chỗ và quản lý hồ sơ cá nhân',
+      })
+      .onConflict('code')
+      .ignore();
     await pgDb('users').insert({
       id: userId,
       email: `pg-member-${userId}@skycinema.vn`,
