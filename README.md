@@ -129,7 +129,7 @@ suất chiếu, đặt chỗ, vé và báo cáo.
 
 - [x] Google Login (OAuth 2.0 + PKCE + liên kết/hủy liên kết), sau đó dùng phiên JWT/refresh token của hệ thống.
 - [x] WebSocket (`/api/v1/showtimes/:showtimeId/seats/stream`) cập nhật giữ/giải phóng/bán ghế theo từng suất.
-- [ ] Trợ lý LLM tra cứu dữ liệu công khai và hướng dẫn (đã có widget tra cứu công khai phía client trong `CustomerLayout`; chưa nối LLM phía server).
+- [x] Trợ lý LLM tra cứu dữ liệu công khai và hướng dẫn; không tự đặt/hủy/thanh toán hoặc đọc dữ liệu riêng của khách.
 
 ### Chính sách nhóm đã thống nhất
 

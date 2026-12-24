@@ -52,6 +52,9 @@ import {
   createAdminMoviesRouter,
   createMoviesRouter,
 } from './modules/movies/movies.router';
+import type { AssistantModel } from './modules/assistant/assistant.model';
+import { createAssistantRouter } from './modules/assistant/assistant.router';
+import { createGeminiModel } from './modules/assistant/gemini-model';
 
 export interface CreateAppOptions {
   database?: Knex;
@@ -64,9 +67,16 @@ export interface CreateAppOptions {
   paymentServiceClient?: PaymentServiceClient;
   paymentCallbackSecret?: string;
   lookupRateLimitMax?: number;
+  assistantModel?: AssistantModel | null;
   seatEventBus?: import('./modules/bookings/seat-stream').SeatEventBus;
   onRedisError?: (err: unknown) => void;
   enableRedisRateLimit?: boolean;
+}
+
+function createDefaultAssistantModel() {
+  return env.GEMINI_API_KEY
+    ? createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL })
+    : null;
 }
 
 export function createAppWithLifecycle({
@@ -80,6 +90,7 @@ export function createAppWithLifecycle({
   paymentServiceClient,
   paymentCallbackSecret,
   lookupRateLimitMax,
+  assistantModel = createDefaultAssistantModel(),
   seatEventBus,
   onRedisError,
   enableRedisRateLimit = true,
@@ -170,6 +181,7 @@ export function createAppWithLifecycle({
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use('/api/v1', createMoviesRouter(database));
   app.use('/api/v1/admin', createAdminMoviesRouter(database, resolvedAuthRepo));
+  app.use('/api/v1/assistant', createAssistantRouter(database, assistantModel));
   app.use('/api/v1', createSchedulingRouter(database));
 
   const resolvedBookingsRepository =

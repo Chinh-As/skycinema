@@ -36,6 +36,8 @@ services:
       NOTIFICATION_API_BASE_URL: ${NOTIFICATION_API_BASE_URL:-http://notification:3003}
       NOTIFICATION_SERVICE_SECRET: ${NOTIFICATION_SERVICE_SECRET:-local-notification-service-secret-change-me}
       PAYMENT_API_BASE_URL: ${PAYMENT_API_BASE_URL:-http://payment:3002}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET:-local-payment-service-secret-change-me}
       PAYMENT_CALLBACK_SECRET: ${PAYMENT_CALLBACK_SECRET:-local-payment-callback-secret-change-me}
       ENABLE_API_DOCS: '${ENABLE_API_DOCS:-true}'

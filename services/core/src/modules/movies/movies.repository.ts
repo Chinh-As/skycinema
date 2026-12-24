@@ -101,6 +101,12 @@ function unpricedSeats(db: Knex) {
     ]);
 }
 
+function availableSeats(db: Knex) {
+  return db('seats as seat')
+    .select(db.raw('1'))
+    .whereRaw('seat.room_id = s.room_id AND seat.is_available');
+}
+
 function whereShowing(
   db: Knex,
   query: Knex.QueryBuilder,
@@ -122,6 +128,7 @@ function whereShowing(
     .whereRaw("s.starts_at > now() + ? * interval '1 millisecond'", [
       ONLINE_SALES_CUTOFF_MS,
     ])
+    .whereExists(availableSeats(db))
     .whereNotExists(unpricedSeats(db));
   if (cinemaId) showtimes.andWhere('r.cinema_id', cinemaId);
   if (date) showtimes.andWhereRaw(`${local}::date = ?::date`, [date]);

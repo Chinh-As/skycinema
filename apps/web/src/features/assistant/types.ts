@@ -1,3 +1,4 @@
+export { ASSISTANT_QUESTION_MAX as QUESTION_MAX_LENGTH } from '@skycinema/contracts';
 import type { AgeRating } from '../../components/ui/age-rating-badge';
 
 export type AnswerSegment = { text: string; strong?: boolean };
@@ -14,7 +15,10 @@ export type AnswerMovie = {
 
 export type AnswerLink = { label: string; to: string };
 
+export type AnswerSource = 'ai' | 'keywords' | null;
+
 export type AssistantAnswer = {
+  source: AnswerSource;
   segments: AnswerSegment[];
   movies: AnswerMovie[];
   links: AnswerLink[];
@@ -30,10 +34,8 @@ export type ChatEntry = ChatMessage & { id: number };
 
 export type ChatStatus = 'idle' | 'pending' | 'error';
 
-export const QUESTION_MAX_LENGTH = 200;
-
 export const STARTER_QUESTIONS = [
   'Phim nào đang chiếu?',
   'Lịch chiếu tối nay',
-  'Chiều nay ở Quận 1 có phim gì?',
+  'Có những rạp nào?',
 ] as const;

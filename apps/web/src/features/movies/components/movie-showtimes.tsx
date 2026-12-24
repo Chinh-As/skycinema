@@ -8,7 +8,11 @@ import {
   useShowtimes,
 } from '../hooks/use-showtimes';
 import { SHOWTIME_FORMATS } from '../movie-filters';
-import { resolveDate, type ShowtimeFilters } from '../showtime-filters';
+import {
+  firstShowtimeDate,
+  resolveDate,
+  type ShowtimeFilters,
+} from '../showtime-filters';
 import type { MovieDetail, Showtime } from '../types';
 import { DateStrip } from './date-strip';
 import { ShowtimeFilterBar } from './showtime-filter-bar';
@@ -25,15 +29,11 @@ export function MovieShowtimes({
   filters,
   onChange,
 }: MovieShowtimesProps) {
-  const nowShowing = movie.releaseState === 'now-showing';
   const dates = useShowtimeDates();
   const cinemas = useCinemas();
-  const showtimes = useShowtimes(
-    { movieId: movie.id },
-    { enabled: nowShowing },
-  );
+  const showtimes = useShowtimes({ movieId: movie.id });
 
-  if (!nowShowing) {
+  if (movie.releaseState === 'coming-soon' && showtimes.data?.length === 0) {
     return (
       <div className="flex items-start gap-3 rounded-panel bg-accent px-5 py-6 md:px-8">
         <CalendarClock
@@ -88,7 +88,7 @@ export function MovieShowtimes({
   }
 
   const all = showtimes.data;
-  const date = resolveDate(filters.date, dates.data);
+  const date = resolveDate(filters.date ?? firstShowtimeDate(all), dates.data);
   const formats = SHOWTIME_FORMATS.filter((format) =>
     all.some((showtime) => showtime.format === format),
   );

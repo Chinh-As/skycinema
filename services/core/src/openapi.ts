@@ -15,6 +15,7 @@ import {
   refundCallbackAckSchema,
   refundCallbackPayloadSchema,
 } from '@skycinema/contracts';
+import { registerAssistantOpenApi } from './modules/assistant/assistant.openapi';
 import { registerAuthOpenApi } from './modules/auth/openapi';
 import { registerBookingsOpenApi } from './modules/bookings/bookings.openapi';
 import { registerCinemasOpenApi } from './modules/cinemas/cinemas.openapi';
@@ -143,6 +144,7 @@ registry.registerPath({
 registerAuthOpenApi(registry);
 registerCinemasOpenApi(registry);
 registerMoviesOpenApi(registry);
+registerAssistantOpenApi(registry);
 registerReportsOpenApi(registry);
 registerBookingsOpenApi(registry);
 

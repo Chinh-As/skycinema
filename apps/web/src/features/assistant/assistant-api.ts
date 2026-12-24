@@ -1,30 +1,32 @@
 import {
+  assistantIntentResponseSchema,
+  type AssistantIntent,
+} from '@skycinema/contracts';
+import { apiRequest } from '../../lib/api';
+import {
   formatDate,
   formatDayMonth,
   formatDuration,
   formatPrice,
   formatTime,
   fromDateKey,
+  toDateKey,
 } from '../../lib/format';
-function todayInVietnam(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(new Date());
-}
 import { moviesApi } from '../movies/api/movies-api';
 import { showtimesApi } from '../movies/api/showtimes-api';
 import { SHOWTIME_FORMATS, type TimeSlot } from '../movies/movie-filters';
-import { applyShowtimeChanges } from '../movies/showtime-filters';
+import { applyShowtimeChanges, isBookable } from '../movies/showtime-filters';
 import type { Cinema, MovieListItem, ShowtimeWithMovie } from '../movies/types';
-import { parseQuestion, type ParsedQuestion } from './assistant-intent';
+import { completeIntent, parseQuestion } from './assistant-intent';
 import {
   STARTER_QUESTIONS,
   type AnswerMovie,
   type AnswerSegment,
+  type AnswerSource,
   type AssistantAnswer,
 } from './types';
 
-const THINKING_MS = 650;
+const LOCAL_KINDS = new Set(['greeting', 'action', 'personal']);
 const MAX_CARDS = 3;
 const MAX_TIMES_PER_CARD = 3;
 
@@ -42,7 +44,7 @@ type Catalog = {
 };
 
 type ShowtimeScope = Pick<
-  ParsedQuestion,
+  AssistantIntent,
   'cinemaId' | 'date' | 'timeSlot' | 'format'
 >;
 
@@ -54,9 +56,16 @@ const strong = (value: string): AnswerSegment => ({
 
 function reply(
   segments: AnswerSegment[],
-  extra: Partial<Omit<AssistantAnswer, 'segments'>> = {},
+  extra: Partial<Omit<AssistantAnswer, 'segments' | 'source'>> = {},
 ): AssistantAnswer {
-  return { segments, movies: [], links: [], suggestions: [], ...extra };
+  return {
+    source: null,
+    segments,
+    movies: [],
+    links: [],
+    suggestions: [],
+    ...extra,
+  };
 }
 
 function joinStrong(values: string[]) {
@@ -158,16 +167,86 @@ function groupByMovie(showtimes: ShowtimeWithMovie[], catalog: Catalog) {
   return [...groups.values()].sort(
     (a, b) =>
       byFeatured(a.movie, b.movie) ||
-      a.showtimes[0]!.startsAt.localeCompare(b.showtimes[0]!.startsAt),
+      (a.showtimes[0]?.startsAt ?? '').localeCompare(
+        b.showtimes[0]?.startsAt ?? '',
+      ),
   );
 }
 
-async function scheduleAnswer(question: ParsedQuestion, catalog: Catalog) {
-  const movie = catalog.movies.find((item) => item.id === question.movieId);
-  if (movie?.releaseState === 'coming-soon') return comingSoonMovie(movie);
+async function nearestShowtime(scope: ShowtimeScope, movieId?: string) {
+  const showtimes = await showtimesApi.list({
+    movieId,
+    cinemaId: scope.cinemaId,
+    format: scope.format,
+  });
+  return showtimes.find(isBookable);
+}
 
-  const firstDate = catalog.dates[0] ?? '';
-  const lastDate = catalog.dates[catalog.dates.length - 1] ?? firstDate;
+async function noShowtimesAnswer(
+  scope: ShowtimeScope & { date: string },
+  catalog: Catalog,
+  movie?: MovieListItem,
+) {
+  const nearest = await nearestShowtime(scope, movie?.id);
+  if (!nearest && movie?.releaseState === 'coming-soon') {
+    return comingSoonMovie(movie);
+  }
+  const when = describeScope(scope, catalog);
+  const intro = movie
+    ? [strong(movie.title), text(` không còn suất vào ${when}.`)]
+    : [text(`Không còn suất nào vào ${when}.`)];
+  if (!nearest) {
+    return reply([...intro, text(' Bạn thử rạp hoặc định dạng khác nhé.')], {
+      links: [{ label: 'Xem lịch chiếu', to: '/showtimes' }],
+      suggestions: ['Phim nào đang chiếu?'],
+    });
+  }
+  const date = toDateKey(nearest.startsAt);
+  const nearestMovie = catalog.movies.find(
+    (item) => item.id === nearest.movieId,
+  );
+  const nearestScope = { ...scope, date, timeSlot: null };
+  return reply(
+    [
+      ...intro,
+      text(' Suất gần nhất: '),
+      ...(movie ? [] : [strong(nearest.movie.title), text(' lúc ')]),
+      strong(
+        `${formatTime(nearest.startsAt)} ngày ${formatDayMonth(fromDateKey(date))}`,
+      ),
+      text(` tại ${cinemaName(catalog, nearest.cinemaId)}.`),
+    ],
+    {
+      movies: nearestMovie
+        ? [
+            card(
+              nearestMovie,
+              `${formatTime(nearest.startsAt)} ${formatDayMonth(fromDateKey(date))}`,
+              movieShowtimesPath(nearestMovie.id, nearestScope),
+            ),
+          ]
+        : [],
+      links: [
+        {
+          label: `Lịch chiếu ngày ${formatDayMonth(fromDateKey(date))}`,
+          to: showtimesPath(nearestScope),
+        },
+      ],
+    },
+  );
+}
+
+async function scheduleAnswer(question: AssistantIntent, catalog: Catalog) {
+  const movie = catalog.movies.find((item) => item.id === question.movieId);
+  const firstDate = catalog.dates[0];
+  const lastDate = catalog.dates.at(-1);
+  if (!firstDate || !lastDate) {
+    return movie?.releaseState === 'coming-soon'
+      ? comingSoonMovie(movie)
+      : reply([text('Hiện chưa có suất chiếu nào đang mở bán.')], {
+          links: [{ label: 'Xem phim đang chiếu', to: '/movies' }],
+        });
+  }
   if (question.date && !catalog.dates.includes(question.date)) {
     return reply(
       [
@@ -190,36 +269,21 @@ async function scheduleAnswer(question: ParsedQuestion, catalog: Catalog) {
   });
   const date =
     question.date ??
-    upcoming.find((showtime) => !showtime.soldOut)?.startsAt.slice(0, 10) ??
-    firstDate;
+    toDateKey(upcoming.find(isBookable)?.startsAt ?? fromDateKey(firstDate));
   const scope = { ...question, date };
   const dayShowtimes = upcoming.filter(
-    (showtime) => showtime.startsAt.slice(0, 10) === date,
+    (showtime) => toDateKey(showtime.startsAt) === date,
   );
-  const open = dayShowtimes.filter((showtime) => !showtime.soldOut);
+  const open = dayShowtimes.filter(isBookable);
   const when = describeScope(scope, catalog);
 
-  if (open.length === 0) {
-    return reply(
-      [
-        ...(movie
-          ? [strong(movie.title), text(` không còn suất vào ${when}.`)]
-          : [text(`Không còn suất nào vào ${when}.`)]),
-        text(' Bạn thử ngày khác hoặc rạp khác nhé.'),
-      ],
-      {
-        movies: movie
-          ? [card(movie, null, movieShowtimesPath(movie.id, scope))]
-          : [],
-        links: movie ? [] : [{ label: 'Xem lịch chiếu', to: '/showtimes' }],
-        suggestions: ['Lịch chiếu ngày mai'],
-      },
-    );
-  }
+  if (open.length === 0) return noShowtimesAnswer(scope, catalog, movie);
 
-  const soldOutCount = dayShowtimes.length - open.length;
-  const soldOutNote =
-    soldOutCount > 0 ? [text(` ${soldOutCount} suất khác đã hết chỗ.`)] : [];
+  const closedCount = dayShowtimes.length - open.length;
+  const closedNote =
+    closedCount > 0
+      ? [text(` ${closedCount} suất khác đã ngừng bán online.`)]
+      : [];
 
   if (movie) {
     const cinemaIds = [...new Set(open.map((showtime) => showtime.cinemaId))];
@@ -237,16 +301,16 @@ async function scheduleAnswer(question: ParsedQuestion, catalog: Catalog) {
           ),
         ]),
         text('.'),
-        ...soldOutNote,
+        ...closedNote,
       ],
       { movies: [card(movie, null, movieShowtimesPath(movie.id, scope))] },
     );
   }
 
   const groups = groupByMovie(open, catalog);
-  const [top] = groups;
+  const top = groups[0];
   const first = top?.showtimes[0];
-  if (!top || !first) return unknownAnswer();
+  if (!top || !first) return noShowtimesAnswer(scope, catalog);
   return reply(
     [
       text('Bạn có thể xem '),
@@ -280,15 +344,28 @@ async function scheduleAnswer(question: ParsedQuestion, catalog: Catalog) {
   );
 }
 
-function movieAnswer(question: ParsedQuestion, catalog: Catalog) {
+function movieNotFoundAnswer() {
+  return reply(
+    [text('Mây không tìm thấy phim này trong danh sách của SkyCinema.')],
+    {
+      links: [{ label: 'Xem tất cả phim', to: '/movies' }],
+      suggestions: ['Phim nào đang chiếu?', 'Phim nào sắp chiếu?'],
+    },
+  );
+}
+
+async function movieAnswer(question: AssistantIntent, catalog: Catalog) {
   const movie = catalog.movies.find((item) => item.id === question.movieId);
-  if (!movie) return unknownAnswer();
-  if (movie.releaseState === 'coming-soon') return comingSoonMovie(movie);
+  if (!movie) return movieNotFoundAnswer();
+  const comingSoon = movie.releaseState === 'coming-soon';
+  if (comingSoon && !(await nearestShowtime(question, movie.id))) {
+    return comingSoonMovie(movie);
+  }
   return reply(
     [
       strong(movie.title),
       text(
-        ` · ${movie.ageRating} · ${formatDuration(movie.durationMinutes)}, đang chiếu từ ${formatDate(fromDateKey(movie.releaseDate))}. ${firstSentence(movie.description)}`,
+        ` · ${movie.ageRating} · ${formatDuration(movie.durationMinutes)}, ${comingSoon ? 'mở bán sớm, khởi chiếu' : 'đang chiếu từ'} ${formatDate(fromDateKey(movie.releaseDate))}. ${firstSentence(movie.description)}`,
       ),
     ],
     {
@@ -299,7 +376,7 @@ function movieAnswer(question: ParsedQuestion, catalog: Catalog) {
           to: `/movies/${movie.id}#showtimes`,
         },
       ],
-      suggestions: [`Lịch chiếu ${movie.title} tối nay`],
+      suggestions: [`Lịch chiếu ${movie.title}`],
     },
   );
 }
@@ -358,13 +435,14 @@ function comingSoonAnswer(catalog: Catalog) {
   );
 }
 
-async function priceAnswer(question: ParsedQuestion, catalog: Catalog) {
+async function priceAnswer(question: AssistantIntent, catalog: Catalog) {
   const movie = catalog.movies.find((item) => item.id === question.movieId);
-  if (movie?.releaseState === 'coming-soon') return comingSoonMovie(movie);
   const showtimes = await showtimesApi.list({
     movieId: movie?.id,
     cinemaId: question.cinemaId,
     date: question.date,
+    format: question.format,
+    timeSlot: question.timeSlot,
   });
   const prices = SHOWTIME_FORMATS.flatMap((format) => {
     const values = showtimes
@@ -373,7 +451,11 @@ async function priceAnswer(question: ParsedQuestion, catalog: Catalog) {
     return values.length > 0 ? [{ format, min: Math.min(...values) }] : [];
   });
   if (prices.length === 0) {
-    return reply([text('Chưa có suất chiếu nào để báo giá.')]);
+    return movie?.releaseState === 'coming-soon'
+      ? comingSoonMovie(movie)
+      : reply([text('Chưa có suất chiếu nào phù hợp để báo giá.')], {
+          links: [{ label: 'Xem lịch chiếu', to: '/showtimes' }],
+        });
   }
   return reply(
     [
@@ -400,7 +482,54 @@ async function priceAnswer(question: ParsedQuestion, catalog: Catalog) {
   );
 }
 
-function actionAnswer(question: ParsedQuestion, catalog: Catalog) {
+function cinemasAnswer(catalog: Catalog) {
+  if (catalog.cinemas.length === 0) {
+    return reply([text('Hiện chưa có rạp nào mở bán suất chiếu.')]);
+  }
+  return reply(
+    [
+      text('Hiện có '),
+      strong(`${catalog.cinemas.length} rạp`),
+      text(' đang mở bán: '),
+      ...joinStrong(catalog.cinemas.map((cinema) => cinema.name)),
+      text('.'),
+    ],
+    {
+      links: catalog.cinemas.map((cinema) => ({
+        label: `Lịch chiếu ${cinema.name}`,
+        to: `/showtimes?cinema=${cinema.id}`,
+      })),
+    },
+  );
+}
+
+function recommendAnswer(question: AssistantIntent, catalog: Catalog) {
+  const movies = question.movieIds.flatMap(
+    (id) => catalog.movies.find((movie) => movie.id === id) ?? [],
+  );
+  const [first] = movies;
+  if (!first) return nowShowingAnswer(catalog);
+  return reply(
+    [
+      text('Theo yêu cầu của bạn, Mây gợi ý '),
+      ...joinStrong(movies.map((movie) => movie.title)),
+      text('.'),
+    ],
+    {
+      movies: movies.map((movie) =>
+        card(
+          movie,
+          movie.releaseState === 'coming-soon'
+            ? `Khởi chiếu ${formatDayMonth(fromDateKey(movie.releaseDate))}`
+            : null,
+        ),
+      ),
+      suggestions: [`Lịch chiếu ${first.title}`],
+    },
+  );
+}
+
+function actionAnswer(question: AssistantIntent, catalog: Catalog) {
   const movie = catalog.movies.find(
     (item) =>
       item.id === question.movieId && item.releaseState === 'now-showing',
@@ -461,7 +590,7 @@ function unknownAnswer() {
 }
 
 function buildAnswer(
-  question: ParsedQuestion,
+  question: AssistantIntent,
   catalog: Catalog,
 ): AssistantAnswer | Promise<AssistantAnswer> {
   switch (question.kind) {
@@ -477,6 +606,10 @@ function buildAnswer(
       return scheduleAnswer(question, catalog);
     case 'movie':
       return movieAnswer(question, catalog);
+    case 'cinemas':
+      return cinemasAnswer(catalog);
+    case 'recommend':
+      return recommendAnswer(question, catalog);
     case 'coming-soon':
       return comingSoonAnswer(catalog);
     case 'now-showing':
@@ -486,27 +619,45 @@ function buildAnswer(
   }
 }
 
-function wait(ms: number, signal?: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const timer = globalThis.setTimeout(resolve, ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        globalThis.clearTimeout(timer);
-        reject(signal.reason);
-      },
-      { once: true },
-    );
+async function interpret(
+  question: string,
+  history: string[],
+  signal?: AbortSignal,
+) {
+  const { data } = assistantIntentResponseSchema.parse(
+    await apiRequest('/assistant/intents', {
+      method: 'POST',
+      body: JSON.stringify({ question, history }),
+      signal,
+    }),
+  );
+  return data;
+}
+
+async function understand(
+  question: string,
+  history: string[],
+  catalog: Catalog,
+  signal?: AbortSignal,
+): Promise<{ intent: AssistantIntent; source: AnswerSource }> {
+  const parsed = parseQuestion(question, {
+    today: toDateKey(new Date()),
+    movies: catalog.movies,
+    cinemas: catalog.cinemas,
   });
+  if (LOCAL_KINDS.has(parsed.kind)) return { intent: parsed, source: null };
+  try {
+    const intent = await interpret(question, history, signal);
+    return { intent: completeIntent(intent, parsed), source: 'ai' };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return { intent: parsed, source: 'keywords' };
+  }
 }
 
 async function ask(
   question: string,
-  { signal }: { signal?: AbortSignal } = {},
+  { history = [], signal }: { history?: string[]; signal?: AbortSignal } = {},
 ): Promise<AssistantAnswer> {
   const [nowShowing, comingSoon, cinemas, dates] = await Promise.all([
     moviesApi.list({ releaseState: 'now-showing', pageSize: 100 }),
@@ -514,21 +665,20 @@ async function ask(
     showtimesApi.listCinemas(),
     showtimesApi.listDates(),
   ]);
-  if (signal?.aborted) throw signal.reason;
+  signal?.throwIfAborted();
 
   const catalog = {
     movies: [...nowShowing.items, ...comingSoon.items],
     cinemas,
     dates,
   };
-  const parsed = parseQuestion(question, {
-    today: todayInVietnam(),
-    movies: catalog.movies,
-    cinemas,
-  });
-  const answer = await buildAnswer(parsed, catalog);
-  await wait(THINKING_MS, signal);
-  return answer;
+  const { intent, source } = await understand(
+    question,
+    history,
+    catalog,
+    signal,
+  );
+  return { ...(await buildAnswer(intent, catalog)), source };
 }
 
 export const assistantApi = { ask };

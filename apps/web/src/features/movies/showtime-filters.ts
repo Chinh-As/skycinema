@@ -6,7 +6,8 @@ import {
   TIME_SLOTS,
   type TimeSlot,
 } from './movie-filters';
-import type { ShowtimeFormat } from './types';
+import { toDateKey } from '../../lib/format';
+import type { Showtime, ShowtimeFormat } from './types';
 
 export const SHOWTIME_VIEWS = ['movie', 'cinema'] as const;
 export type ShowtimeView = (typeof SHOWTIME_VIEWS)[number];
@@ -56,6 +57,15 @@ export function applyShowtimeChanges(
     }
   }
   return next;
+}
+
+export function isBookable(showtime: Showtime) {
+  return !showtime.soldOut && !showtime.onlineBookingClosed;
+}
+
+export function firstShowtimeDate(showtimes: Showtime[]) {
+  const first = showtimes.find(isBookable) ?? showtimes[0];
+  return first ? toDateKey(first.startsAt) : null;
 }
 
 export function resolveDate(requested: string | null, dates: string[]) {
