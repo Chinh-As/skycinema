@@ -18,7 +18,14 @@ exports.seed = async function (knex) {
       .first('duration_minutes');
     if (!cinema || !movie) return;
 
-    // Install the whole fixture once. Never recreate seats or reopen a finished show.
+    // Existing cinema prices and physical seats belong to the operator.
+    await trx('cinema_default_prices')
+      .insert({ cinema_id: cinemaId, ...prices })
+      .onConflict('cinema_id')
+      .ignore();
+    const defaults = await trx('cinema_default_prices')
+      .where({ cinema_id: cinemaId })
+      .first('standard', 'vip', 'couple');
     const [created] = await trx('rooms')
       .insert({
         id: roomId,
@@ -32,47 +39,71 @@ exports.seed = async function (knex) {
     if (!created) {
       const existing = await trx('rooms')
         .where({ id: roomId, cinema_id: cinemaId, code: 'OPS-01' })
-        .first('id');
+        .forUpdate()
+        .first('id', 'is_active');
       if (!existing) throw new Error('Room seed conflict for OPS-01 (506)');
-      return;
+      if (
+        !existing.is_active ||
+        !(await trx('seats')
+          .where({ room_id: roomId, is_available: true })
+          .first('id'))
+      )
+        return;
+    } else {
+      const layout = [
+        ['A', 'standard', ['A1', 'A2', 'A3']],
+        ['B', 'vip', ['B1', 'B2', 'B3']],
+        ['C', 'couple', ['C1-C2', 'C3-C4']],
+      ];
+      const seats = layout.flatMap(([row, type, codes]) =>
+        codes.map((code, i) => ({
+          code,
+          room_id: roomId,
+          row_label: row,
+          column_number: i + 1,
+          seat_type: type,
+          is_available: code !== 'A2',
+        })),
+      );
+      await trx('seats').insert(
+        seats.map((seat, i) => ({ ...seat, id: demoId(621 + i) })),
+      );
     }
-
-    const layout = [
-      ['A', 'standard', ['A1', 'A2', 'A3']],
-      ['B', 'vip', ['B1', 'B2', 'B3']],
-      ['C', 'couple', ['C1-C2', 'C3-C4']],
-    ];
-    const seats = layout.flatMap(([row, type, codes]) =>
-      codes.map((code, i) => ({
-        code,
-        room_id: roomId,
-        row_label: row,
-        column_number: i + 1,
-        seat_type: type,
-        is_available: code !== 'A2',
-      })),
-    );
-    await trx('seats').insert(
-      seats.map((seat, i) => ({ ...seat, id: demoId(621 + i) })),
-    );
-
     for (const [id, hour, status] of [
       [705, '19', 'on_sale'],
       [706, '10', 'draft'],
     ]) {
       const startsAt = new Date(`${tomorrow}T${hour}:00:00+07:00`);
-      await trx('showtimes').insert({
-        id: demoId(id),
-        movie_id: movieId,
-        room_id: roomId,
-        format: '2D',
-        status,
-        starts_at: startsAt,
-        ends_at: new Date(startsAt.getTime() + movie.duration_minutes * 60_000),
-      });
+      const endsAt = new Date(
+        startsAt.getTime() + movie.duration_minutes * 60_000,
+      );
+      // Keep the initial demo IDs. Later days get their own stable IDs.
+      const showtimeId = created
+        ? demoId(id)
+        : demoId('9' + tomorrow.replaceAll('-', '') + hour);
+      const conflict = await trx('showtimes')
+        .where({ room_id: roomId })
+        .where('starts_at', '<', endsAt)
+        .where('ends_at', '>', startsAt)
+        .first('id');
+      if (conflict) continue;
+      const [inserted] = await trx('showtimes')
+        .insert({
+          id: showtimeId,
+          movie_id: movieId,
+          room_id: roomId,
+          format: '2D',
+          status,
+          starts_at: startsAt,
+          ends_at: endsAt,
+        })
+        .onConflict('id')
+        .ignore()
+        .returning('id');
+      if (!inserted) continue;
       await trx('price_rules').insert(
-        Object.entries(prices).map(([seatType, price]) => ({
-          showtime_id: demoId(id),
+        Object.entries(defaults).map(([seatType, price]) => ({
+          showtime_id: showtimeId,
           seat_type: seatType,
           price_vnd: price,
         })),

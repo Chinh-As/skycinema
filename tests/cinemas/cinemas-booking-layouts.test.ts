@@ -132,6 +132,46 @@ describe.skipIf(!databaseUrl)(
       }
     });
 
+    it('adds tomorrow’s operations only once and keeps existing prices and maintenance', async () => {
+      const trx = await database.transaction();
+      const seed = () =>
+        trx.seed.run({ specific: '010_showtime_operations_demo.cjs' });
+      const room_id = networkId(506);
+      try {
+        await seed();
+        await trx('cinema_default_prices')
+          .where({ cinema_id: demoCinemaId })
+          .update({ standard: 81000 });
+        await trx('price_rules')
+          .where({ showtime_id: networkId(706), seat_type: 'vip' })
+          .update({ price_vnd: 110000 });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(Date.now() + 2 * 86400000);
+        await seed();
+        await seed();
+        const rows = await trx('showtimes')
+          .where({ room_id })
+          .orderBy('starts_at');
+        expect(rows).toHaveLength(4);
+        expect(rows.slice(2).map((s) => s.status)).toEqual([
+          'draft',
+          'on_sale',
+        ]);
+        expect(rows[3].capacity_at_sale).toBe(9);
+        const price = async (showtime_id: string, seat_type: string) =>
+          (await trx('price_rules').where({ showtime_id, seat_type }).first())
+            .price_vnd;
+        expect(await price(networkId(706), 'vip')).toBe(110000);
+        expect(await price(rows[3].id, 'standard')).toBe(81000);
+        await trx('seats').where({ room_id }).update({ is_available: false });
+        vi.setSystemTime(Date.now() + 86400000);
+        await seed();
+        expect(await trx('showtimes').where({ room_id })).toHaveLength(4);
+      } finally {
+        vi.useRealTimers();
+        await trx.rollback();
+      }
+    });
     it('runs the manager demo and shares the same sellable seats with bookings and reporting', async () => {
       const trx = await database.transaction();
       try {
@@ -226,6 +266,7 @@ describe.skipIf(!databaseUrl)(
         vi.setSystemTime(new Date(opened.body.data.endsAtIso));
         token = await login();
         await change('completed').expect(200);
+        vi.useRealTimers();
         await seed();
         const rows = await trx('cinema_report_showtimes')
           .where({ room_id: networkId(506), cinema_id: demoCinemaId })
