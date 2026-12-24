@@ -1,6 +1,7 @@
 import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import {
+  adminBookingRefundRequestSchema,
   bookingCancellationResponseSchema,
   bookingCombosResponseSchema,
   bookingDetailResponseSchema,
@@ -14,6 +15,7 @@ import {
   lookupBookingResponseSchema,
   paymentCallbackAckSchema,
   paymentCallbackPayloadSchema,
+  paymentRefundResponseSchema,
   refundCallbackAckSchema,
   refundCallbackPayloadSchema,
   paymentTransactionResponseSchema,
@@ -690,6 +692,50 @@ export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
       },
       409: {
         description: 'Đơn chưa thể thử lại hoàn tiền',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/admin/bookings/{bookingId}/refund',
+    summary:
+      'Khởi tạo hoặc đồng bộ hoàn tiền lũy đẳng cho đơn đặt chỗ với quyền quản trị',
+    security: [{ bearerAuth: [] }],
+    request: {
+      params: z.object({ bookingId: z.string().min(1) }),
+      body: {
+        content: {
+          'application/json': { schema: adminBookingRefundRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Kết quả yêu cầu hoàn tiền từ Payment Service',
+        content: {
+          'application/json': { schema: paymentRefundResponseSchema },
+        },
+      },
+      400: {
+        description: 'Mã đơn hoặc dữ liệu hoàn tiền không hợp lệ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      401: {
+        description: 'Chưa đăng nhập',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      403: {
+        description: 'Không có quyền hoặc ngoài phạm vi cụm rạp',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      404: {
+        description: 'Không tìm thấy đơn đặt chỗ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      409: {
+        description: 'Đơn chưa có giao dịch thanh toán hoặc chưa thể hoàn tiền',
         content: { 'application/json': { schema: errorSchema } },
       },
     },

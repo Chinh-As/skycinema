@@ -18,6 +18,7 @@ import {
   paymentTransactionResponseSchema,
   refundCallbackAckSchema,
   refundCallbackPayloadSchema,
+  refundIdempotencyKeySchema,
 } from '@skycinema/contracts';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
@@ -189,6 +190,9 @@ registry.registerPath({
   security: [{ CoreServiceSecret: [] }],
   request: {
     params: z.object({ id: z.string().uuid() }),
+    headers: z.object({
+      'Idempotency-Key': refundIdempotencyKeySchema,
+    }),
     body: {
       content: {
         'application/json': { schema: paymentRefundRequestSchema },
