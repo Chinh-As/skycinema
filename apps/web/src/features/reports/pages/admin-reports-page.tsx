@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -39,6 +39,11 @@ export default function AdminReportsPage() {
   const [granularity, setGranularity] = useState<ReportGranularity>('day');
   const [cinemaId, setCinemaId] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [knownCinemas, setKnownCinemas] = useState<
+    Array<{ cinemaId: string; name: string }>
+  >([]);
+  const userId = user?.id ?? null;
 
   const summary = useReportsSummary({
     from,
@@ -50,17 +55,55 @@ export default function AdminReportsPage() {
   const allowedCinemaIds = new Set(
     user?.role === 'manager' ? (user.cinemaIds ?? []) : [],
   );
-  const cinemaOptions = (data?.topCinemas ?? []).filter(
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setKnownCinemas([]);
+  }, [userId]);
+  useEffect(() => {
+    const topCinemas = data?.topCinemas;
+    if (!topCinemas || topCinemas.length === 0) return;
+    // Keep previously seen cinemas so filtering to one cinema doesn't drop the rest.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setKnownCinemas((previous) => {
+      const merged = new Map(
+        previous.map((cinema) => [cinema.cinemaId, cinema]),
+      );
+      let changed = false;
+      for (const cinema of topCinemas) {
+        if (!merged.has(cinema.cinemaId)) {
+          merged.set(cinema.cinemaId, {
+            cinemaId: cinema.cinemaId,
+            name: cinema.name,
+          });
+          changed = true;
+        }
+      }
+      return changed ? Array.from(merged.values()) : previous;
+    });
+  }, [data?.topCinemas]);
+  const cinemaSource =
+    knownCinemas.length > 0 ? knownCinemas : (data?.topCinemas ?? []);
+  const cinemaOptions = cinemaSource.filter(
     (cinema) =>
       allowedCinemaIds.size === 0 || allowedCinemaIds.has(cinema.cinemaId),
   );
+  const isDateRangeInvalid = Boolean(from && to && from > to);
 
   const handleExport = () => {
+    setExportError(null);
     setExporting(true);
     void downloadReportsCsv(
       { from, to, cinemaId: cinemaId || undefined },
       accessToken,
-    ).finally(() => setExporting(false));
+    )
+      .catch((err: unknown) => {
+        setExportError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể xuất báo cáo CSV lúc này.',
+        );
+      })
+      .finally(() => setExporting(false));
   };
 
   return (
@@ -73,7 +116,7 @@ export default function AdminReportsPage() {
           <Button
             type="button"
             variant="outline"
-            disabled={exporting || summary.isError}
+            disabled={exporting || summary.isError || isDateRangeInvalid}
             onClick={handleExport}
           >
             <Download className="size-4" aria-hidden="true" />
@@ -85,6 +128,24 @@ export default function AdminReportsPage() {
         Số liệu được tính trực tiếp từ PostgreSQL bằng VND nguyên theo múi giờ
         Asia/Ho_Chi_Minh.
       </p>
+
+      {isDateRangeInvalid && (
+        <div
+          role="alert"
+          className="rounded-panel border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive"
+        >
+          Ngày bắt đầu không được lớn hơn ngày kết thúc.
+        </div>
+      )}
+
+      {exportError && (
+        <div
+          role="alert"
+          className="rounded-panel border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive"
+        >
+          {exportError}
+        </div>
+      )}
 
       <section className="flex flex-col gap-4 rounded-panel border border-border bg-card p-5 shadow-panel md:flex-row md:items-end">
         <Field label="Từ ngày">

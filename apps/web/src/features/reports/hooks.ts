@@ -4,9 +4,9 @@ import { useAuth } from '../auth/auth-context';
 import { fetchReportsSummary } from './api';
 
 export function useReportsSummary(query: ReportsSummaryQuery) {
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
   return useQuery({
-    queryKey: ['admin-reports-summary', query],
+    queryKey: ['admin-reports-summary', user?.id ?? null, query],
     queryFn: () => fetchReportsSummary(query, accessToken),
     enabled: Boolean(accessToken),
   });

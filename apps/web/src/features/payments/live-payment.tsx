@@ -36,7 +36,8 @@ export default function LivePayment({ reference }: { reference: string }) {
     refetchInterval: ({ state }) =>
       state.status === 'error' ||
       state.data?.booking.status !== 'pending_payment' ||
-      state.data.transaction?.status === 'failed'
+      state.data.transaction?.status === 'failed' ||
+      state.data.transaction?.status === 'expired'
         ? false
         : 3000,
   });
@@ -46,9 +47,17 @@ export default function LivePayment({ reference }: { reference: string }) {
   const waiting = query.data?.transaction?.status === 'pending';
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    // Sync the countdown immediately so a fresh deadline never renders stale.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNow(Date.now());
+    if (deadline > 0 && Date.now() >= deadline) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (deadline > 0 && current >= deadline) clearInterval(timer);
+    }, 1000);
     return () => clearInterval(timer);
-  }, [waiting]);
+  }, [waiting, deadline]);
   const simulation = useMutation({
     mutationFn: async (status: 'succeeded' | 'failed') => {
       const current = query.data;
@@ -64,6 +73,11 @@ export default function LivePayment({ reference }: { reference: string }) {
       await query.refetch();
     },
   });
+  const { reset: resetSimulation } = simulation;
+  const paymentTransactionId = query.data?.transaction?.paymentTransactionId;
+  useEffect(() => {
+    resetSimulation();
+  }, [reference, paymentTransactionId, resetSimulation]);
   if (query.isPending)
     return (
       <p role="status" className="page-container py-10">
@@ -81,7 +95,9 @@ export default function LivePayment({ reference }: { reference: string }) {
   const { booking, transaction } = query.data;
   const pending = booking.status === 'pending_payment';
   const failed = pending && transaction?.status === 'failed';
-  const finished = !pending || failed;
+  const expired =
+    booking.status === 'expired' || transaction?.status === 'expired';
+  const finished = !pending || failed || expired;
   if (finished && !pathname.endsWith('/result'))
     return (
       <Navigate

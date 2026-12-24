@@ -53,7 +53,7 @@ const rejectionMessages: Record<
 export default function AdminCheckInPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
 
   const [activeShowtimeId, setActiveShowtimeId] = useState('');
 
@@ -74,9 +74,9 @@ export default function AdminCheckInPage() {
   const selectedShowtimeId =
     activeShowtimeId || showtimeOptions[0]?.showtimeId || '';
   const audienceQuery = useQuery({
-    queryKey: ['admin-showtime-audience', selectedShowtimeId],
+    queryKey: ['admin-showtime-audience', user?.id ?? null, selectedShowtimeId],
     queryFn: () => fetchShowtimeAudience(selectedShowtimeId, { accessToken }),
-    enabled: Boolean(selectedShowtimeId),
+    enabled: Boolean(accessToken) && Boolean(selectedShowtimeId),
   });
 
   const handleCheckTicket = useCallback(
@@ -141,7 +141,11 @@ export default function AdminCheckInPage() {
         ...prev.slice(0, 5),
       ]);
       await queryClient.invalidateQueries({
-        queryKey: ['admin-showtime-audience', selectedShowtimeId],
+        queryKey: [
+          'admin-showtime-audience',
+          user?.id ?? null,
+          selectedShowtimeId,
+        ],
       });
       setValidationResult(null);
     } catch (error) {
