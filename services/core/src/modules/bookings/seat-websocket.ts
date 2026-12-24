@@ -204,12 +204,35 @@ export function createSeatWebSocketAdapter(
           );
           exists = false;
         }
-        if (!exists || socket.destroyed || closed) {
+        if (socket.destroyed) {
           logger?.warn(
             {
               requestId: request.headers['x-request-id'],
               showtimeId,
-              reason: !exists ? 'SHOWTIME_NOT_FOUND' : 'UPGRADE_ABORTED',
+              reason: 'UPGRADE_ABORTED',
+            },
+            'Rejected seat WebSocket upgrade',
+          );
+          return;
+        }
+        if (closed) {
+          logger?.warn(
+            {
+              requestId: request.headers['x-request-id'],
+              showtimeId,
+              reason: 'SERVER_CLOSING',
+            },
+            'Rejected seat WebSocket upgrade',
+          );
+          rejectUpgrade(socket, '503 Service Unavailable');
+          return;
+        }
+        if (!exists) {
+          logger?.warn(
+            {
+              requestId: request.headers['x-request-id'],
+              showtimeId,
+              reason: 'SHOWTIME_NOT_FOUND',
             },
             'Rejected seat WebSocket upgrade',
           );

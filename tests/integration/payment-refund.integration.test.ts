@@ -364,5 +364,71 @@ describe.skipIf(!pgUrl && !requirePg)(
         }),
       ).rejects.toBeTruthy();
     });
+
+    it('persists payment_refunds status=pending when retrying a failed refund throws at the gateway', async () => {
+      const paymentId = randomUUID();
+      const now = new Date();
+      await db('payment_transactions').insert({
+        id: paymentId,
+        booking_ref: `SKC-RF4-${paymentId.slice(0, 8)}`,
+        caller_service: 'core',
+        idempotency_key: `tx-${paymentId}`,
+        request_hash: 'd'.repeat(64),
+        amount_vnd: 180_000,
+        currency: 'VND',
+        description: 'Test refund gateway throw',
+        status: 'succeeded',
+        expires_at: new Date(now.getTime() + 300_000),
+        completed_at: now,
+        created_at: now,
+        updated_at: now,
+      });
+
+      let mode: 'fail' | 'throw' = 'fail';
+      const flakyGateway = new SimulatorGatewayAdapter();
+      flakyGateway.refundCharge = async () => {
+        if (mode === 'throw') {
+          throw new Error('gateway socket hang up');
+        }
+        return { status: 'failed', failureCode: 'SIM_GATEWAY_TIMEOUT' };
+      };
+
+      const retryService = createPaymentService({
+        database: db,
+        frontendUrl: 'http://localhost:8080',
+        gateway: flakyGateway,
+      });
+      const retryApp = express();
+      retryApp.use(express.json());
+      retryApp.use(
+        '/api/v1/payments/transactions',
+        createPaymentRouter({ secret: TEST_SECRET, service: retryService }),
+      );
+
+      const key = `refund:booking-4:${paymentId}`;
+      const first = await request(retryApp)
+        .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+        .set('X-Service-Secret', TEST_SECRET)
+        .set('Idempotency-Key', key)
+        .send({ reason: 'booking_cancelled' });
+      expect(first.status).toBe(201);
+      expect(first.body.data.status).toBe('failed');
+
+      mode = 'throw';
+      const retried = await request(retryApp)
+        .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+        .set('X-Service-Secret', TEST_SECRET)
+        .set('Idempotency-Key', key)
+        .send({ reason: 'booking_cancelled' });
+      expect(retried.status).toBe(200);
+      expect(retried.body.data.status).toBe('pending');
+
+      const row = await db('payment_refunds')
+        .where({ id: first.body.data.refundId })
+        .first();
+      expect(row?.status).toBe('pending');
+      expect(row?.failure_code).toBeNull();
+      expect(row?.completed_at).toBeNull();
+    });
   },
 );

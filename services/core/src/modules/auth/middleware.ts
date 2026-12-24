@@ -183,6 +183,23 @@ export function createRequireCurrentAccess(users: {
 }
 
 /**
+ * Enforces live account status, role and cinema scope when an access token
+ * was authenticated, while letting anonymous guest requests pass through.
+ */
+export function createOptionalCurrentAccess(users: {
+  findById(id: string): Promise<UserRecord | null>;
+}): RequestHandler {
+  const requireCurrentAccess = createRequireCurrentAccess(users);
+  return (req, res, next) => {
+    if (!req.auth) {
+      next();
+      return;
+    }
+    return requireCurrentAccess(req, res, next);
+  };
+}
+
+/**
  * Enforces cinema-level access for staff/manager while allowing admin across all cinemas.
  */
 export function requireCinemaScope(

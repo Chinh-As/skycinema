@@ -286,6 +286,12 @@ export function createPaymentService(options: {
             reason: stableRefund.reason,
           });
         } catch {
+          await trx('payment_refunds').where({ id: stableRefund.id }).update({
+            status: 'pending',
+            failure_code: null,
+            completed_at: null,
+            updated_at: now(),
+          });
           return {
             status: 'pending' as const,
             failureCode: null,

@@ -35,6 +35,7 @@ const pgUrl = process.env.CORE_TEST_DATABASE_URL?.trim();
 
 describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
   const pgTestShowtimeId = `pg-checkout-showtime-${randomUUID()}`;
+  const insertedUserIds: string[] = [];
   let pgDb: Knex | null = null;
   let pgApp: ReturnType<typeof createApp> | null = null;
 
@@ -76,6 +77,9 @@ describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
         await pgDb('bookings').whereIn('id', bookingIds).del();
       }
       await pgDb('seat_holds').where('showtime_id', pgTestShowtimeId).del();
+      if (insertedUserIds.length > 0) {
+        await pgDb('users').whereIn('id', insertedUserIds).del();
+      }
       await pgDb.destroy();
     }
   });
@@ -208,6 +212,14 @@ describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
       throw new Error('PostgreSQL test app was not initialized');
     }
     const userId = randomUUID();
+    insertedUserIds.push(userId);
+    await pgDb('users').insert({
+      id: userId,
+      email: `pg-member-${userId}@skycinema.vn`,
+      full_name: 'Thành Viên PG',
+      role: 'customer',
+      status: 'active',
+    });
     const { accessToken } = await signAccessToken({
       userId,
       role: 'customer',

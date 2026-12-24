@@ -146,6 +146,7 @@ export function createBaseApp({
       limit: rateLimitMax,
       standardHeaders: 'draft-7',
       legacyHeaders: false,
+      passOnStoreError: true,
       ...(rateLimitStore ? { store: rateLimitStore } : {}),
       handler: (req, res) => {
         res.status(429).json({

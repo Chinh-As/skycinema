@@ -27,11 +27,7 @@ async function hydrateBookingDetail(
   const refundStatus =
     (bookingRow.refund_status as BookingDetailRecord['refundStatus']) ?? 'none';
   const refundAmountVnd =
-    bookingRow.refund_amount_vnd != null
-      ? Number(bookingRow.refund_amount_vnd)
-      : refundStatus !== 'none'
-        ? Number(bookingRow.total_vnd)
-        : 0;
+    refundStatus !== 'none' ? Number(bookingRow.total_vnd) : 0;
   const [seatRows, comboRows, ticketRows, historyRows] = await Promise.all([
     trx('booking_seats')
       .where('booking_id', bookingId)
@@ -662,7 +658,6 @@ export async function listBookingsByUserId(
         'b.hold_expires_at',
         'b.created_at',
         'b.refund_status',
-        'b.refund_amount_vnd',
         's.id as joined_showtime_id',
         's.format as joined_format',
         's.starts_at as joined_starts_at',
@@ -731,11 +726,7 @@ export async function listBookingsByUserId(
         (row.refund_status as
           UserBookingSummaryRecord['refundStatus'] | null) ?? 'none';
       const refundAmountVnd =
-        row.refund_amount_vnd != null
-          ? Number(row.refund_amount_vnd)
-          : refundStatus !== 'none'
-            ? Number(row.total_vnd)
-            : 0;
+        refundStatus !== 'none' ? Number(row.total_vnd) : 0;
       return {
         id: bookingId,
         bookingCode: String(row.booking_code),

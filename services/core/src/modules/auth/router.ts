@@ -65,6 +65,7 @@ function createAuthRateLimiter(limit: number, store?: Store) {
     limit: env.AUTH_RATE_LIMIT_MAX ?? limit,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
+    passOnStoreError: true,
     skip: () => env.NODE_ENV === 'test',
     ...(store ? { store } : {}),
     handler: (req, res) => {

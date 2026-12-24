@@ -31,6 +31,11 @@ export function createManagedRedisRateLimit(
         prefix,
         sendCommand: async (...args: string[]) => {
           await connection;
+          if (!client.isOpen) {
+            const err = new Error('Redis rate-limit store is unavailable');
+            options.onError?.(err);
+            throw err;
+          }
           return client.sendCommand(args);
         },
       });

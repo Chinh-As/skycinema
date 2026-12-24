@@ -24,6 +24,10 @@ import {
   type ShowtimeLayout,
 } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
+import type {
+  AuthRepository,
+  UserRecord,
+} from '../services/core/src/modules/auth';
 import { signAccessToken } from '../services/core/src/modules/auth/jwt';
 import { PgBookingsRepository } from '../services/core/src/modules/bookings/bookings.repository';
 import {
@@ -46,7 +50,34 @@ function extractGuestCookie(res: request.Response): string {
 
 describe('Bookings Seat Hold API & Concurrency/Expiration (In-Memory Repository)', () => {
   let repo: InMemoryBookingsRepository;
+  let users: Map<string, UserRecord>;
+  let authRepository: AuthRepository;
   let app: ReturnType<typeof createApp>;
+
+  function registerTestUser(
+    id: string,
+    role: UserRecord['role'] = 'customer',
+    overrides: Partial<UserRecord> = {},
+  ) {
+    const now = new Date();
+    users.set(id, {
+      id,
+      email: `${id}@sky.test`,
+      passwordHash: null,
+      fullName: 'Test User',
+      phone: null,
+      role,
+      status: 'active',
+      cinemaIds: [],
+      emailVerifiedAt: now,
+      lockedAt: null,
+      lockedReason: null,
+      lastLoginAt: null,
+      createdAt: now,
+      updatedAt: now,
+      ...overrides,
+    });
+  }
 
   beforeEach(() => {
     repo = new InMemoryBookingsRepository({
@@ -55,7 +86,15 @@ describe('Bookings Seat Hold API & Concurrency/Expiration (In-Memory Repository)
         { showtimeId: 'demo-showtime-01', seatId: 'seat-B3', seatCode: 'B3' },
       ],
     });
+    users = new Map<string, UserRecord>();
+    authRepository = {
+      async findById(id: string) {
+        const user = users.get(id);
+        return user ? { ...user, cinemaIds: [...user.cinemaIds] } : null;
+      },
+    } as unknown as AuthRepository;
     app = createApp({
+      authRepository,
       bookingsRepository: repo,
       seatLayoutProvider: new SeededSeatLayoutProvider(),
     });
@@ -464,13 +503,17 @@ describe('Bookings Seat Hold API & Concurrency/Expiration (In-Memory Repository)
   });
 
   it('US1: supports authenticated customer hold, GET /api/v1/holds/:holdId, ownership check, and release', async () => {
+    const customerId = randomUUID();
+    const otherId = randomUUID();
+    registerTestUser(customerId, 'customer');
+    registerTestUser(otherId, 'customer');
     const { accessToken: customerToken } = await signAccessToken({
-      userId: randomUUID(),
+      userId: customerId,
       role: 'customer',
       cinemaIds: [],
     });
     const { accessToken: otherToken } = await signAccessToken({
-      userId: randomUUID(),
+      userId: otherId,
       role: 'customer',
       cinemaIds: [],
     });
