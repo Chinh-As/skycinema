@@ -160,6 +160,45 @@ describe('@skycinema/service-kit', () => {
     expect((await request(base.app).get('/openapi.json')).status).toBe(404);
   });
 
+  it('persists validated Express 5 query defaults and coercions', async () => {
+    const base = createBaseApp({
+      service: 'query-svc',
+      database: createFakeDb(true),
+      logLevel: 'silent',
+      corsOrigin: 'http://localhost:5173',
+      trustProxyHops: 0,
+      rateLimitWindowMs: 60_000,
+      rateLimitMax: 100,
+    });
+    base.app.get(
+      '/api/v1/search',
+      validateRequest({
+        query: z.object({
+          page: z.coerce.number().int().positive().default(1),
+          search: z.string().trim().optional(),
+        }),
+      }),
+      (req, res) => {
+        res.json({ query: req.query });
+      },
+    );
+    base.finish();
+
+    const defaults = await request(base.app).get('/api/v1/search');
+    expect(defaults.status).toBe(200);
+    expect(defaults.body.query).toEqual({ page: 1 });
+
+    const coerced = await request(base.app).get(
+      '/api/v1/search?page=3&search=%20abc%20',
+    );
+    expect(coerced.status).toBe(200);
+    expect(coerced.body.query).toEqual({ page: 3, search: 'abc' });
+
+    const invalid = await request(base.app).get('/api/v1/search?page=0');
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('exposes Prometheus /metrics including pool and custom domain gauges with optional token', async () => {
     const base = createBaseApp({
       service: 'metrics-svc',
