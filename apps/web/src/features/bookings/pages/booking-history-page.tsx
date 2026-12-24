@@ -10,6 +10,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { Tabs, tabPanelProps } from '@/components/ui/tabs';
 import { useDemoState } from '@/hooks/use-demo-state';
+import { useAuth } from '@/features/auth/auth-context';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
 import { fetchBookingsList } from '../bookings-api';
 import { BookingStatusBadge } from '../components/booking-status-badge';
@@ -67,10 +68,11 @@ export default function BookingHistoryPage() {
   );
   const [page, setPage] = useState(1);
   const demo = useDemoState();
+  const { user } = useAuth();
   const pageSize = demo.pageSize ?? DEFAULT_PAGE_SIZE;
 
   const allBookingsQuery = useQuery({
-    queryKey: ['bookings-history-all'],
+    queryKey: ['bookings-history-all', user?.id ?? null],
     queryFn: () => fetchBookingsList(),
   });
 

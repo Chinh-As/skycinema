@@ -25,7 +25,7 @@ import { fetchStaffShowtimes, fetchShowtimeAudience } from '../bookings-api';
 export default function AdminAudiencePage() {
   const { showtimeId = '' } = useParams();
   const navigate = useNavigate();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
@@ -33,8 +33,9 @@ export default function AdminAudiencePage() {
   >('ALL');
 
   const audienceQuery = useQuery({
-    queryKey: ['admin-showtime-audience', showtimeId],
+    queryKey: ['admin-showtime-audience', user?.id ?? null, showtimeId],
     queryFn: () => fetchShowtimeAudience(showtimeId, { accessToken }),
+    enabled: Boolean(accessToken) && Boolean(showtimeId),
   });
   const showtimeOptionsQuery = useQuery({
     queryKey: ['staff-showtimes', Boolean(accessToken)],

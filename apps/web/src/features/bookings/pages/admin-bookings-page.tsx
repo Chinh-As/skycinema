@@ -65,7 +65,7 @@ export default function AdminBookingsPage() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const bookingsQuery = useQuery({
-    queryKey: ['admin-bookings', appliedFilter],
+    queryKey: ['admin-bookings', user?.id ?? null, appliedFilter],
     queryFn: ({ signal }) =>
       fetchStaffBookings(
         {
@@ -75,6 +75,7 @@ export default function AdminBookingsPage() {
         },
         { accessToken, signal },
       ),
+    enabled: Boolean(accessToken),
   });
 
   const handleApplyFilter = () => {
