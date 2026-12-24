@@ -112,6 +112,7 @@ describe('AdminCheckInPage & TicketQrScanner (T046)', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('validates without mutating and only checks in after explicit confirmation', async () => {
@@ -284,5 +285,75 @@ describe('AdminCheckInPage & TicketQrScanner (T046)', () => {
     expect(
       await screen.findByText('SKC-QR-BAD: Vé này đã được check-in.'),
     ).toBeInTheDocument();
+  });
+
+  it('renders an error state when fetchStaffShowtimes rejects and retries cleanly', async () => {
+    fetchStaffShowtimes
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(mockShowtimes);
+
+    renderCheckInPage();
+
+    expect(
+      await screen.findByText('Không thể tải dữ liệu suất chiếu'),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Đang tải thống kê suất chiếu')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    await waitFor(() => expect(fetchStaffShowtimes).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByLabelText(/Suất chiếu đang vận hành/),
+    ).toBeInTheDocument();
+  });
+
+  it('does not restart the QR camera stream while typing in the ticket code input', async () => {
+    decodeFromVideoDevice.mockResolvedValue({ stop: vi.fn() });
+
+    renderCheckInPage();
+    await waitFor(() => expect(fetchStaffShowtimes).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bật camera quét QR' }));
+    expect(
+      await screen.findByText('Đưa mã QR của vé vào khung hình.'),
+    ).toBeInTheDocument();
+    expect(decodeFromVideoDevice).toHaveBeenCalledTimes(1);
+
+    const input = screen.getByLabelText(/Mã vé/);
+    fireEvent.change(input, { target: { value: 'S' } });
+    fireEvent.change(input, { target: { value: 'SK' } });
+    fireEvent.change(input, { target: { value: 'SKC-999' } });
+
+    expect(decodeFromVideoDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops every MediaStream track on video.srcObject when TicketQrScanner unmounts', async () => {
+    const trackStop = vi.fn();
+    class MockMediaStream {
+      getTracks() {
+        return [{ stop: trackStop }];
+      }
+    }
+    vi.stubGlobal('MediaStream', MockMediaStream);
+    const stream = new MockMediaStream();
+    decodeFromVideoDevice.mockImplementationOnce(
+      async (_deviceId: unknown, video: HTMLVideoElement) => {
+        Object.defineProperty(video, 'srcObject', {
+          configurable: true,
+          writable: true,
+          value: stream,
+        });
+        return { stop: vi.fn() };
+      },
+    );
+
+    const { unmount } = render(
+      <TicketQrScanner onTicketCode={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(
+      await screen.findByText('Đưa mã QR của vé vào khung hình.'),
+    ).toBeInTheDocument();
+
+    unmount();
+    expect(trackStop).toHaveBeenCalledTimes(1);
   });
 });

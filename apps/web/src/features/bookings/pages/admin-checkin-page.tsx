@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useState } from 'react';
+import { Suspense, lazy, useCallback, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -62,6 +62,11 @@ export default function AdminCheckInPage() {
   const [activeShowtimeId, setActiveShowtimeId] = useState('');
 
   const [ticketCodeInput, setTicketCodeInput] = useState('');
+  const ticketCodeInputRef = useRef(ticketCodeInput);
+  const updateTicketCodeInput = useCallback((value: string) => {
+    ticketCodeInputRef.current = value;
+    setTicketCodeInput(value);
+  }, []);
   const [cameraActive, setCameraActive] = useState(false);
   const [validationResult, setValidationResult] =
     useState<ValidationResult | null>(null);
@@ -71,8 +76,9 @@ export default function AdminCheckInPage() {
   const [logs, setLogs] = useState<CheckInLogEntry[]>([]);
 
   const showtimeOptionsQuery = useQuery({
-    queryKey: ['staff-showtimes', Boolean(accessToken)],
+    queryKey: ['staff-showtimes', user?.id ?? null],
     queryFn: () => fetchStaffShowtimes({ accessToken }),
+    enabled: Boolean(accessToken),
   });
   const showtimeOptions = showtimeOptionsQuery.data ?? [];
   const selectedShowtimeId =
@@ -85,8 +91,8 @@ export default function AdminCheckInPage() {
 
   const handleCheckTicket = useCallback(
     async (codeOverride?: string) => {
-      const code = codeOverride ?? ticketCodeInput;
-      if (codeOverride !== undefined) setTicketCodeInput(codeOverride);
+      const code = codeOverride ?? ticketCodeInputRef.current;
+      if (codeOverride !== undefined) updateTicketCodeInput(codeOverride);
       if (!selectedShowtimeId || !code.trim()) return;
       setIsChecking(true);
       setConfirmBanner(null);
@@ -116,7 +122,7 @@ export default function AdminCheckInPage() {
         setIsChecking(false);
       }
     },
-    [accessToken, selectedShowtimeId, ticketCodeInput, toast],
+    [accessToken, selectedShowtimeId, toast, updateTicketCodeInput],
   );
 
   const handleConfirmCheckIn = async () => {
@@ -172,7 +178,7 @@ export default function AdminCheckInPage() {
     [handleCheckTicket],
   );
 
-  if (audienceQuery.isError) {
+  if (showtimeOptionsQuery.isError || audienceQuery.isError) {
     return (
       <div className="grid min-w-0 gap-6">
         <title>Soát vé · SkyCinema</title>
@@ -186,7 +192,14 @@ export default function AdminCheckInPage() {
             action={
               <Button
                 type="button"
-                onClick={() => void audienceQuery.refetch()}
+                onClick={() => {
+                  if (showtimeOptionsQuery.isError) {
+                    void showtimeOptionsQuery.refetch();
+                  }
+                  if (audienceQuery.isError) {
+                    void audienceQuery.refetch();
+                  }
+                }}
               >
                 Thử lại
               </Button>
@@ -275,7 +288,8 @@ export default function AdminCheckInPage() {
           </p>
         </div>
 
-        {audienceQuery.isPending ? (
+        {showtimeOptionsQuery.isPending ||
+        (Boolean(selectedShowtimeId) && audienceQuery.isPending) ? (
           <SkeletonGroup
             label="Đang tải thống kê suất chiếu"
             className="grid grid-cols-1 gap-3 sm:grid-cols-3"
@@ -348,7 +362,7 @@ export default function AdminCheckInPage() {
                   spellCheck={false}
                   autoComplete="off"
                   value={ticketCodeInput}
-                  onChange={(e) => setTicketCodeInput(e.target.value)}
+                  onChange={(e) => updateTicketCodeInput(e.target.value)}
                   placeholder="TK-9A4F-7C2E…"
                   className="text-lg font-semibold tracking-wider uppercase tabular-nums"
                 />
@@ -512,7 +526,7 @@ export default function AdminCheckInPage() {
                   type="button"
                   variant="ghost"
                   onClick={() => {
-                    setTicketCodeInput('');
+                    updateTicketCodeInput('');
                     setValidationResult(null);
                   }}
                 >

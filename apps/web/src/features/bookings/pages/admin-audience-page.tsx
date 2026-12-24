@@ -38,8 +38,9 @@ export default function AdminAudiencePage() {
     enabled: Boolean(accessToken) && Boolean(showtimeId),
   });
   const showtimeOptionsQuery = useQuery({
-    queryKey: ['staff-showtimes', Boolean(accessToken)],
+    queryKey: ['staff-showtimes', user?.id ?? null],
     queryFn: () => fetchStaffShowtimes({ accessToken }),
+    enabled: Boolean(accessToken),
   });
   const showtimeOptions = showtimeOptionsQuery.data ?? [];
 
@@ -102,7 +103,10 @@ export default function AdminAudiencePage() {
     'status' in audienceQuery.error &&
     audienceQuery.error.status === 404;
 
-  if (audienceQuery.isError && !isAudienceNotFound) {
+  if (
+    (audienceQuery.isError && !isAudienceNotFound) ||
+    showtimeOptionsQuery.isError
+  ) {
     return (
       <div className="grid gap-6">
         <title>Khán giả của suất · SkyCinema</title>
@@ -116,7 +120,11 @@ export default function AdminAudiencePage() {
             action={
               <Button
                 type="button"
-                onClick={() => void audienceQuery.refetch()}
+                onClick={() => {
+                  if (audienceQuery.isError) void audienceQuery.refetch();
+                  if (showtimeOptionsQuery.isError)
+                    void showtimeOptionsQuery.refetch();
+                }}
               >
                 Thử lại
               </Button>
