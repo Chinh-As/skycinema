@@ -91,26 +91,25 @@ export function createAppWithLifecycle(
     );
   const notificationPayloadKey =
     env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY;
-  if (
-    env.NOTIFICATION_SERVICE_SECRET.length >= 32 &&
-    /^[a-f0-9]{64}$/i.test(notificationPayloadKey)
-  ) {
-    app.use(
-      '/api/v1/notifications/emails',
-      createNotificationEmailsRouter({
-        serviceSecret: env.NOTIFICATION_SERVICE_SECRET,
-        service: createNotificationEmailService({
-          database: db,
-          encryptionKey: notificationPayloadKey,
-          mailer: createNotificationMailer({
-            host: env.SMTP_HOST,
-            port: env.SMTP_PORT,
-            from: env.SMTP_FROM,
-          }),
-        }),
-      }),
-    );
-  }
+  app.use(
+    '/api/v1/notifications/emails',
+    createNotificationEmailsRouter({
+      serviceSecret: env.NOTIFICATION_SERVICE_SECRET,
+      service:
+        env.NOTIFICATION_SERVICE_SECRET.length >= 32 &&
+        /^[a-f0-9]{64}$/i.test(notificationPayloadKey)
+          ? createNotificationEmailService({
+              database: db,
+              encryptionKey: notificationPayloadKey,
+              mailer: createNotificationMailer({
+                host: env.SMTP_HOST,
+                port: env.SMTP_PORT,
+                from: env.SMTP_FROM,
+              }),
+            })
+          : null,
+    }),
+  );
   app.use(
     '/api/v1/internal/auth-emails',
     createAuthEmailRouter({
