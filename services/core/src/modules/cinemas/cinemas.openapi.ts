@@ -3,6 +3,7 @@ import {
   adminScheduleListSchema,
   scheduleQuerySchema,
   priceSheetSchema,
+  defaultPricesResponseSchema,
   scheduleIdSchema,
   showtimeInputSchema,
   showtimePatchSchema,
@@ -150,9 +151,9 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       summary,
       description:
         path === '/showtimes'
-          ? 'Admin hoặc quản lý rạp được gán gửi startsAtIso kèm múi giờ. Ngày chiếu tại Việt Nam phải từ ngày khởi chiếu. Core tính endsAtIso từ thời lượng phim. Cho phép suất kế tiếp bắt đầu đúng giờ kết thúc suất trước.'
+          ? 'Admin hoặc quản lý rạp được gán gửi startsAtIso kèm múi giờ. Ngày chiếu tại Việt Nam phải từ ngày khởi chiếu. Core tính endsAtIso từ thời lượng phim và sao chép giá mặc định của rạp nếu có. Cho phép suất kế tiếp bắt đầu đúng giờ kết thúc suất trước.'
           : path === '/showtimes/{id}'
-            ? 'Sửa lịch khi còn ở trạng thái draft. Gửi riêng status để chuyển trạng thái. Mở bán cần ghế khả dụng, đủ giá, ngày chiếu hợp lệ và còn hơn 15 phút trước giờ chiếu. Chỉ bắt đầu từ startsAtIso đến trước endsAtIso khi phòng chưa chiếu suất khác. Từ endsAtIso có thể kết thúc hoặc xác nhận đã chiếu nếu bỏ lỡ thao tác bắt đầu.'
+            ? 'Sửa lịch trong cùng rạp khi còn ở trạng thái draft. Gửi riêng status để chuyển trạng thái. Mở bán cần ghế khả dụng, đủ giá, ngày chiếu hợp lệ và còn hơn 15 phút trước giờ chiếu. Chỉ bắt đầu từ startsAtIso đến trước endsAtIso khi phòng chưa chiếu suất khác. Từ endsAtIso có thể kết thúc hoặc xác nhận đã chiếu nếu bỏ lỡ thao tác bắt đầu.'
             : undefined,
       security: [{ cinemasBearer: [] }],
       request: {
@@ -187,6 +188,32 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
   const duplicate = json('Mã đã được sử dụng', errorSchema);
 
   const paths: ResourcePath[] = [
+    {
+      method: 'get',
+      path: cinema + '/default-prices',
+      summary: 'Giá mặc định của rạp, null nếu chưa đặt',
+      request: inCinema,
+      responses: {
+        200: json('Giá mặc định', defaultPricesResponseSchema),
+        404: notFound,
+      },
+    },
+    {
+      method: 'put',
+      path: cinema + '/default-prices',
+      summary: 'Đặt giá mặc định cho suất tạo mới tại rạp (admin)',
+      request: {
+        ...inCinema,
+        body: {
+          required: true,
+          ...json('Giá theo loại ghế', priceSheetSchema),
+        },
+      },
+      responses: {
+        200: json('Giá đã lưu', defaultPricesResponseSchema),
+        404: notFound,
+      },
+    },
     {
       method: 'put',
       path: `${room}/seats`,

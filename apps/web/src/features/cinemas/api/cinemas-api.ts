@@ -1,5 +1,7 @@
 import {
   cinemaResponseSchema,
+  defaultPricesResponseSchema,
+  type PriceSheet,
   cinemaRoomResponseSchema,
   cinemaRoomSeatsResponseSchema,
   cinemaRoomsListResponseSchema,
@@ -18,6 +20,10 @@ export type CinemaAdminApi = {
   listCinemas(
     page: number,
   ): Promise<z.output<typeof cinemasListResponseSchema>>;
+  defaultPrices(
+    cinemaId: string,
+    prices?: PriceSheet,
+  ): Promise<PriceSheet | null>;
   getCinema(cinemaId: string): Promise<Cinema>;
   saveCinema(input: CreateCinema, cinemaId?: string): Promise<Cinema>;
   listRooms(
@@ -96,6 +102,15 @@ export function createCoreCinemaApi(token: string): CinemaAdminApi {
 
   return {
     listCinemas: (page) => request(pagination(page), cinemasListResponseSchema),
+    defaultPrices: async (id, prices) =>
+      (
+        await request(
+          cinemaPath(id) + '/default-prices',
+          defaultPricesResponseSchema,
+          prices ? 'PUT' : 'GET',
+          prices,
+        )
+      ).data,
     getCinema: async (id) =>
       (await request(cinemaPath(id), cinemaResponseSchema)).data,
     saveCinema: async (input, id) =>

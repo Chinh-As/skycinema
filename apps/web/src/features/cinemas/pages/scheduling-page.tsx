@@ -1,3 +1,4 @@
+import { DefaultPrices } from '../admin/default-prices';
 import { useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -48,7 +49,12 @@ function nextTransition(
       return {
         status: 'on_sale',
         label: 'Mở bán',
-        disabledReason: now >= cutoff ? 'Đã qua hạn mở bán' : undefined,
+        disabledReason:
+          now >= cutoff
+            ? 'Đã qua hạn mở bán'
+            : Object.keys(item.prices).length === 0
+              ? 'Cần quản trị viên đặt giá vé cho suất này'
+              : undefined,
         refreshAt: cutoff,
       };
     case 'on_sale':
@@ -243,6 +249,7 @@ function Management({
           </>
         )}
       </div>
+      {pricing && cinema && <DefaultPrices key={cinemaId} cinema={cinema} />}
       {error ? (
         <EmptyState
           variant="error"
