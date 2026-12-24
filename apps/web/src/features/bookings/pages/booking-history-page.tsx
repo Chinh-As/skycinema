@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { UserBookingListItem } from '@skycinema/contracts';
 import { ArrowRight, Ticket } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { SkyBand } from '@/components/sky/sky-band';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Pagination } from '@/components/ui/pagination';
@@ -12,7 +12,7 @@ import { Tabs, tabPanelProps } from '@/components/ui/tabs';
 import { useDemoState } from '@/hooks/use-demo-state';
 import { useAuth } from '@/features/auth/auth-context';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
-import { fetchBookingsList } from '../bookings-api';
+import { fetchMyBookings } from '../bookings-api';
 import { BookingStatusBadge } from '../components/booking-status-badge';
 import {
   computeRemainingHoldSeconds,
@@ -20,6 +20,14 @@ import {
 } from '../seat-map-logic';
 
 const DEFAULT_PAGE_SIZE = 4;
+
+function refundStatusLabel(booking: UserBookingListItem): string | undefined {
+  if (booking.refundStatus === 'refunded') return 'Đã hoàn tiền';
+  if (booking.refundStatus === 'pending' || booking.refundStatus === 'required')
+    return 'Đang hoàn tiền';
+  if (booking.refundStatus === 'failed') return 'Hoàn tiền thất bại';
+  return undefined;
+}
 
 function TicketStubVisual() {
   return (
@@ -67,16 +75,32 @@ export default function BookingHistoryPage() {
     'upcoming',
   );
   const [page, setPage] = useState(1);
+  const [fallbackNowMs] = useState(() => Date.now());
   const demo = useDemoState();
-  const { user } = useAuth();
+  const { user, accessToken, isBootstrapping } = useAuth();
   const pageSize = demo.pageSize ?? DEFAULT_PAGE_SIZE;
 
-  const allBookingsQuery = useQuery({
-    queryKey: ['bookings-history-all', user?.id ?? null],
-    queryFn: () => fetchBookingsList(),
+  const bookingsQuery = useQuery({
+    queryKey: [
+      'bookings-history-all',
+      user?.id ?? null,
+      activeTab,
+      page,
+      pageSize,
+    ],
+    queryFn: ({ signal }) =>
+      fetchMyBookings(
+        { tab: activeTab, page, pageSize },
+        { accessToken, signal },
+      ),
+    enabled: Boolean(accessToken) && demo.state === null,
   });
 
-  if (demo.state === 'loading' || allBookingsQuery.isPending) {
+  if (
+    demo.state === 'loading' ||
+    isBootstrapping ||
+    (demo.state === null && Boolean(accessToken) && bookingsQuery.isPending)
+  ) {
     return (
       <>
         <title>Vé của tôi · SkyCinema</title>
@@ -95,7 +119,59 @@ export default function BookingHistoryPage() {
     );
   }
 
-  if (demo.state === 'error' || allBookingsQuery.isError) {
+  const guestLookupAside = (
+    <aside className="flex flex-col justify-between gap-3 rounded-panel border border-border bg-accent/65 px-5 py-4 sm:flex-row sm:items-center">
+      <p className="text-sm text-foreground">
+        Đặt vé không cần tài khoản? Khách vãng lai có thể tra cứu nhanh bằng mã
+        đặt chỗ và email.
+      </p>
+      <Button
+        asChild
+        variant="link"
+        className="shrink-0 self-start sm:self-center"
+      >
+        <Link to="/lookup">
+          <span>Tra cứu vé ngay</span>
+          <ArrowRight className="size-4" aria-hidden="true" />
+        </Link>
+      </Button>
+    </aside>
+  );
+
+  if (!accessToken && demo.state === null) {
+    return (
+      <>
+        <title>Vé của tôi · SkyCinema</title>
+        <SkyBand title="Vé của tôi" />
+        <div className="page-container grid gap-5 py-5 md:gap-8 md:py-8">
+          <div className="rounded-panel border border-border bg-card shadow-panel">
+            <EmptyState
+              variant="empty"
+              headingLevel={2}
+              title="Đăng nhập để xem vé của bạn"
+              description="Thành viên có thể theo dõi vé sắp chiếu, tiếp tục đơn đang chờ và xem lịch sử hoàn tiền tại đây."
+              action={
+                <>
+                  <Button asChild>
+                    <Link to="/login">Đăng nhập</Link>
+                  </Button>
+                  <Button asChild variant="outline">
+                    <Link to="/showtimes">Xem lịch chiếu</Link>
+                  </Button>
+                </>
+              }
+            />
+          </div>
+          {guestLookupAside}
+        </div>
+      </>
+    );
+  }
+
+  if (
+    demo.state === 'error' ||
+    (Boolean(accessToken) && bookingsQuery.isError)
+  ) {
     return (
       <>
         <title>Vé của tôi · SkyCinema</title>
@@ -110,7 +186,7 @@ export default function BookingHistoryPage() {
               action={
                 <Button
                   type="button"
-                  onClick={() => void allBookingsQuery.refetch()}
+                  onClick={() => void bookingsQuery.refetch()}
                 >
                   Thử lại
                 </Button>
@@ -122,24 +198,21 @@ export default function BookingHistoryPage() {
     );
   }
 
-  const allBookings = demo.state === 'empty' ? [] : allBookingsQuery.data;
-  const upcomingList = allBookings.filter(
-    (b) =>
-      b.status === 'confirmed' ||
-      b.status === 'pending_payment' ||
-      b.status === 'holding',
-  );
-  const historyList = allBookings.filter(
-    (b) => b.status === 'cancelled' || b.status === 'expired',
-  );
-
-  const currentList = activeTab === 'upcoming' ? upcomingList : historyList;
-  const totalPages = Math.max(1, Math.ceil(currentList.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const pagedBookings = currentList.slice(
-    (safePage - 1) * pageSize,
-    safePage * pageSize,
-  );
+  const liveData = demo.state === 'empty' ? undefined : bookingsQuery.data;
+  const pagedBookings = liveData?.bookings ?? [];
+  const counts = liveData?.counts ?? { upcoming: 0, history: 0 };
+  const pagination = liveData?.pagination ?? {
+    page: 1,
+    pageSize,
+    total: 0,
+    totalPages: 1,
+  };
+  const parsedServerNow = liveData?.serverNowIso
+    ? Date.parse(liveData.serverNowIso)
+    : Number.NaN;
+  const referenceNowMs = Number.isNaN(parsedServerNow)
+    ? fallbackNowMs
+    : parsedServerNow;
 
   const handleSelectTab = (tab: 'upcoming' | 'history') => {
     setActiveTab(tab);
@@ -154,9 +227,6 @@ export default function BookingHistoryPage() {
       <div className="page-container grid gap-5 py-5 md:gap-8 md:py-8">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="highlight">Dữ liệu mẫu</Badge>
-            </div>
             <p className="text-base text-muted-foreground">
               Theo dõi vé sắp chiếu, tiếp tục đơn đang chờ hoặc xem lịch sử hoàn
               tiền.
@@ -164,7 +234,7 @@ export default function BookingHistoryPage() {
           </div>
 
           <Button asChild className="shrink-0 self-start sm:self-center">
-            <Link to="/showtimes/demo-showtime-01/seats">
+            <Link to="/showtimes">
               <Ticket className="size-4" aria-hidden="true" />
               <span>Đặt vé mới</span>
             </Link>
@@ -178,8 +248,8 @@ export default function BookingHistoryPage() {
           value={activeTab}
           onValueChange={handleSelectTab}
           items={[
-            { value: 'upcoming', label: `Sắp tới (${upcomingList.length})` },
-            { value: 'history', label: `Lịch sử (${historyList.length})` },
+            { value: 'upcoming', label: `Sắp tới (${counts.upcoming})` },
+            { value: 'history', label: `Lịch sử (${counts.history})` },
           ]}
         />
 
@@ -196,9 +266,7 @@ export default function BookingHistoryPage() {
                 description="Hãy chọn phim và suất chiếu phù hợp để bắt đầu đặt vé."
                 action={
                   <Button asChild>
-                    <Link to="/showtimes/demo-showtime-01/seats">
-                      Đặt vé mới
-                    </Link>
+                    <Link to="/showtimes">Đặt vé mới</Link>
                   </Button>
                 }
               />
@@ -211,11 +279,11 @@ export default function BookingHistoryPage() {
                   0,
                 );
                 const remainingHold =
-                  booking.status === 'pending_payment'
+                  booking.status === 'pending_payment' &&
+                  booking.holdExpiresAtIso
                     ? computeRemainingHoldSeconds(
                         booking.holdExpiresAtIso,
-                        // eslint-disable-next-line react-hooks/purity
-                        Date.now(),
+                        referenceNowMs,
                       )
                     : 0;
 
@@ -238,7 +306,7 @@ export default function BookingHistoryPage() {
                               remainingHold > 0
                                 ? `Còn ${formatCountdown(remainingHold)}`
                                 : booking.status === 'cancelled'
-                                  ? 'Hoàn tiền giả lập'
+                                  ? refundStatusLabel(booking)
                                   : undefined
                             }
                           />
@@ -276,14 +344,19 @@ export default function BookingHistoryPage() {
                       <div className="flex flex-wrap items-center gap-3">
                         {booking.status === 'pending_payment' ? (
                           <>
-                            <Button asChild>
-                              <Link
-                                to={`/payments?bookingId=${encodeURIComponent(booking.bookingId)}`}
-                              >
-                                Tiếp tục thanh toán
-                              </Link>
-                            </Button>
-                            <Button asChild variant="link">
+                            {remainingHold > 0 && (
+                              <Button asChild>
+                                <Link
+                                  to={`/payments?bookingId=${encodeURIComponent(booking.bookingId)}`}
+                                >
+                                  Tiếp tục thanh toán
+                                </Link>
+                              </Button>
+                            )}
+                            <Button
+                              asChild
+                              variant={remainingHold > 0 ? 'link' : 'outline'}
+                            >
                               <Link to={`/bookings/${booking.bookingId}`}>
                                 Chi tiết
                               </Link>
@@ -307,36 +380,22 @@ export default function BookingHistoryPage() {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {totalPages > 1 && (
+            {pagination.totalPages > 1 && (
               <span className="text-sm text-muted-foreground tabular-nums">
-                Trang {safePage} / {totalPages} · {currentList.length} đơn
+                Trang {pagination.page} / {pagination.totalPages} ·{' '}
+                {pagination.total} đơn
               </span>
             )}
             <Pagination
-              page={safePage}
-              pageCount={totalPages}
+              page={pagination.page}
+              pageCount={pagination.totalPages}
               onPageChange={setPage}
               label="Phân trang danh sách đặt chỗ"
             />
           </div>
         </div>
 
-        <aside className="flex flex-col justify-between gap-3 rounded-panel border border-border bg-accent/65 px-5 py-4 sm:flex-row sm:items-center">
-          <p className="text-sm text-foreground">
-            Đặt vé không cần tài khoản? Khách vãng lai có thể tra cứu nhanh bằng
-            mã đặt chỗ và email.
-          </p>
-          <Button
-            asChild
-            variant="link"
-            className="shrink-0 self-start sm:self-center"
-          >
-            <Link to="/lookup">
-              <span>Tra cứu vé ngay</span>
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Link>
-          </Button>
-        </aside>
+        {guestLookupAside}
       </div>
     </>
   );

@@ -168,6 +168,30 @@ export interface ConfirmedCheckInRecord {
   checkedInAtIso: string;
 }
 
+export interface UserBookingSummaryRecord {
+  id: string;
+  bookingCode: string;
+  showtimeId: string;
+  showtimeSnapshot: BookingShowtimeSnapshot | null;
+  status: BookingStatusDto;
+  totalVnd: number;
+  holdExpiresAt: Date;
+  createdAt: Date;
+  refundStatus: 'none' | 'required' | 'pending' | 'failed' | 'refunded';
+  refundAmountVnd: number;
+  seats: Array<{
+    seatCode: string;
+    seatType: 'standard' | 'vip' | 'couple';
+    seatCount: 1 | 2;
+    unitPriceVnd: number;
+  }>;
+}
+
+export interface UserBookingsListResult {
+  bookings: UserBookingSummaryRecord[];
+  serverNow: Date;
+}
+
 export interface BookingsRepository {
   getActiveOccupanciesForShowtime(
     showtimeId: string,
@@ -196,6 +220,11 @@ export interface BookingsRepository {
     bookingCode: string,
     email: string,
   ): Promise<BookingDetailRecord | null>;
+
+  listBookingsByUserId(
+    userId: string,
+    options?: { limit?: number },
+  ): Promise<UserBookingsListResult>;
 
   findHistoricalShowtimeSnapshot?(
     showtimeId: string,

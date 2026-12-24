@@ -21,6 +21,7 @@ import {
   lookupBookingResponseSchema,
   paymentCallbackAckSchema,
   paymentTransactionResponseSchema,
+  userBookingListResponseSchema,
   type PaymentTransactionResponse,
 } from '@skycinema/contracts';
 import { signPaymentCallback } from '@skycinema/contracts/payment-signature';
@@ -1018,6 +1019,211 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
       coreServer?.close();
       paymentServer.close();
     }
+  });
+
+  describe('Live user booking history (GET /api/v1/bookings)', () => {
+    async function createAuthenticatedBooking(
+      targetApp: ReturnType<typeof createApp>,
+      accessToken: string,
+      seatIds: string[],
+    ) {
+      const holdRes = await request(targetApp)
+        .post('/api/v1/showtimes/demo-showtime-01/holds')
+        .send({ seatIds });
+      expect(holdRes.status).toBe(201);
+      const guestCookie = extractCookie(holdRes, 'sky_guest_session');
+      const holdData = createSeatHoldResponseSchema.parse(holdRes.body).data;
+      const bookingRes = await request(targetApp)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Cookie', guestCookie)
+        .send({
+          holdId: holdData.holdId,
+          customerName: 'Thành Viên',
+          customerEmail: 'member@skycinema.vn',
+          customerPhone: '0912345678',
+          combos: [],
+        });
+      expect(bookingRes.status).toBe(201);
+      return bookingDetailResponseSchema.parse(bookingRes.body).data;
+    }
+
+    function confirmBooking(
+      targetRepo: InMemoryBookingsRepository,
+      booking: {
+        bookingCode: string;
+        totalVnd: number;
+      },
+    ) {
+      return targetRepo.handlePaymentCallbackAtomic({
+        paymentTransactionId: `tx-history-${randomUUID()}`,
+        bookingRef: booking.bookingCode,
+        paymentEventId: `evt-history-${randomUUID()}`,
+        status: 'succeeded',
+        amountVnd: booking.totalVnd,
+        confirmedAtIso: new Date().toISOString(),
+      });
+    }
+
+    it('returns 401 UNAUTHORIZED when unauthenticated', async () => {
+      const res = await request(app).get('/api/v1/bookings');
+      expect(res.status).toBe(401);
+      expect(errorSchema.parse(res.body).error.code).toBe('UNAUTHORIZED');
+    });
+
+    it('isolates user bookings, classifies tabs, counts, paginates and sorts newest first', async () => {
+      let tick = Date.now();
+      const localRepo = new InMemoryBookingsRepository({
+        nowProvider: () => new Date(tick),
+      });
+      const localApp = createApp({
+        bookingsRepository: localRepo,
+        seatLayoutProvider: new SeededSeatLayoutProvider(),
+        comboCatalogProvider: new SeededComboCatalogProvider(),
+        paymentServiceClient: new FakePaymentServiceClient(),
+        paymentCallbackSecret: CALLBACK_SECRET,
+      });
+      const userId = randomUUID();
+      const otherUserId = randomUUID();
+      const { accessToken } = await signAccessToken({
+        userId,
+        role: 'customer',
+        cinemaIds: [],
+      });
+      const { accessToken: otherToken } = await signAccessToken({
+        userId: otherUserId,
+        role: 'customer',
+        cinemaIds: [],
+      });
+
+      tick += 1000;
+      const pendingBooking = await createAuthenticatedBooking(
+        localApp,
+        accessToken,
+        ['seat-A1'],
+      );
+      tick += 1000;
+      const confirmedBooking = await createAuthenticatedBooking(
+        localApp,
+        accessToken,
+        ['seat-A2'],
+      );
+      expect(
+        (await confirmBooking(localRepo, confirmedBooking)).bookingStatus,
+      ).toBe('confirmed');
+      tick += 1000;
+      const cancelledBooking = await createAuthenticatedBooking(
+        localApp,
+        accessToken,
+        ['seat-A3'],
+      );
+      localRepo.cancelBookingForTest(cancelledBooking.id);
+      tick += 1000;
+      await createAuthenticatedBooking(localApp, otherToken, ['seat-A4']);
+      const { booking: guestBooking } = await createGuestBookingViaApi(
+        localApp,
+        ['seat-A5'],
+      );
+
+      const allRes = await request(localApp)
+        .get('/api/v1/bookings?tab=all')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(allRes.status).toBe(200);
+      const all = userBookingListResponseSchema.parse(allRes.body).data;
+      expect(all.bookings.map((b) => b.bookingCode)).toEqual([
+        cancelledBooking.bookingCode,
+        confirmedBooking.bookingCode,
+        pendingBooking.bookingCode,
+      ]);
+      expect(all.bookings).not.toContainEqual(
+        expect.objectContaining({ bookingCode: guestBooking.bookingCode }),
+      );
+      expect(all.counts).toEqual({ upcoming: 2, history: 1 });
+      expect(all.pagination).toEqual({
+        page: 1,
+        pageSize: 20,
+        total: 3,
+        totalPages: 1,
+      });
+      expect(all.bookings[2]?.holdExpiresAtIso).not.toBeNull();
+      expect(all.bookings[0]?.holdExpiresAtIso).toBeNull();
+
+      const upcomingRes = await request(localApp)
+        .get('/api/v1/bookings?tab=upcoming&page=1&pageSize=1')
+        .set('Authorization', `Bearer ${accessToken}`);
+      const upcomingPage1 = userBookingListResponseSchema.parse(
+        upcomingRes.body,
+      ).data;
+      expect(upcomingPage1.bookings.map((b) => b.bookingCode)).toEqual([
+        confirmedBooking.bookingCode,
+      ]);
+      expect(upcomingPage1.pagination).toEqual({
+        page: 1,
+        pageSize: 1,
+        total: 2,
+        totalPages: 2,
+      });
+
+      const upcomingPage2Res = await request(localApp)
+        .get('/api/v1/bookings?tab=upcoming&page=2&pageSize=1')
+        .set('Authorization', `Bearer ${accessToken}`);
+      const upcomingPage2 = userBookingListResponseSchema.parse(
+        upcomingPage2Res.body,
+      ).data;
+      expect(upcomingPage2.bookings.map((b) => b.bookingCode)).toEqual([
+        pendingBooking.bookingCode,
+      ]);
+
+      const historyRes = await request(localApp)
+        .get('/api/v1/bookings?tab=history')
+        .set('Authorization', `Bearer ${accessToken}`);
+      const history = userBookingListResponseSchema.parse(historyRes.body).data;
+      expect(history.bookings.map((b) => b.bookingCode)).toEqual([
+        cancelledBooking.bookingCode,
+      ]);
+      expect(history.counts).toEqual({ upcoming: 2, history: 1 });
+    });
+
+    it('lazy-expires stale pending bookings on read and moves them into history', async () => {
+      const userId = randomUUID();
+      const { accessToken } = await signAccessToken({
+        userId,
+        role: 'customer',
+        cinemaIds: [],
+      });
+      const pending = await createAuthenticatedBooking(app, accessToken, [
+        'seat-B1',
+      ]);
+      repo.backdateBookingHoldExpiryForTest(pending.id);
+
+      const res = await request(app)
+        .get('/api/v1/bookings')
+        .set('Authorization', `Bearer ${accessToken}`);
+      expect(res.status).toBe(200);
+      const data = userBookingListResponseSchema.parse(res.body).data;
+      expect(data.counts).toEqual({ upcoming: 0, history: 1 });
+      expect(data.bookings[0]?.bookingId).toBe(pending.id);
+      expect(data.bookings[0]?.status).toBe('expired');
+      expect(data.bookings[0]?.holdExpiresAtIso).toBeNull();
+      const stored = await repo.findBookingByIdOrCode(pending.id);
+      expect(stored?.status).toBe('expired');
+    });
+
+    it('returns 400 VALIDATION_ERROR for invalid query parameters', async () => {
+      const userId = randomUUID();
+      const { accessToken } = await signAccessToken({
+        userId,
+        role: 'customer',
+        cinemaIds: [],
+      });
+      for (const qs of ['tab=bogus', 'pageSize=999', 'page=0', 'extra=1']) {
+        const res = await request(app)
+          .get(`/api/v1/bookings?${qs}`)
+          .set('Authorization', `Bearer ${accessToken}`);
+        expect(res.status).toBe(400);
+        expect(errorSchema.parse(res.body).error.code).toBe('VALIDATION_ERROR');
+      }
+    });
   });
 });
 

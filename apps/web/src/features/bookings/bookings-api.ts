@@ -11,6 +11,7 @@ import {
   showtimeAudienceResponseSchema,
   staffShowtimesResponseSchema,
   ticketValidationResponseSchema,
+  userBookingListResponseSchema,
   type AdminBookingRefundRequest,
   type BookingDetailData,
   type BookingCancellationResult,
@@ -21,6 +22,7 @@ import {
   type LookupBookingSummary,
   type PaymentRefundResponse,
   type PaymentTransactionResponse,
+  type UserBookingListResponse,
 } from '@skycinema/contracts';
 import { ApiError, apiClient } from '../../lib/api';
 import {
@@ -242,6 +244,31 @@ export async function retryBookingRefundAdmin(
   }
 }
 
+export async function fetchMyBookings(
+  params?: {
+    tab?: 'all' | 'upcoming' | 'history';
+    page?: number;
+    pageSize?: number;
+  },
+  options?: { accessToken?: string | null; signal?: AbortSignal },
+): Promise<UserBookingListResponse['data']> {
+  const search = new URLSearchParams();
+  if (params?.tab) search.set('tab', params.tab);
+  if (params?.page) search.set('page', String(params.page));
+  if (params?.pageSize) search.set('pageSize', String(params.pageSize));
+  const qs = search.toString();
+  try {
+    const parsed = await apiClient.get(`/bookings${qs ? `?${qs}` : ''}`, {
+      schema: userBookingListResponseSchema,
+      accessToken: options?.accessToken ?? undefined,
+      signal: options?.signal,
+    });
+    return parsed.data;
+  } catch (error) {
+    mapBookingsError(error);
+  }
+}
+
 export async function fetchStaffBookings(
   filters: {
     query?: string;
@@ -334,51 +361,6 @@ async function findIndexByIdOrCode(idOrCode: string): Promise<number> {
       item.bookingId.toLowerCase() === normalized ||
       item.bookingCode.toLowerCase() === normalized,
   );
-}
-
-export async function fetchBookingsList(filter?: {
-  tab?: 'upcoming' | 'history';
-  status?: BookingStatus | 'all';
-  cinemaId?: string;
-  query?: string;
-}): Promise<BookingRecord[]> {
-  let list = (await getPreviewStore()).map(cloneBooking);
-
-  if (filter?.tab === 'upcoming') {
-    list = list.filter(
-      (b) =>
-        b.status === 'confirmed' ||
-        b.status === 'pending_payment' ||
-        b.status === 'holding',
-    );
-  } else if (filter?.tab === 'history') {
-    list = list.filter(
-      (b) => b.status === 'cancelled' || b.status === 'expired',
-    );
-  }
-
-  if (filter?.status && filter.status !== 'all') {
-    list = list.filter((b) => b.status === filter.status);
-  }
-
-  if (filter?.cinemaId && filter.cinemaId !== 'all') {
-    list = list.filter((b) => b.cinemaId === filter.cinemaId);
-  }
-
-  if (filter?.query) {
-    const q = filter.query.trim().toLowerCase();
-    if (q) {
-      list = list.filter(
-        (b) =>
-          b.bookingCode.toLowerCase().includes(q) ||
-          b.movieTitle.toLowerCase().includes(q) ||
-          b.customerNameMasked.toLowerCase().includes(q) ||
-          b.customerEmailMasked.toLowerCase().includes(q),
-      );
-    }
-  }
-
-  return list;
 }
 
 export async function fetchBookingById(

@@ -25,6 +25,8 @@ import {
   staffBookingListResponseSchema,
   staffShowtimesResponseSchema,
   ticketValidationResponseSchema,
+  userBookingListQuerySchema,
+  userBookingListResponseSchema,
 } from '@skycinema/contracts';
 
 export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
@@ -170,6 +172,34 @@ export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
         content: {
           'application/json': { schema: bookingCombosResponseSchema },
         },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/bookings',
+    summary:
+      'Liệt kê danh sách đặt chỗ của tài khoản hiện tại có phân trang và phân loại Sắp tới / Lịch sử',
+    security: [{ bearerAuth: [] }],
+    request: {
+      query: userBookingListQuerySchema,
+    },
+    responses: {
+      200: {
+        description:
+          'Danh sách đơn đặt chỗ thuộc chủ tài khoản kèm tổng đếm theo tab và phân trang',
+        content: {
+          'application/json': { schema: userBookingListResponseSchema },
+        },
+      },
+      400: {
+        description: 'Tham số lọc hoặc phân trang không hợp lệ',
+        content: { 'application/json': { schema: errorSchema } },
+      },
+      401: {
+        description: 'Chưa đăng nhập',
+        content: { 'application/json': { schema: errorSchema } },
       },
     },
   });
