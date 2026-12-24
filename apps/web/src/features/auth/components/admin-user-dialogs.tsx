@@ -61,12 +61,11 @@ export function UserFormDialog({
   const [customCinemaId, setCustomCinemaId] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  /* eslint-disable react-hooks/set-state-in-effect -- Reset form fields when the dialog opens. */
   useEffect(() => {
     if (!open) {
       return;
     }
-    setValidationError(null);
-    setCustomCinemaId('');
     if (editingUser) {
       setEmail(editingUser.email);
       setFullName(editingUser.fullName);
@@ -81,10 +80,11 @@ export function UserFormDialog({
       setPassword('');
       setRole(isManager ? 'staff' : 'staff');
       setCinemaIds(
-        isManager && actor.cinemaIds.length === 1 ? [actor.cinemaIds[0]] : [],
+        isManager && actor.cinemaIds.length === 1 ? [actor.cinemaIds[0]!] : [],
       );
     }
   }, [open, editingUser, isManager, actor.cinemaIds]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const roleNeedsCinemas = role === 'staff' || role === 'manager';
   const availableRoles: UserRole[] = isManager ? ['staff'] : [...USER_ROLES];
@@ -353,15 +353,7 @@ export function UserStatusDialog({
 }: UserStatusDialogProps) {
   const [lockedReason, setLockedReason] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
-
   const willLock = targetUser?.status !== 'locked';
-
-  useEffect(() => {
-    if (open) {
-      setLockedReason('');
-      setValidationError(null);
-    }
-  }, [open, targetUser]);
 
   if (!targetUser) {
     return null;

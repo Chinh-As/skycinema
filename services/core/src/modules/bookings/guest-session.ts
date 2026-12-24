@@ -32,6 +32,20 @@ export interface BookingRequestContext {
   primaryActor: BookingActor | null;
 }
 
+export function isBookingContextOwner(
+  booking: { userId: string | null; guestSessionHash: string | null },
+  context: BookingRequestContext,
+): boolean {
+  return (
+    (context.auth !== null &&
+      booking.userId !== null &&
+      booking.userId === context.auth.userId) ||
+    (context.guestSessionHash !== null &&
+      booking.guestSessionHash !== null &&
+      booking.guestSessionHash === context.guestSessionHash)
+  );
+}
+
 export function hashGuestSessionToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }

@@ -10,6 +10,7 @@ import type {
 } from '@skycinema/contracts';
 import {
   DuplicateEmailError,
+  InvalidCinemaAssignmentError,
   toAuthUser,
   type AuthRepository,
 } from './repository';
@@ -174,6 +175,13 @@ export function createAdminUsersService(repo: AuthRepository) {
             'Email đã được đăng ký',
           );
         }
+        if (error instanceof InvalidCinemaAssignmentError) {
+          throw new AuthHttpError(
+            400,
+            'INVALID_CINEMA_ASSIGNMENT',
+            'Một hoặc nhiều cụm rạp không tồn tại',
+          );
+        }
         throw error;
       }
     },
@@ -235,18 +243,30 @@ export function createAdminUsersService(repo: AuthRepository) {
         }
       }
 
-      const updated = await repo.updateAdminUser(targetUserId, {
-        fullName: input.fullName?.trim(),
-        phone:
-          input.phone === undefined
-            ? undefined
-            : input.phone === null
-              ? null
-              : input.phone.trim(),
-        role: input.role,
-        cinemaIds: nextCinemaIds,
-        assignedBy: actor.userId,
-      });
+      let updated: UserRecord | null;
+      try {
+        updated = await repo.updateAdminUser(targetUserId, {
+          fullName: input.fullName?.trim(),
+          phone:
+            input.phone === undefined
+              ? undefined
+              : input.phone === null
+                ? null
+                : input.phone.trim(),
+          role: input.role,
+          cinemaIds: nextCinemaIds,
+          assignedBy: actor.userId,
+        });
+      } catch (error) {
+        if (error instanceof InvalidCinemaAssignmentError) {
+          throw new AuthHttpError(
+            400,
+            'INVALID_CINEMA_ASSIGNMENT',
+            'Một hoặc nhiều cụm rạp không tồn tại',
+          );
+        }
+        throw error;
+      }
 
       if (!updated) {
         throw new AuthHttpError(

@@ -33,7 +33,8 @@ export function PosterArt({
   variant = 'poster',
   className,
 }: PosterArtProps) {
-  const [light, mid, dark] = paletteFor(seed);
+  const palette = paletteFor(seed) ?? ['#9cc9dc', '#2f6f95', '#0f3b5f'];
+  const [light, mid, dark] = palette;
   const isBanner = variant === 'banner';
 
   return (

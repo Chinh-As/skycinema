@@ -19,6 +19,25 @@ export const bookingCombosResponseSchema = z.object({
 });
 export type BookingCombosResponse = z.infer<typeof bookingCombosResponseSchema>;
 
+/** Cinema-scoped combo catalog (`GET /bookings/combos?cinemaId=`). */
+export const bookingCombosQuerySchema = z.strictObject({
+  cinemaId: z.string().uuid('Mã rạp không hợp lệ.'),
+});
+export type BookingCombosQuery = z.infer<typeof bookingCombosQuerySchema>;
+
+export const bookingComboItemSchema = comboCatalogItemSchema;
+export type BookingComboItem = ComboCatalogItem;
+
+export const cinemaBookingCombosResponseSchema = z.object({
+  data: z.object({
+    cinemaId: z.string().uuid(),
+    combos: z.array(bookingComboItemSchema),
+  }),
+});
+export type CinemaBookingCombosResponse = z.infer<
+  typeof cinemaBookingCombosResponseSchema
+>;
+
 export const seatHoldDetailSeatSchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1),
@@ -108,8 +127,23 @@ export const bookingTicketSchema = z.object({
   qrPayload: z.string().min(1),
   status: z.enum(['valid', 'used', 'voided']),
   issuedAtIso: z.string().datetime({ offset: true }),
+  seatCode: z.string().min(1).optional(),
 });
 export type BookingTicketDto = z.infer<typeof bookingTicketSchema>;
+export const ticketAdmissionSchema = bookingTicketSchema
+  .extend({
+    seatCode: z.string().min(1),
+  })
+  .strict();
+export type TicketAdmissionDto = z.infer<typeof ticketAdmissionSchema>;
+export const refundStatusSchema = z.enum([
+  'none',
+  'required',
+  'pending',
+  'failed',
+  'refunded',
+]);
+export type RefundStatusDto = z.infer<typeof refundStatusSchema>;
 
 export const bookingStatusHistoryItemSchema = z.object({
   fromStatus: bookingStatusSchema.nullable(),
@@ -186,7 +220,10 @@ export const bookingDetailDataSchema = z.object({
     emailMasked: z.string().min(1),
     phoneMasked: z.string().min(1),
   }),
+  tickets: z.array(ticketAdmissionSchema).max(8).optional(),
   ticket: bookingTicketSchema.nullable(),
+  refundStatus: refundStatusSchema.optional(),
+  refundAmountVnd: z.number().int().nonnegative().optional(),
   statusHistory: z.array(bookingStatusHistoryItemSchema),
 });
 export type BookingDetailData = z.infer<typeof bookingDetailDataSchema>;
@@ -230,3 +267,138 @@ export const lookupBookingResponseSchema = z.object({
   data: lookupBookingSummarySchema,
 });
 export type LookupBookingResponse = z.infer<typeof lookupBookingResponseSchema>;
+
+export const audienceTicketSchema = z.strictObject({
+  ticketCode: z.string().min(1),
+  bookingCode: z.string().min(1),
+  customerName: z.string().min(1),
+  seatCodes: z.array(z.string().min(1)).min(1),
+  ticketStatus: z.enum(['valid', 'used', 'voided']),
+  checkInStatus: z.enum(['not_checked_in', 'checked_in']),
+  checkedInAtIso: z.string().datetime({ offset: true }).nullable(),
+});
+export type AudienceTicketDto = z.infer<typeof audienceTicketSchema>;
+export const ticketValidationReasonSchema = z.enum([
+  'TICKET_NOT_FOUND',
+  'TICKET_INVALID',
+  'PAYMENT_NOT_CONFIRMED',
+  'TICKET_VOIDED',
+  'ALREADY_USED',
+  'WRONG_SHOWTIME',
+  'WRONG_CINEMA',
+]);
+export const ticketValidationResponseSchema = z.object({
+  data: z.discriminatedUnion('valid', [
+    z.strictObject({
+      valid: z.literal(true),
+      reasonCode: z.null(),
+      ticket: audienceTicketSchema.omit({
+        checkInStatus: true,
+        checkedInAtIso: true,
+      }),
+    }),
+    z.strictObject({
+      valid: z.literal(false),
+      reasonCode: ticketValidationReasonSchema,
+      ticket: audienceTicketSchema
+        .omit({ checkInStatus: true, checkedInAtIso: true })
+        .nullable(),
+    }),
+  ]),
+});
+export type TicketValidationResponse = z.infer<
+  typeof ticketValidationResponseSchema
+>;
+export const confirmCheckInRequestSchema = z.strictObject({
+  ticketCode: z.string().trim().min(1).max(64),
+});
+export const checkInResponseSchema = z.object({
+  data: z.object({
+    ticketCode: z.string().min(1),
+    bookingCode: z.string().min(1),
+    seatCodes: z.array(z.string().min(1)).min(1),
+    checkInStatus: z.literal('checked_in'),
+    checkedInAtIso: z.string().datetime({ offset: true }),
+  }),
+});
+export type ConfirmCheckInRequest = z.infer<typeof confirmCheckInRequestSchema>;
+export type CheckInResponse = z.infer<typeof checkInResponseSchema>;
+export const bookingCancellationResponseSchema = z.strictObject({
+  bookingId: z.string().uuid(),
+  bookingStatus: z.literal('cancelled'),
+  refundStatus: z.enum(['pending', 'failed', 'refunded']),
+  refundAmountVnd: z.number().int().nonnegative(),
+  refundId: z.string().uuid().nullable().optional(),
+});
+export type BookingCancellationResult = z.infer<
+  typeof bookingCancellationResponseSchema
+>;
+export const bookingCancellationApiResponseSchema = z.strictObject({
+  data: bookingCancellationResponseSchema,
+});
+export const staffShowtimeSchema = z.strictObject({
+  showtimeId: z.string().min(1),
+  cinemaId: z.string().min(1),
+  cinemaName: z.string().min(1),
+  roomName: z.string().min(1),
+  movieTitle: z.string().min(1),
+  startsAtIso: z.string().datetime({ offset: true }),
+});
+export type StaffShowtimeDto = z.infer<typeof staffShowtimeSchema>;
+export const staffShowtimesResponseSchema = z.strictObject({
+  data: z.array(staffShowtimeSchema),
+});
+
+export const staffBookingListQuerySchema = z.strictObject({
+  query: z.string().trim().max(120).optional(),
+  status: bookingStatusSchema.optional(),
+  cinemaId: z.string().uuid().optional(),
+});
+export type StaffBookingListQuery = z.infer<typeof staffBookingListQuerySchema>;
+
+export const staffBookingListItemSchema = z.strictObject({
+  bookingId: z.string().uuid(),
+  bookingCode: z.string().min(1),
+  status: bookingStatusSchema,
+  showtimeId: z.string().min(1),
+  movieTitle: z.string().min(1),
+  cinemaId: z.string().min(1),
+  cinemaName: z.string().min(1),
+  roomName: z.string().min(1),
+  startsAtIso: z.string().datetime({ offset: true }),
+  customerNameMasked: z.string().min(1),
+  seats: z.array(
+    z.strictObject({
+      code: z.string().min(1),
+      type: z.enum(['standard', 'vip', 'couple']),
+      priceVnd: z.number().int().nonnegative(),
+      seatCount: z.union([z.literal(1), z.literal(2)]),
+    }),
+  ),
+  totalVnd: z.number().int().nonnegative(),
+  refundStatus: refundStatusSchema,
+  refundAmountVnd: z.number().int().nonnegative(),
+  checkInStatus: z.enum(['not_checked_in', 'checked_in']),
+  statusHistory: z.array(
+    z.strictObject({
+      label: z.string().min(1),
+      atIso: z.string().datetime({ offset: true }),
+    }),
+  ),
+});
+export type StaffBookingListItem = z.infer<typeof staffBookingListItemSchema>;
+
+export const staffBookingListResponseSchema = z.strictObject({
+  data: z.strictObject({
+    bookings: z.array(staffBookingListItemSchema),
+    cinemas: z.array(
+      z.strictObject({
+        cinemaId: z.string().min(1),
+        name: z.string().min(1),
+      }),
+    ),
+  }),
+});
+export const showtimeAudienceResponseSchema = z.strictObject({
+  data: z.array(audienceTicketSchema),
+});

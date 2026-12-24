@@ -212,7 +212,7 @@ export function createInitialDemoBookings(): BookingRecord[] {
         { code: 'E6', type: 'vip', priceVnd: 95_000, seatCount: 1 },
         { code: 'H3-H4', type: 'couple', priceVnd: 210_000, seatCount: 2 },
       ],
-      combos: [{ ...DEMO_COMBOS[0], quantity: 1 }],
+      combos: DEMO_COMBOS[0] ? [{ ...DEMO_COMBOS[0], quantity: 1 }] : [],
       seatsSubtotalVnd: 400_000,
       combosSubtotalVnd: 145_000,
       totalVnd: 545_000,

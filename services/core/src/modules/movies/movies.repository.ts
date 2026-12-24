@@ -217,7 +217,7 @@ async function paginate(
     .limit(pageSize);
   return {
     rows,
-    pagination: { page, pageSize, total: Number(count[0].total) },
+    pagination: { page, pageSize, total: Number(count[0]?.total ?? 0) },
   };
 }
 
@@ -231,9 +231,10 @@ function toColumns(input: MovieUpdate) {
 }
 
 async function assertGenresExist(trx: Knex, genreIds: string[]) {
-  const [{ total }] = await trx('genres')
+  const rows = await trx('genres')
     .whereIn('id', genreIds)
     .count<{ total: string }[]>({ total: '*' });
+  const total = rows[0]?.total ?? '0';
   if (Number(total) !== genreIds.length) {
     throw new MovieError(400, 'GENRE_NOT_FOUND', 'Có thể loại không tồn tại');
   }
@@ -367,6 +368,9 @@ export function createMoviesRepository(db: Knex) {
 
     async remove(movieId: string) {
       const movie = await getAdminMovie(movieId);
+      if (!movie) {
+        throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
+      }
       if (movie.showtimeCount > 0) {
         throw new MovieError(
           409,
@@ -408,9 +412,10 @@ export function createMoviesRepository(db: Knex) {
         .returning(['id', 'name', 'slug']);
       if (!genre)
         throw new MovieError(404, 'GENRE_NOT_FOUND', 'Không tìm thấy thể loại');
-      const [{ total }] = await db('movie_genres')
+      const countRows = await db('movie_genres')
         .where({ genre_id: genreId })
         .count<{ total: string }[]>({ total: '*' });
+      const total = countRows[0]?.total ?? '0';
       return { ...genre, movieCount: Number(total) } as AdminGenreDto;
     },
 
@@ -418,9 +423,10 @@ export function createMoviesRepository(db: Knex) {
       const genre = await db('genres').where({ id: genreId }).first('id');
       if (!genre)
         throw new MovieError(404, 'GENRE_NOT_FOUND', 'Không tìm thấy thể loại');
-      const [{ total }] = await db('movie_genres')
+      const countRows = await db('movie_genres')
         .where({ genre_id: genreId })
         .count<{ total: string }[]>({ total: '*' });
+      const total = countRows[0]?.total ?? '0';
       if (Number(total) > 0) {
         throw new MovieError(
           409,

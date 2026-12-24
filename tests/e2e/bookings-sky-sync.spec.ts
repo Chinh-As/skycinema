@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 const BOOKING_ROUTES = [
   { path: '/showtimes/demo-showtime-01/seats', heading: 'Chọn ghế' },
@@ -24,12 +24,29 @@ const VIEWPORTS = [
 
 const SKY_MODES = ['day', 'dawn', 'dusk'] as const;
 
+async function openRoute(page: Page, path: string) {
+  await page.goto(path);
+  if (!path.startsWith('/admin/')) return;
+
+  const loginEmail = page.locator('#login-email');
+  const needsLogin = await page
+    .waitForSelector('#login-email', { state: 'visible', timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!needsLogin) return;
+
+  await loginEmail.fill('admin@skycinema.demo');
+  await page.locator('#login-password').fill('SkyCinema@2026');
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname + url.search === path);
+}
+
 test.describe('Bookings Sky UI sync across sky modes and viewports', () => {
   for (const route of BOOKING_ROUTES) {
     test(`renders ${route.path} cleanly without horizontal overflow`, async ({
       page,
     }) => {
-      await page.goto(route.path);
+      await openRoute(page, route.path);
       await expect(
         page.getByRole('heading', { level: 1, name: route.heading }),
       ).toBeVisible();
@@ -69,7 +86,7 @@ test.describe('Bookings Sky UI sync across sky modes and viewports', () => {
   test('renders not-found state for unknown showtime audience route', async ({
     page,
   }) => {
-    await page.goto('/admin/showtimes/unknown-showtime-999/audience');
+    await openRoute(page, '/admin/showtimes/unknown-showtime-999/audience');
     await expect(
       page.getByRole('heading', {
         level: 2,

@@ -2,12 +2,16 @@ import { Router, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import {
+  adminBookingRefundRequestSchema,
+  bookingCombosQuerySchema,
   createBookingRequestSchema,
   paymentSimulationRequestSchema,
   createSeatHoldRequestSchema,
   lookupBookingRequestSchema,
+  confirmCheckInRequestSchema,
+  staffBookingListQuerySchema,
 } from '@skycinema/contracts';
-import { optionalAuth } from '../auth/middleware';
+import { optionalAuth, requireAuth, requireRole } from '../auth/middleware';
 import { BookingsError } from './bookings.errors';
 import type { BookingsService } from './bookings.service';
 import {
@@ -124,6 +128,7 @@ export function createBookingsRouter(
           params.data.showtimeId,
           body.data.seatIds,
           actor,
+          body.data.expectedTicketCount,
         );
         res.status(201).json({ data });
       } catch (err) {
@@ -174,9 +179,18 @@ export function createBookingsRouter(
     }
   });
 
-  router.get('/bookings/combos', async (_req, res, next) => {
+  router.get('/bookings/combos', async (req, res, next) => {
     try {
-      const data = await service.listBookingCombos();
+      const query = bookingCombosQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          query.error.issues[0]?.message ?? 'Mã rạp (cinemaId) không hợp lệ.',
+          query.error.flatten(),
+        );
+      }
+      const data = await service.listBookingCombos(query.data.cinemaId);
       res.json({ data });
     } catch (err) {
       next(err);
@@ -337,6 +351,121 @@ export function createBookingsRouter(
       }
     },
   );
+
+  router.post(
+    '/bookings/:bookingId/cancel',
+    optionalAuth,
+    async (req, res, next) => {
+      try {
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+        const data = await service.cancelBooking(
+          params.data.bookingId,
+          resolveBookingRequestContext(req, res, { issueIfMissing: false }),
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/admin/bookings/:bookingId/cancel',
+    requireAuth,
+    async (req, res, next) => {
+      try {
+        if (!req.auth || !['admin', 'manager'].includes(req.auth.role)) {
+          throw new BookingsError(
+            403,
+            'FORBIDDEN',
+            'Bạn không có quyền hủy đơn với vai trò nhân viên.',
+          );
+        }
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+        const data = await service.cancelBookingAsStaff(
+          params.data.bookingId,
+          resolveBookingRequestContext(req, res, { issueIfMissing: false }),
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/bookings/:bookingId/refund-retry',
+    optionalAuth,
+    async (req, res, next) => {
+      try {
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+        const data = await service.retryBookingRefund(
+          params.data.bookingId,
+          resolveBookingRequestContext(req, res, { issueIfMissing: false }),
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/admin/bookings/:bookingId/refund-retry',
+    requireAuth,
+    async (req, res, next) => {
+      try {
+        if (!req.auth || !['admin', 'manager'].includes(req.auth.role)) {
+          throw new BookingsError(
+            403,
+            'FORBIDDEN',
+            'Bạn không có quyền thử lại hoàn tiền với vai trò nhân viên.',
+          );
+        }
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+        const data = await service.retryBookingRefundAsStaff(
+          params.data.bookingId,
+          resolveBookingRequestContext(req, res, { issueIfMissing: false }),
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   router.post('/internal/bookings/payment-callback', async (req, res, next) => {
     try {
       const reqWithRaw = req as Request & { rawBody?: string };
@@ -352,6 +481,161 @@ export function createBookingsRouter(
       next(err);
     }
   });
+
+  router.post('/internal/bookings/refund-callback', async (req, res, next) => {
+    try {
+      const reqWithRaw = req as Request & { rawBody?: string };
+      const ack = await service.processRefundCallback({
+        rawBody: reqWithRaw.rawBody ?? JSON.stringify(req.body ?? {}),
+        timestampHeader: req.get('X-Payment-Timestamp'),
+        signatureHeader: req.get('X-Payment-Signature'),
+        body: req.body,
+      });
+      res.json({ data: ack });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/staff/bookings', requireAuth, async (req, res, next) => {
+    try {
+      const query = staffBookingListQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          'Bộ lọc danh sách đặt chỗ không hợp lệ.',
+          query.error.flatten(),
+        );
+      }
+      const data = await service.getStaffBookings(query.data, req.auth ?? null);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/staff/showtimes', requireAuth, async (req, res, next) => {
+    try {
+      const data = await service.getStaffShowtimes(req.auth ?? null);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get(
+    '/staff/showtimes/:showtimeId/audience',
+    requireAuth,
+    async (req, res, next) => {
+      try {
+        const params = showtimeIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Mã suất chiếu không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+        const data = await service.getShowtimeAudience(
+          params.data.showtimeId,
+          req.auth ?? null,
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/staff/showtimes/:showtimeId/tickets/validate',
+    requireAuth,
+    async (req, res, next) => {
+      try {
+        const params = showtimeIdParamsSchema.safeParse(req.params);
+        const body = confirmCheckInRequestSchema.safeParse(req.body);
+        if (!params.success || !body.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Thông tin vé cần kiểm tra không hợp lệ.',
+          );
+        }
+        const data = await service.validateStaffTicket(
+          params.data.showtimeId,
+          body.data.ticketCode,
+          req.auth ?? null,
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/staff/showtimes/:showtimeId/check-ins',
+    requireAuth,
+    async (req, res, next) => {
+      try {
+        const params = showtimeIdParamsSchema.safeParse(req.params);
+        const body = confirmCheckInRequestSchema.safeParse(req.body);
+        if (!params.success || !body.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Thông tin xác nhận check-in không hợp lệ.',
+          );
+        }
+        const data = await service.confirmStaffCheckIn(
+          params.data.showtimeId,
+          body.data.ticketCode,
+          req.auth ?? null,
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/admin/bookings/:bookingId/refund',
+    requireAuth,
+    requireRole('admin', 'manager'),
+    async (req, res, next) => {
+      try {
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            params.error.issues[0]?.message ?? 'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+        const body = adminBookingRefundRequestSchema.safeParse(req.body);
+        if (!body.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            body.error.issues[0]?.message ?? 'Yêu cầu hoàn tiền không hợp lệ.',
+            body.error.flatten(),
+          );
+        }
+        const data = await service.refundBooking(
+          params.data.bookingId,
+          body.data,
+          req.auth!,
+        );
+        res.status(200).json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   return router;
 }

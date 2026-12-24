@@ -2,9 +2,13 @@ import { expirePending } from './outcome';
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 import { sendPaymentCallback, type DeliveryResult } from './sender';
+import { sendRefundCallback, type RefundDeliveryResult } from './refund-sender';
 const BACKOFF_MS = [10000, 30000, 120000, 300000];
-export function retryDelayMs(attempt: number) {
-  return BACKOFF_MS[Math.min(Math.max(attempt - 1, 0), BACKOFF_MS.length - 1)];
+export function retryDelayMs(attempt: number): number {
+  return (
+    BACKOFF_MS[Math.min(Math.max(attempt - 1, 0), BACKOFF_MS.length - 1)] ??
+    300000
+  );
 }
 export function createCallbackWorker(options: {
   database: Knex;
@@ -14,6 +18,7 @@ export function createCallbackWorker(options: {
   maxAttempts?: number;
   now?: () => Date;
   fetchImpl?: typeof fetch;
+  refundUrl?: string;
 }) {
   const { database } = options,
     now = options.now ?? (() => new Date());
@@ -28,6 +33,7 @@ export function createCallbackWorker(options: {
             'payment.succeeded',
             'payment.failed',
             'payment.expired',
+            'payment.refunded',
           ])
           .andWhere((q) => {
             q.where((sub) =>
@@ -87,13 +93,13 @@ export function createCallbackWorker(options: {
         return { ...row, attempt_count: count, lease_token: token };
       });
       if (!event) return false;
-      let result: DeliveryResult;
+      let result: DeliveryResult | RefundDeliveryResult;
       try {
         const payload =
           typeof event.payload === 'string'
             ? JSON.parse(event.payload)
             : event.payload;
-        result = await sendPaymentCallback({
+        const callbackOptions = {
           rawBody: event.raw_body,
           eventId: event.id,
           bookingRef: String(payload.bookingRef),
@@ -103,7 +109,16 @@ export function createCallbackWorker(options: {
           timestampSec: Math.floor(now().getTime() / 1000),
           timeoutMs: options.timeoutMs,
           fetchImpl: options.fetchImpl,
-        });
+        };
+        result =
+          event.event_type === 'payment.refunded'
+            ? await sendRefundCallback({
+                ...callbackOptions,
+                url:
+                  options.refundUrl ??
+                  options.url.replace(/payment-callback$/, 'refund-callback'),
+              })
+            : await sendPaymentCallback(callbackOptions);
       } catch {
         result = {
           kind: 'dead',
@@ -140,7 +155,10 @@ export function createCallbackWorker(options: {
             last_error_code: result.errorCode,
             delivered_at: delivery === 'delivered' ? finished : null,
             ack_payload: result.ack,
-            requires_refund: result.ack?.data.refundRequired ?? false,
+            requires_refund:
+              result.ack && 'refundRequired' in result.ack.data
+                ? result.ack.data.refundRequired
+                : false,
             updated_at: finished,
           })
           .returning('id');

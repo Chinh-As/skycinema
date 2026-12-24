@@ -1,13 +1,9 @@
-import express from 'express';
 import type { Knex } from 'knex';
-import cors from 'cors';
-import helmet from 'helmet';
-import cookieParser from 'cookie-parser';
-import compression from 'compression';
-import { rateLimit } from 'express-rate-limit';
-import pinoHttp from 'pino-http';
-import { randomUUID } from 'node:crypto';
-import swaggerUi from 'swagger-ui-express';
+import {
+  createBaseApp,
+  createRedisRateLimitStore,
+} from '@skycinema/service-kit';
+import { cinemaShowtimeLayoutParamsSchema } from '@skycinema/contracts';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
@@ -22,6 +18,8 @@ import {
   type AuthRepository,
   type GoogleOAuthProvider,
 } from './modules/auth';
+import { createKnexReportsRepository } from './modules/reports/reports.repository';
+import { createReportsRouter } from './modules/reports/reports.router';
 import { isBookingsError } from './modules/bookings/bookings.errors';
 import {
   PgBookingsRepository,
@@ -44,7 +42,6 @@ import {
 } from './modules/bookings/payment-client';
 import { createSchedulingRouter } from './modules/cinemas/scheduling.router';
 import { createCinemasRepository } from './modules/cinemas/cinemas.repository';
-import { cinemaShowtimeLayoutParamsSchema } from '@skycinema/contracts';
 import {
   createCinemasRouter,
   createShowtimeLayoutRouter,
@@ -69,6 +66,7 @@ export interface CreateAppOptions {
   paymentCallbackSecret?: string;
   lookupRateLimitMax?: number;
   assistantModel?: AssistantModel | null;
+  seatEventBus?: import('./modules/bookings/seat-stream').SeatEventBus;
 }
 
 function createDefaultAssistantModel() {
@@ -77,7 +75,7 @@ function createDefaultAssistantModel() {
     : null;
 }
 
-export function createApp({
+export function createAppWithLifecycle({
   database = db,
   authRepository,
   authEmailDispatcher,
@@ -89,61 +87,54 @@ export function createApp({
   paymentCallbackSecret,
   lookupRateLimitMax,
   assistantModel = createDefaultAssistantModel(),
+  seatEventBus,
 }: CreateAppOptions = {}) {
-  const app = express();
-  app.disable('x-powered-by');
-  app.set('trust proxy', env.TRUST_PROXY_HOPS);
-  app.use(
-    pinoHttp({
-      level: env.LOG_LEVEL,
-      genReqId: () => randomUUID(),
-      redact: [
-        'req.headers.authorization',
-        'req.headers.cookie',
-        'res.headers["set-cookie"]',
-      ],
-    }),
-  );
-  app.use((req, res, next) => {
-    res.setHeader('X-Request-Id', String(req.id));
-    res.setHeader('Cache-Control', 'no-store');
-    next();
+  const base = createBaseApp({
+    service: 'core',
+    database,
+    logLevel: env.LOG_LEVEL,
+    corsOrigin: env.CORS_ORIGIN,
+    trustProxyHops: env.TRUST_PROXY_HOPS,
+    rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
+    rateLimitMax: env.RATE_LIMIT_MAX,
+    ...(env.REDIS_URL
+      ? { rateLimitStore: createRedisRateLimitStore(env.REDIS_URL) }
+      : {}),
+    metricsToken: env.METRICS_TOKEN,
+    enableApiDocs: env.ENABLE_API_DOCS,
+    openapi: openapi as unknown as Record<string, unknown>,
+    captureRawBody: true,
   });
-  app.use(helmet());
-  app.use(
-    cors({
-      origin: env.CORS_ORIGIN.split(',').map((v) => v.trim()),
-      credentials: true,
-    }),
-  );
-  app.use(compression());
-  app.use(
-    express.json({
-      limit: '100kb',
-      verify: (req, _res, buf) => {
-        (req as express.Request & { rawBody?: string }).rawBody =
-          buf.toString('utf8');
+  const { app, metrics } = base;
+
+  metrics.registerGaugeCollector(async () => {
+    const [holdsRow, bookingRow] = await Promise.all([
+      database('seat_holds')
+        .where({ status: 'active' })
+        .where('expires_at', '>', database.fn.now())
+        .count<{ count: string }[]>('* as count')
+        .first(),
+      database('bookings')
+        .select(
+          database.raw('COUNT(*)::int AS total'),
+          database.raw(
+            "COUNT(*) FILTER (WHERE status = 'confirmed')::int AS confirmed",
+          ),
+        )
+        .first<{ total: number; confirmed: number }>(),
+    ]);
+    const activeHolds = Number(holdsRow?.count ?? 0);
+    const total = Number(bookingRow?.total ?? 0);
+    const confirmed = Number(bookingRow?.confirmed ?? 0);
+    return [
+      { name: 'active_seat_holds', value: activeHolds },
+      { name: 'bookings_total', value: total },
+      { name: 'bookings_confirmed_total', value: confirmed },
+      {
+        name: 'booking_conversion_ratio',
+        value: total > 0 ? Number((confirmed / total).toFixed(4)) : 0,
       },
-    }),
-  );
-  app.use(cookieParser());
-  app.use(
-    '/api',
-    rateLimit({
-      windowMs: 60000,
-      limit: 120,
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-      handler: (req, res) => {
-        res.status(429).json({
-          error: { code: 'RATE_LIMITED', message: 'Quá nhiều yêu cầu' },
-          requestId: String(req.id),
-        });
-      },
-    }),
-  );
-  app.get('/api/v1/health', (_req, res) => {
-    res.json({ data: { service: 'core', status: 'ok' } });
+    ];
   });
   app.get('/api/v1/ready', async (req, res) => {
     try {
@@ -156,10 +147,6 @@ export function createApp({
       });
     }
   });
-  app.get('/openapi.json', (_req, res) => {
-    res.json(openapi);
-  });
-  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
   const resolvedEmailDispatcher =
     authEmailDispatcher ?? createAuthEmailDispatcher();
@@ -182,6 +169,10 @@ export function createApp({
     ),
   );
   app.use('/api/v1/admin/users', createAdminUsersRouter(resolvedAuthRepo));
+  app.use(
+    '/api/v1/admin/reports',
+    createReportsRouter(createKnexReportsRepository(database), database),
+  );
   app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use('/api/v1', createMoviesRouter(database));
@@ -189,6 +180,7 @@ export function createApp({
   app.use('/api/v1/assistant', createAssistantRouter(database, assistantModel));
 
   app.use('/api/v1', createSchedulingRouter(database));
+
   const resolvedBookingsRepository =
     bookingsRepository ?? new PgBookingsRepository(database);
   const fallback = createDefaultSeatLayoutProvider(env.CINEMAS_API_BASE_URL);
@@ -222,6 +214,8 @@ export function createApp({
     resolvedComboCatalogProvider,
     resolvedPaymentServiceClient,
     paymentCallbackSecret ?? env.PAYMENT_CALLBACK_SECRET,
+    seatEventBus,
+    database,
   );
   app.use(
     '/api/v1',
@@ -229,46 +223,21 @@ export function createApp({
       lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
     }),
   );
-  app.use((req, res) => {
-    res.status(404).json({
-      error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài nguyên' },
-      requestId: String(req.id),
-    });
+
+  base.finish({
+    mapError: (err) =>
+      isBookingsError(err)
+        ? {
+            status: err.status,
+            code: err.code,
+            message: err.message,
+            details: err.details,
+          }
+        : null,
   });
+  return base;
+}
 
-  const errorHandler: express.ErrorRequestHandler = (err, req, res, _next) => {
-    if (isBookingsError(err)) {
-      res.status(err.status).json({
-        error: {
-          code: err.code,
-          message: err.message,
-          ...(err.details !== undefined ? { details: err.details } : {}),
-        },
-        requestId: String(req.id),
-      });
-      return;
-    }
-
-    const status =
-      err?.type === 'entity.too.large'
-        ? 413
-        : err instanceof SyntaxError
-          ? 400
-          : 500;
-    req.log.error({ code: status }, 'Request failed');
-    res.status(status).json({
-      error: {
-        code:
-          status === 500
-            ? 'INTERNAL_ERROR'
-            : status === 413
-              ? 'BODY_TOO_LARGE'
-              : 'INVALID_JSON',
-        message: status === 500 ? 'Lỗi hệ thống' : 'Yêu cầu không hợp lệ',
-      },
-      requestId: String(req.id),
-    });
-  };
-  app.use(errorHandler);
-  return app;
+export function createApp(options: CreateAppOptions = {}) {
+  return createAppWithLifecycle(options).app;
 }

@@ -9,7 +9,12 @@ import {
   type ReactNode,
 } from 'react';
 import type { AuthSessionResponse, AuthUser } from '@skycinema/contracts';
-import { ApiError, apiRequest } from '../../lib/api';
+import {
+  ApiError,
+  apiRequest,
+  setAuthRefreshHandler,
+  setAuthTokenProvider,
+} from '../../lib/api';
 import { logoutSession, refreshSession } from './api';
 
 type AuthSession = {
@@ -22,6 +27,7 @@ type AuthContextValue = {
   accessToken: string | null;
   isAuthenticated: boolean;
   isBootstrapping: boolean;
+  isLoading: boolean;
   setSession: (session: AuthSessionResponse['data']) => void;
   updateUser: (user: AuthUser) => void;
   refreshAccessToken: () => Promise<string | null>;
@@ -56,9 +62,9 @@ export function getUserInitials(fullName: string): string {
     return 'U';
   }
   if (words.length === 1) {
-    return words[0].slice(0, 2).toUpperCase();
+    return words[0]!.slice(0, 2).toUpperCase();
   }
-  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+  return (words[0]![0]! + words[words.length - 1]![0]!).toUpperCase();
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -99,6 +105,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionState(next);
     return next.accessToken;
   }, []);
+
+  useEffect(() => {
+    setAuthTokenProvider(() => sessionRef.current?.accessToken ?? null);
+    setAuthRefreshHandler(refreshAccessToken);
+    return () => {
+      setAuthRefreshHandler(null);
+      setAuthTokenProvider(() => null);
+    };
+  }, [refreshAccessToken]);
 
   useEffect(() => {
     let active = true;
@@ -167,6 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accessToken: session?.accessToken ?? null,
       isAuthenticated: Boolean(session),
       isBootstrapping,
+      isLoading: isBootstrapping,
       setSession,
       updateUser,
       refreshAccessToken,

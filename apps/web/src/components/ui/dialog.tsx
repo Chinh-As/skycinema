@@ -29,6 +29,8 @@ export function Dialog({
   const descriptionId = useId();
 
   return (
+    // Native <dialog> handles Escape via onCancel; backdrop click closes when dismissible.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}

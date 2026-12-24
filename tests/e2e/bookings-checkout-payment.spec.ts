@@ -13,12 +13,16 @@ test.describe('Bookings End-to-End Weekly Flow (Spec 005)', () => {
     page,
     request,
   }) => {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(window, 'WebSocket');
+    });
     // 1. Chọn ghế trên sơ đồ thật
     await page.goto('/showtimes/demo-showtime-01/seats');
     await expect(
       page.getByRole('heading', { level: 1, name: 'Chọn ghế' }),
     ).toBeVisible();
 
+    await page.getByRole('button', { name: '1', exact: true }).click();
     const seatA8 = page.getByRole('button', { name: /Ghế A8/i });
     await expect(seatA8).toBeVisible();
     await seatA8.click();

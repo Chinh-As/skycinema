@@ -26,6 +26,7 @@ function TrailerPlayer({ url, title }: { url: string; title: string }) {
     );
   }
   return (
+    // eslint-disable-next-line jsx-a11y/media-has-caption
     <video src={url} controls preload="metadata" className="size-full">
       Trình duyệt của bạn không phát được video này.
     </video>

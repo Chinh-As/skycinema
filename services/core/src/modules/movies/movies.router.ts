@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router, type ErrorRequestHandler } from 'express';
 import type { Knex } from 'knex';
 import { ZodError } from 'zod';
@@ -75,11 +76,32 @@ export function createMoviesRouter(db: Knex) {
   const router = Router();
   const movies = createMoviesRepository(db);
 
+  const setPublicCache = (
+    res: import('express').Response,
+    payload: unknown,
+  ) => {
+    const body = JSON.stringify(payload);
+    const etag = `W/"${createHash('sha1').update(body).digest('base64url')}"`;
+    res.setHeader(
+      'Cache-Control',
+      'public, max-age=60, stale-while-revalidate=300',
+    );
+    res.setHeader('ETag', etag);
+    if (res.req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.type('application/json').send(body);
+  };
+
   router.get('/movies', async (req, res) => {
-    res.json(await movies.listPublic(movieListQuerySchema.parse(req.query)));
+    setPublicCache(
+      res,
+      await movies.listPublic(movieListQuerySchema.parse(req.query)),
+    );
   });
   router.get('/movies/featured', async (_req, res) => {
-    res.json(await movies.listFeatured());
+    setPublicCache(res, await movies.listFeatured());
   });
   router.get('/movies/suggestions', async (req, res) => {
     const { q } = movieSuggestQuerySchema.parse(req.query);
@@ -90,7 +112,7 @@ export function createMoviesRouter(db: Knex) {
     res.json({ data: await movies.getPublic(movieId) });
   });
   router.get('/genres', async (_req, res) => {
-    res.json(await movies.listGenres());
+    setPublicCache(res, await movies.listGenres());
   });
 
   router.use(handleMovieError);
@@ -109,6 +131,13 @@ export function createAdminMoviesRouter(db: Knex) {
   });
   router.post('/movies', async (req, res) => {
     const movie = await movies.create(movieInputSchema.parse(req.body));
+    if (!movie) {
+      res.status(500).json({
+        error: { code: 'CREATE_FAILED', message: 'Không thể tạo phim' },
+        requestId: String(req.id),
+      });
+      return;
+    }
     res
       .location(`${req.baseUrl}/movies/${movie.id}`)
       .status(201)

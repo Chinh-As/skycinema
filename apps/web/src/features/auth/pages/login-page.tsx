@@ -49,7 +49,9 @@ export function LoginPage() {
   const navigate = useNavigate();
   const { setSession } = useAuth();
   const locationState = (location.state as LoginLocationState) ?? null;
-  const safeReturnTo = sanitizeReturnTo(searchParams.get('returnTo'));
+  const safeReturnTo = sanitizeReturnTo(
+    searchParams.get('redirect') ?? searchParams.get('returnTo'),
+  );
   const oauthErrorCode = searchParams.get('oauthError');
   const oauthErrorMessage = oauthErrorCode
     ? (OAUTH_ERROR_MESSAGES[oauthErrorCode] ??
@@ -68,6 +70,7 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors },
   } = useForm<LoginRequest>({
     resolver: zodResolver(loginRequestSchema),
@@ -174,9 +177,18 @@ export function LoginPage() {
         {serverError || oauthErrorMessage ? (
           <div
             role="alert"
-            className="rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
+            className="space-y-2 rounded-control border border-destructive/30 bg-destructive-soft p-3 text-sm font-medium text-destructive"
           >
-            {serverError ?? oauthErrorMessage}
+            <p>{serverError ?? oauthErrorMessage}</p>
+            {loginMutation.error instanceof ApiError &&
+            loginMutation.error.code === 'EMAIL_NOT_VERIFIED' ? (
+              <Link
+                to={`/verify-email?email=${encodeURIComponent(getValues('email').trim())}`}
+                className="inline-block font-semibold underline underline-offset-4"
+              >
+                Gửi lại email xác thực
+              </Link>
+            ) : null}
           </div>
         ) : null}
 

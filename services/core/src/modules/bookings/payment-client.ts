@@ -1,5 +1,8 @@
 import {
+  paymentRefundResponseSchema,
   paymentTransactionResponseSchema,
+  type PaymentRefundRequest,
+  type PaymentRefundResponse,
   paymentCompletionResponseSchema,
   type PaymentTransactionRequest,
   type PaymentTransactionResponse,
@@ -22,24 +25,71 @@ export interface PaymentServiceClient {
   getTransaction(
     paymentTransactionId: string,
   ): Promise<PaymentTransactionResponse | null>;
+  refundTransaction(
+    paymentTransactionId: string,
+    input: PaymentRefundRequest,
+    idempotencyKey: string,
+  ): Promise<PaymentRefundResponse>;
 }
 
 export class HttpPaymentServiceClient implements PaymentServiceClient {
   private readonly baseUrl: string;
   private readonly secret: string;
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: {
     baseUrl?: string;
     secret?: string;
     timeoutMs?: number;
+    maxRetries?: number;
     fetchFn?: typeof fetch;
   }) {
     this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
     this.secret = options.secret ?? '';
     this.timeoutMs = options.timeoutMs ?? 5000;
+    this.maxRetries = options.maxRetries ?? 2;
     this.fetchFn = options.fetchFn ?? fetch;
+  }
+
+  private async fetchWithRetry(
+    url: string,
+    init: RequestInit,
+    requestId?: string,
+  ): Promise<Response> {
+    const headers = {
+      ...(init.headers as Record<string, string>),
+      ...(requestId ? { 'X-Request-Id': requestId } : {}),
+    };
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      try {
+        const res = await this.fetchFn(url, {
+          ...init,
+          headers,
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        if (
+          res.status >= 500 &&
+          res.status !== 503 &&
+          attempt < this.maxRetries
+        ) {
+          const jitter = Math.floor(Math.random() * 50);
+          await new Promise((r) => setTimeout(r, 80 * 2 ** attempt + jitter));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        lastError = err;
+        if (attempt < this.maxRetries) {
+          const jitter = Math.floor(Math.random() * 50);
+          await new Promise((r) => setTimeout(r, 80 * 2 ** attempt + jitter));
+          continue;
+        }
+      }
+    }
+    throw lastError;
   }
 
   private assertConfigured(): void {
@@ -54,12 +104,13 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
 
   async createTransaction(
     input: PaymentTransactionRequest,
+    requestId?: string,
   ): Promise<CreatePaymentTransactionResult> {
     this.assertConfigured();
 
     let response: Response;
     try {
-      response = await this.fetchFn(
+      response = await this.fetchWithRetry(
         `${this.baseUrl}/api/v1/payments/transactions`,
         {
           method: 'POST',
@@ -69,8 +120,8 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
             'X-Service-Secret': this.secret,
           },
           body: JSON.stringify(input),
-          signal: AbortSignal.timeout(this.timeoutMs),
         },
+        requestId,
       );
     } catch {
       throw new BookingsError(
@@ -169,12 +220,13 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
   }
   async getTransaction(
     paymentTransactionId: string,
+    requestId?: string,
   ): Promise<PaymentTransactionResponse | null> {
     this.assertConfigured();
 
     let response: Response;
     try {
-      response = await this.fetchFn(
+      response = await this.fetchWithRetry(
         `${this.baseUrl}/api/v1/payments/transactions/${encodeURIComponent(paymentTransactionId)}`,
         {
           method: 'GET',
@@ -182,8 +234,8 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
             Accept: 'application/json',
             'X-Service-Secret': this.secret,
           },
-          signal: AbortSignal.timeout(this.timeoutMs),
         },
+        requestId,
       );
     } catch {
       throw new BookingsError(
@@ -233,6 +285,61 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
       );
     }
 
+    return parsed.data;
+  }
+
+  async refundTransaction(
+    paymentTransactionId: string,
+    input: PaymentRefundRequest,
+    idempotencyKey: string,
+    requestId?: string,
+  ): Promise<PaymentRefundResponse> {
+    this.assertConfigured();
+
+    let response: Response;
+    try {
+      response = await this.fetchWithRetry(
+        `${this.baseUrl}/api/v1/payments/transactions/${encodeURIComponent(paymentTransactionId)}/refund`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-Service-Secret': this.secret,
+            'Idempotency-Key': idempotencyKey,
+            'X-Caller-Service': 'core',
+          },
+          body: JSON.stringify(input),
+        },
+        requestId,
+      );
+    } catch {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Không thể kết nối dịch vụ thanh toán để hoàn tiền.',
+      );
+    }
+
+    if (!response.ok) {
+      throw new BookingsError(
+        response.status === 409 || response.status === 404
+          ? response.status
+          : 502,
+        response.status === 409 ? 'REFUND_CONFLICT' : 'PAYMENT_SERVICE_ERROR',
+        'Dịch vụ thanh toán từ chối yêu cầu hoàn tiền.',
+      );
+    }
+
+    const rawJson: unknown = await response.json();
+    const parsed = paymentRefundResponseSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      throw new BookingsError(
+        502,
+        'PAYMENT_SERVICE_ERROR',
+        'Dữ liệu hoàn tiền từ dịch vụ thanh toán không khớp hợp đồng.',
+      );
+    }
     return parsed.data;
   }
 }

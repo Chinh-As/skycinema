@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { reapExpiredHoldsAndBookings } from '../services/core/src/modules/bookings/hold-reaper-worker';
+import {
+  SeatEventBus,
+  type SeatDeltaEvent,
+} from '../services/core/src/modules/bookings/seat-stream';
 import request from 'supertest';
 import {
   afterAll,
@@ -54,6 +59,32 @@ describe('Bookings Seat Hold API & Concurrency/Expiration (In-Memory Repository)
       bookingsRepository: repo,
       seatLayoutProvider: new SeededSeatLayoutProvider(),
     });
+  });
+
+  it('rejects mismatched admission counts without holding a seat', async () => {
+    const map = await request(app).get(
+      '/api/v1/showtimes/demo-showtime-01/seats',
+    );
+    const cookie = extractGuestCookie(map);
+    const seat = showtimeSeatsResponseSchema
+      .parse(map.body)
+      .data.seats.find(
+        (item) => item.status === 'available' && item.type === 'standard',
+      )!;
+    const rejected = await request(app)
+      .post('/api/v1/showtimes/demo-showtime-01/holds')
+      .set('Cookie', cookie)
+      .send({ seatIds: [seat.id], expectedTicketCount: 2 });
+    expect(rejected.status).toBe(400);
+    expect(errorSchema.parse(rejected.body).error).toMatchObject({
+      code: 'SEAT_COUNT_MISMATCH',
+      details: { expectedTicketCount: 2, actualTicketCount: 1 },
+    });
+    const accepted = await request(app)
+      .post('/api/v1/showtimes/demo-showtime-01/holds')
+      .set('Cookie', cookie)
+      .send({ seatIds: [seat.id], expectedTicketCount: 1 });
+    expect(accepted.status).toBe(201);
   });
 
   it('T015: reads showtime seat map with 3 seat types, issues HttpOnly SameSite=Strict cookie, and handles 404', async () => {
@@ -871,6 +902,160 @@ describe.skipIf(!shouldRunPgSuite)(
         })
         .count<{ count: string }[]>('* as count');
       expect(Number(a2StillActive[0].count)).toBe(1);
+    });
+
+    it('T053: reaps overdue seat holds and emits seat_events deltas via SeatEventBus', async () => {
+      const bus = new SeatEventBus();
+      const received: SeatDeltaEvent[] = [];
+      const unsub = bus.subscribe(pgTestShowtimeId, (ev) => received.push(ev));
+      const holdId = randomUUID();
+      const createdAt = new Date(Date.now() - 10 * 60_000);
+      const expiresAt = new Date(Date.now() - 5 * 60_000);
+
+      try {
+        await pgDb('seat_holds').insert({
+          id: holdId,
+          showtime_id: pgTestShowtimeId,
+          holder_type: 'guest',
+          guest_session_hash: `reaper-${holdId}`,
+          status: 'active',
+          created_at: createdAt,
+          expires_at: expiresAt,
+        });
+        await pgDb('seat_hold_items').insert({
+          id: randomUUID(),
+          hold_id: holdId,
+          showtime_id: pgTestShowtimeId,
+          seat_id: 'seat-reap-1',
+          seat_code: 'R1',
+          seat_type: 'standard',
+          seat_count: 1,
+          unit_price_vnd: 75_000,
+          is_active: true,
+        });
+
+        const reaped = await reapExpiredHoldsAndBookings({
+          database: pgDb,
+          seatEventBus: bus,
+        });
+        expect(reaped.expiredHolds).toBeGreaterThanOrEqual(1);
+
+        const row = await pgDb('seat_holds').where({ id: holdId }).first();
+        expect(row.status).toBe('expired');
+        expect(
+          received.some((e) =>
+            e.changedSeats.some(
+              (s) => s.seatId === 'seat-reap-1' && s.status === 'available',
+            ),
+          ),
+        ).toBe(true);
+      } finally {
+        unsub();
+        await pgDb('seat_holds').where({ id: holdId }).del();
+      }
+    });
+
+    it('T009: persists HeldSeat.seat_count, rejects incomplete couple pairs, enforces 8-admission ceiling, cutoff, and concurrent mismatch attempts', async () => {
+      if (!pgDb || !pgApp) {
+        throw new Error('PostgreSQL test app was not initialized');
+      }
+
+      const rA = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const rB = await request(pgApp).get(
+        `/api/v1/showtimes/${pgTestShowtimeId}/seats`,
+      );
+      const cookieA = extractGuestCookie(rA);
+      const cookieB = extractGuestCookie(rB);
+
+      // 1. Valid hold with 1 single (count=1) + 1 couple (count=2) => expectedTicketCount 3
+      const coupleHold = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieA)
+        .send({ seatIds: ['seat-A1', 'seat-H3-H4'], expectedTicketCount: 3 });
+      expect(coupleHold.status).toBe(201);
+      const holdId = createSeatHoldResponseSchema.parse(coupleHold.body).data
+        .holdId;
+
+      const items = await pgDb('seat_hold_items')
+        .where({ hold_id: holdId, is_active: true })
+        .select('seat_id', 'seat_count');
+      const countBySeat = new Map(
+        items.map((row) => [String(row.seat_id), Number(row.seat_count)]),
+      );
+      expect(countBySeat.get('seat-A1')).toBe(1);
+      expect(countBySeat.get('seat-H3-H4')).toBe(2);
+
+      // 2. Concurrent mismatch attempts must fail with SEAT_COUNT_MISMATCH without holding seats
+      const [m1, m2] = await Promise.all([
+        request(pgApp)
+          .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+          .set('Cookie', cookieB)
+          .send({ seatIds: ['seat-A2'], expectedTicketCount: 2 }),
+        request(pgApp)
+          .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+          .set('Cookie', cookieB)
+          .send({ seatIds: ['seat-H1-H2'], expectedTicketCount: 1 }),
+      ]);
+      expect(m1.status).toBe(400);
+      expect(errorSchema.parse(m1.body).error.code).toBe('SEAT_COUNT_MISMATCH');
+      expect(m2.status).toBe(400);
+      expect(errorSchema.parse(m2.body).error.code).toBe('SEAT_COUNT_MISMATCH');
+
+      // 3. 8-admission ceiling: 7 singles + 1 couple = 9 rejected
+      const overCeiling = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieB)
+        .send({
+          seatIds: [
+            'seat-A2',
+            'seat-A3',
+            'seat-A4',
+            'seat-A5',
+            'seat-A6',
+            'seat-A7',
+            'seat-B1',
+            'seat-H1-H2',
+          ],
+          expectedTicketCount: 9,
+        });
+      expect(overCeiling.status).toBe(400);
+      expect(errorSchema.parse(overCeiling.body).error.code).toBe(
+        'VALIDATION_ERROR',
+      );
+
+      // 4. Online sales cutoff (<= 15m before start) rejected in PG
+      const cutoffShowtimeId = `pg-cutoff-${randomUUID()}`;
+      const baseProvided =
+        await new SeededSeatLayoutProvider().getShowtimeLayout(
+          'demo-showtime-01',
+        );
+      const cutoffApp = createApp({
+        bookingsRepository: new PgBookingsRepository(pgDb),
+        seatLayoutProvider: new SeededSeatLayoutProvider([
+          {
+            ...baseProvided!.layout,
+            showtimeId: cutoffShowtimeId,
+            startsAtIso: new Date(Date.now() + 10 * 60_000).toISOString(),
+          },
+        ]),
+      });
+      const closed = await request(cutoffApp)
+        .post(`/api/v1/showtimes/${cutoffShowtimeId}/holds`)
+        .send({ seatIds: ['seat-A2'], expectedTicketCount: 1 });
+      expect(closed.status).toBe(409);
+      expect(errorSchema.parse(closed.body).error.code).toBe(
+        'ONLINE_SALES_CLOSED',
+      );
+
+      // 5. Hold expiry immediately releases couple seat in PG
+      await expireHoldForTestInPg(pgDb, holdId);
+      const retryCouple = await request(pgApp)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .set('Cookie', cookieB)
+        .send({ seatIds: ['seat-H3-H4'], expectedTicketCount: 2 });
+      expect(retryCouple.status).toBe(201);
     });
   },
 );

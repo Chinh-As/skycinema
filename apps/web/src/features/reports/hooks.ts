@@ -1,0 +1,13 @@
+import { useQuery } from '@tanstack/react-query';
+import type { ReportsSummaryQuery } from '@skycinema/contracts';
+import { useAuth } from '../auth/auth-context';
+import { fetchReportsSummary } from './api';
+
+export function useReportsSummary(query: ReportsSummaryQuery) {
+  const { accessToken } = useAuth();
+  return useQuery({
+    queryKey: ['admin-reports-summary', query],
+    queryFn: () => fetchReportsSummary(query, accessToken),
+    enabled: Boolean(accessToken),
+  });
+}

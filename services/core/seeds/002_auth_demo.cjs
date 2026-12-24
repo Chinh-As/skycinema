@@ -56,9 +56,19 @@ exports.seed = async function (knex) {
   );
 
   if (assignmentsToCreate.length > 0) {
-    await knex('user_cinema_assignments')
-      .insert(assignmentsToCreate)
-      .onConflict(['user_id', 'cinema_id'])
-      .ignore();
+    const cinemaIds = [...new Set(assignmentsToCreate.map((a) => a.cinema_id))];
+    const existingCinemas = await knex('cinemas')
+      .whereIn('id', cinemaIds)
+      .pluck('id');
+    const existingCinemaSet = new Set(existingCinemas);
+    const validAssignments = assignmentsToCreate.filter((a) =>
+      existingCinemaSet.has(a.cinema_id),
+    );
+    if (validAssignments.length > 0) {
+      await knex('user_cinema_assignments')
+        .insert(validAssignments)
+        .onConflict(['user_id', 'cinema_id'])
+        .ignore();
+    }
   }
 };

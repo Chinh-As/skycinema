@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@skycinema/contracts": "*",
+    "@skycinema/service-kit": "*",
     "express": "^5.0.0",
     "knex": "^3.0.0",
     "pg": "^8.0.0",
