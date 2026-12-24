@@ -259,6 +259,14 @@ export function createPaymentService(options: {
       }
 
       const gatewayResult = await options.database.transaction(async (trx) => {
+        // Match transaction 1's lock order (payment_transactions -> payment_refunds)
+        // so the FK FOR KEY SHARE check on payment_webhook_events cannot deadlock
+        // with a concurrent retry locking payment_transactions FOR UPDATE.
+        await trx('payment_transactions')
+          .where({ id: payment.id })
+          .select('id')
+          .forKeyShare()
+          .first();
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [
           `refund:${stableRefund.id}`,
         ]);
