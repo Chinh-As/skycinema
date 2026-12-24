@@ -11,8 +11,16 @@ import { startOutboxDispatcherWorker } from './modules/notifications/outbox-work
 
 const logger = pino({ level: env.LOG_LEVEL });
 const telemetryPromise = startTelemetry({ serviceName: 'skycinema-core' });
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const seatEventBus = new SeatEventBus(db, env.REDIS_URL);
+const seatEventBus = new SeatEventBus(db, env.REDIS_URL, {
+  onError: (err, context) =>
+    logger.warn(
+      { err, context, code: 'SEAT_EVENT_BUS_ERROR' },
+      'SeatEventBus listener error',
+    ),
+});
 void seatEventBus.startListening();
 const seatWebSocketRef: {
   current?: ReturnType<typeof createSeatWebSocketAdapter>;
@@ -22,6 +30,8 @@ const reaper = startHoldReaperWorker({
   database: db,
   seatEventBus,
   intervalMs: 5000,
+  onError: (err) =>
+    logger.error({ err, code: 'HOLD_REAPER_ERROR' }, 'Hold reaper tick failed'),
 });
 
 const outbox =
@@ -34,12 +44,22 @@ const outbox =
           baseUrl: env.NOTIFICATION_API_BASE_URL,
           secret: env.NOTIFICATION_SERVICE_SECRET,
         }),
+        onError: (err) =>
+          logger.error(
+            { err, code: 'OUTBOX_WORKER_ERROR' },
+            'Notification outbox tick failed',
+          ),
       })
     : null;
 
-const { app, setDraining } = createAppWithLifecycle({
+const { app, setDraining, closeRateLimitStore } = createAppWithLifecycle({
   database: db,
   seatEventBus,
+  onRedisError: (err) =>
+    logger.error(
+      { err, code: 'REDIS_RATE_LIMIT_ERROR' },
+      'Redis rate-limit store error',
+    ),
 });
 
 const server = startGracefulServer({
@@ -55,6 +75,7 @@ const server = startGracefulServer({
       reaper.stop(),
       outbox?.stop() ?? Promise.resolve(),
       seatEventBus.stop(),
+      closeRateLimitStore(),
       telemetry.shutdown(),
     ]);
     await db.destroy();
@@ -66,4 +87,12 @@ seatWebSocketRef.current = createSeatWebSocketAdapter(
   seatEventBus,
   env.CORS_ORIGIN,
   logger,
+  {
+    trustProxyHops: env.TRUST_PROXY_HOPS,
+    verifyShowtimeExists: async (showtimeId) => {
+      if (!UUID_RE.test(showtimeId)) return false;
+      const row = await db('showtimes').where({ id: showtimeId }).first('id');
+      return Boolean(row);
+    },
+  },
 );

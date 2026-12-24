@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, type Store } from 'express-rate-limit';
 import { z } from 'zod';
 import {
   adminCreateUserRequestSchema,
@@ -59,13 +59,14 @@ function parseSchema<T extends z.ZodTypeAny>(
   return result.data;
 }
 
-function createAuthRateLimiter(limit: number) {
+function createAuthRateLimiter(limit: number, store?: Store) {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: env.AUTH_RATE_LIMIT_MAX ?? limit,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     skip: () => env.NODE_ENV === 'test',
+    ...(store ? { store } : {}),
     handler: (req, res) => {
       res.status(429).json({
         error: {
@@ -168,17 +169,34 @@ const authErrorHandler: express.ErrorRequestHandler = (err, req, res, next) => {
   next(err);
 };
 
+export interface AuthRouterOptions {
+  createRateLimitStore?: (prefix: string) => Store;
+}
+
 export function createAuthRouter(
   repo: AuthRepository,
   emailDispatcher: AuthEmailDispatcher,
   googleOAuth: GoogleOAuthProvider = createGoogleOAuthProvider(),
+  options?: AuthRouterOptions,
 ): express.Router {
   const router = express.Router();
   const service = createAuthService(repo, emailDispatcher);
-  const registerLimiter = createAuthRateLimiter(5);
-  const verificationLimiter = createAuthRateLimiter(5);
-  const forgotPasswordLimiter = createAuthRateLimiter(5);
-  const loginLimiter = createAuthRateLimiter(10);
+  const registerLimiter = createAuthRateLimiter(
+    5,
+    options?.createRateLimitStore?.('rl:auth:register:'),
+  );
+  const verificationLimiter = createAuthRateLimiter(
+    5,
+    options?.createRateLimitStore?.('rl:auth:verify:'),
+  );
+  const forgotPasswordLimiter = createAuthRateLimiter(
+    5,
+    options?.createRateLimitStore?.('rl:auth:forgot:'),
+  );
+  const loginLimiter = createAuthRateLimiter(
+    10,
+    options?.createRateLimitStore?.('rl:auth:login:'),
+  );
 
   router.get('/providers', (_req, res) => {
     res.status(200).json({ data: { google: googleOAuth.isConfigured() } });

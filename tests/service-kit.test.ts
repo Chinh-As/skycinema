@@ -5,11 +5,20 @@ import type { Knex } from 'knex';
 import {
   AppError,
   createBaseApp,
+  createManagedRedisRateLimit,
   createTraceContext,
   parseTraceparent,
   setPublicCacheHeaders,
   validateRequest,
 } from '@skycinema/service-kit';
+
+const redisMock = vi.hoisted(() => ({
+  createClient: vi.fn(),
+}));
+
+vi.mock('redis', () => ({
+  createClient: redisMock.createClient,
+}));
 
 function createFakeDb(healthy = true): Knex {
   return {
@@ -192,5 +201,45 @@ describe('@skycinema/service-kit', () => {
     ).toBeNull();
     const ctx = createTraceContext('invalid');
     expect(parseTraceparent(ctx.traceparent)).not.toBeNull();
+  });
+
+  it('manages Redis rate-limit errors, prefixed stores, and shutdown', async () => {
+    const listeners = new Map<string, (err: unknown) => void>();
+    const client = {
+      on: vi.fn((event: string, cb: (err: unknown) => void) => {
+        listeners.set(event, cb);
+      }),
+      connect: vi.fn().mockResolvedValue(undefined),
+      sendCommand: vi.fn().mockResolvedValue('script-sha'),
+      quit: vi.fn().mockResolvedValue(undefined),
+      disconnect: vi.fn(),
+      isOpen: true,
+    };
+    redisMock.createClient.mockReturnValue(client);
+    const onError = vi.fn();
+    const managed = createManagedRedisRateLimit('redis://localhost:6379', {
+      onError,
+    });
+
+    expect(redisMock.createClient).toHaveBeenCalledWith({
+      url: 'redis://localhost:6379',
+    });
+    expect(client.on).toHaveBeenCalledWith('error', expect.any(Function));
+    listeners.get('error')?.(new Error('redis down'));
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    const storeA = managed.createStore('rl:custom:a:') as unknown as {
+      prefix: string;
+    };
+    const storeB = managed.createStore('rl:custom:b:') as unknown as {
+      prefix: string;
+    };
+    expect(storeA.prefix).toBe('rl:custom:a:');
+    expect(storeB.prefix).toBe('rl:custom:b:');
+    expect(storeA).not.toBe(storeB);
+    expect(redisMock.createClient).toHaveBeenCalledTimes(1);
+
+    await managed.close();
+    expect(client.quit).toHaveBeenCalledTimes(1);
   });
 });
