@@ -39,6 +39,60 @@ describe.skipIf(!databaseUrl)(
     const networkId = (n: number) =>
       '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 
+    it('allows maintenance after completion but preserves historical seats and capacity', async () => {
+      const trx = await database.transaction();
+      try {
+        await trx.seed.run({ specific: '002_bookings_showtimes.cjs' });
+        const screening = await trx('showtimes')
+          .where({ room_id: demoRoomId, status: 'completed' })
+          .first();
+        await trx('bookings')
+          .where({ booking_code: 'SKC-SEED-ST01' })
+          .update({ showtime_id: screening.id });
+        const client = request(createApp({ database: trx }));
+        const url = root + demoRoomPath + '/seats';
+        const auth = 'Bearer ' + env.testToken;
+        const {
+          body: { data: before },
+        } = await client.get(url).set('Authorization', auth).expect(200);
+        expect(before).toMatchObject({ locked: false, maintenanceOnly: true });
+        const seats = before.seats.map(
+          ({ row, col, type }: { row: string; col: number; type: string }) => ({
+            row,
+            col,
+            type,
+            isAvailable: type !== 'couple',
+          }),
+        );
+        const save = (items: object[], version = before.version) =>
+          client
+            .put(url)
+            .set('Authorization', auth)
+            .send({ version, seats: items });
+        await save(seats.slice(1)).expect(409);
+        await save([{ ...seats[0], type: 'vip' }, ...seats.slice(1)]).expect(
+          409,
+        );
+        const {
+          body: { data: after },
+        } = await save(seats).expect(200);
+        expect(after.sellableCapacity).toBe(before.capacity - 4);
+        expect(after.seats.map((s: { id: string }) => s.id)).toEqual(
+          before.seats.map((s: { id: string }) => s.id),
+        );
+        await save(seats).expect(409);
+        await save(
+          seats.map((s: object) => ({ ...s, isAvailable: true })),
+          after.version,
+        ).expect(200);
+        const report = await trx('cinema_report_showtimes')
+          .where({ showtime_id: screening.id })
+          .first();
+        expect(report.capacity_at_sale).toBe(screening.capacity_at_sale);
+      } finally {
+        await trx.rollback();
+      }
+    });
     it('skips fully unavailable rooms across seed runs and resumes after maintenance', async () => {
       const trx = await database.transaction();
       try {

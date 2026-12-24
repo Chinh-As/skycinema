@@ -165,13 +165,21 @@ export default function AdminRoomSeatsPage() {
           !editing &&
           !query.data.layout.locked && (
             <Button onClick={() => edit(query.data.layout)}>
-              {query.data.layout.seats.length
-                ? 'Chỉnh sửa sơ đồ'
-                : 'Tạo sơ đồ ghế'}
+              {query.data.layout.maintenanceOnly
+                ? 'Bảo trì ghế'
+                : query.data.layout.seats.length
+                  ? 'Chỉnh sửa sơ đồ'
+                  : 'Tạo sơ đồ ghế'}
             </Button>
           )
         }
       />
+      {isAdmin && !editing && query.data?.layout.maintenanceOnly && (
+        <p className="text-sm text-muted-foreground">
+          Phòng có vé của suất đã kết thúc. Bạn có thể bảo trì ghế, nhưng cần
+          giữ nguyên sơ đồ.
+        </p>
+      )}
       {isAdmin && !editing && query.data?.layout.locked && (
         <p className="text-sm text-muted-foreground">
           Sơ đồ đã khóa vì phòng có suất đang bán, đang chiếu hoặc có đặt chỗ.

@@ -219,7 +219,7 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       path: `${room}/seats`,
       summary: 'Lưu sơ đồ ghế theo phiên bản (admin)',
       description:
-        'Gửi toàn bộ sơ đồ khi phòng chưa khóa. Đặt isAvailable = false để bảo trì ghế hoặc true để khôi phục. Khi bỏ qua trường này, vị trí cũ giữ trạng thái hiện tại, ghế mới mặc định được bán.',
+        'Gửi toàn bộ sơ đồ khi phòng chưa khóa. Nếu maintenanceOnly = true, chỉ thay đổi isAvailable và giữ nguyên vị trí, loại ghế. Đặt isAvailable = false để bảo trì ghế hoặc true để khôi phục. Khi bỏ qua trường này, vị trí cũ giữ trạng thái hiện tại, ghế mới mặc định được bán.',
       request: {
         ...inRoom,
         body: {
