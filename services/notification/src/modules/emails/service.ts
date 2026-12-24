@@ -56,11 +56,20 @@ export function createNotificationMailer(options: {
   port: number;
   from: string;
 }): NotificationMailer {
+  const LOCAL_SMTP_HOSTS = new Set([
+    'localhost',
+    '127.0.0.1',
+    'mailpit',
+    '::1',
+  ]);
+  const isLocalHost = LOCAL_SMTP_HOSTS.has(options.host);
+  const secure = !isLocalHost && options.port === 465;
   const transporter = nodemailer.createTransport({
     host: options.host,
     port: options.port,
-    secure: false,
-    ignoreTLS: true,
+    secure,
+    ignoreTLS: isLocalHost,
+    requireTLS: !isLocalHost && !secure,
     connectionTimeout: 5000,
     greetingTimeout: 5000,
     socketTimeout: 8000,
@@ -292,6 +301,8 @@ export function createNotificationEmailService(options: {
             sent_at: finished,
             locked_until: null,
             last_error_code: null,
+            template_data_encrypted: null,
+            payload_key_version: null,
             updated_at: finished,
           });
         });
@@ -317,6 +328,9 @@ export function createNotificationEmailService(options: {
               locked_until: null,
               last_error_code: errorCode,
               next_attempt_at: new Date(finished.getTime() + nextDelayMs),
+              ...(exhausted
+                ? { template_data_encrypted: null, payload_key_version: null }
+                : {}),
               updated_at: finished,
             });
         });

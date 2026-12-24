@@ -109,6 +109,56 @@ describe('notification contracts', () => {
     ).toThrow();
   });
 
+  it('rejects non-http(s) verification and reset URLs', () => {
+    const badUrls = [
+      'javascript:alert(1)',
+      'data:text/html,<script>',
+      'file:///etc/passwd',
+    ];
+    for (const url of badUrls) {
+      expect(() =>
+        enqueueNotificationEmailSchema.parse({
+          ...verifyEmail,
+          payload: { ...verifyEmail.payload, verificationUrl: url },
+        }),
+      ).toThrow();
+      expect(() =>
+        enqueueNotificationEmailSchema.parse({
+          ...verifyEmail,
+          templateKey: 'reset_password',
+          payload: {
+            fullName: 'An',
+            resetUrl: url,
+            expiresAtIso,
+          },
+        }),
+      ).toThrow();
+    }
+
+    for (const url of [
+      'http://localhost:5173/verify-email?token=abc',
+      'https://skycinema.vn/reset-password?token=abc',
+    ]) {
+      expect(
+        enqueueNotificationEmailSchema.parse({
+          ...verifyEmail,
+          payload: { ...verifyEmail.payload, verificationUrl: url },
+        }).templateKey,
+      ).toBe('verify_email');
+      expect(
+        enqueueNotificationEmailSchema.parse({
+          ...verifyEmail,
+          templateKey: 'reset_password',
+          payload: {
+            fullName: 'An',
+            resetUrl: url,
+            expiresAtIso,
+          },
+        }).templateKey,
+      ).toBe('reset_password');
+    }
+  });
+
   it('rejects unknown templates, bad recipients and mismatched reference types', () => {
     expect(() =>
       enqueueNotificationEmailSchema.parse({

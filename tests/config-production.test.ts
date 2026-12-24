@@ -145,16 +145,43 @@ describe('Notification production config', () => {
     ).toThrow();
   });
 
-  it('requires a 64-hex DEMO_PAYLOAD_KEY even when demo email is disabled', () => {
+  it('accepts NOTIFICATION_PAYLOAD_KEY alone when demo email is disabled', () => {
+    const env = parseNotificationEnv({
+      ...without(notificationProd, 'DEMO_PAYLOAD_KEY'),
+      NOTIFICATION_PAYLOAD_KEY: hexKey,
+      DEMO_EMAIL_ENABLED: 'false',
+    });
+    expect(env.ENABLE_API_DOCS).toBe(false);
+  });
+
+  it('accepts legacy DEMO_PAYLOAD_KEY alone', () => {
+    const env = parseNotificationEnv({
+      ...notificationProd,
+      DEMO_EMAIL_ENABLED: 'false',
+    });
+    expect(env.ENABLE_API_DOCS).toBe(false);
+  });
+
+  it('rejects missing or invalid payload keys in production', () => {
     expect(() =>
       parseNotificationEnv({
         ...without(notificationProd, 'DEMO_PAYLOAD_KEY'),
+        NOTIFICATION_PAYLOAD_KEY: '',
         DEMO_EMAIL_ENABLED: 'false',
       }),
-    ).toThrow('DEMO_PAYLOAD_KEY');
+    ).toThrow('NOTIFICATION_PAYLOAD_KEY');
     expect(() =>
-      parseNotificationEnv({ ...notificationProd, DEMO_PAYLOAD_KEY: 'abc' }),
-    ).toThrow('DEMO_PAYLOAD_KEY');
+      parseNotificationEnv({
+        ...notificationProd,
+        NOTIFICATION_PAYLOAD_KEY: 'abc',
+      }),
+    ).toThrow('NOTIFICATION_PAYLOAD_KEY');
+    expect(() =>
+      parseNotificationEnv({
+        ...notificationProd,
+        DEMO_PAYLOAD_KEY: 'abc',
+      }),
+    ).toThrow('NOTIFICATION_PAYLOAD_KEY');
   });
 
   it('keeps development startup unchanged', () => {
