@@ -36,6 +36,7 @@ import {
   SeededComboCatalogProvider,
 } from '../services/core/src/modules/bookings/combo-catalog-provider';
 import { HttpPaymentServiceClient } from '../services/core/src/modules/bookings/payment-client';
+import { listBookingsByUserId } from '../services/core/src/modules/bookings/bookings-checkout.repository';
 import { SeededSeatLayoutProvider } from '../services/core/src/modules/bookings/seat-layout-provider';
 import { sendPaymentCallback } from '../services/payment/src/modules/callbacks/sender';
 import { createPaymentRouter } from '../services/payment/src/modules/transactions/routes';
@@ -51,12 +52,47 @@ import { InMemoryBookingsRepository } from './helpers/core-db-test-helper';
 describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', () => {
   let repo: InMemoryBookingsRepository;
   let paymentClient: FakePaymentServiceClient;
+  let users: Map<string, UserRecord>;
+  let authRepository: AuthRepository;
   let app: ReturnType<typeof createApp>;
+
+  function registerTestUser(
+    id: string,
+    role: UserRecord['role'] = 'customer',
+    overrides: Partial<UserRecord> = {},
+  ) {
+    const now = new Date();
+    users.set(id, {
+      id,
+      email: `${id}@sky.test`,
+      passwordHash: null,
+      fullName: 'Test User',
+      phone: null,
+      role,
+      status: 'active',
+      cinemaIds: [],
+      emailVerifiedAt: now,
+      lockedAt: null,
+      lockedReason: null,
+      lastLoginAt: null,
+      createdAt: now,
+      updatedAt: now,
+      ...overrides,
+    });
+  }
 
   beforeEach(() => {
     repo = new InMemoryBookingsRepository();
     paymentClient = new FakePaymentServiceClient();
+    users = new Map<string, UserRecord>();
+    authRepository = {
+      async findById(id: string) {
+        const user = users.get(id);
+        return user ? { ...user, cinemaIds: [...user.cinemaIds] } : null;
+      },
+    } as unknown as AuthRepository;
     app = createApp({
+      authRepository,
       bookingsRepository: repo,
       seatLayoutProvider: new SeededSeatLayoutProvider(),
       comboCatalogProvider: new SeededComboCatalogProvider(),
@@ -106,6 +142,7 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
 
   it('US2: supports authenticated customer booking and seamless Q2 Guest->Customer claim', async () => {
     const customerId = randomUUID();
+    registerTestUser(customerId, 'customer');
     const { accessToken } = await signAccessToken({
       userId: customerId,
       role: 'customer',
@@ -253,8 +290,10 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
       env.PAYMENT_SIMULATION_ENABLED = 'true';
       env.PAYMENT_CALLBACK_ENABLED = 'true';
       await request(app).post(url).send(outcome).expect(401);
+      const strangerId = randomUUID();
+      registerTestUser(strangerId, 'customer');
       const stranger = await signAccessToken({
-        userId: randomUUID(),
+        userId: strangerId,
         role: 'customer',
         cinemaIds: [],
       });
@@ -296,8 +335,10 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
     );
     expect(anonRes.status).toBe(401);
 
+    const strangerId = randomUUID();
+    registerTestUser(strangerId, 'customer');
     const { accessToken: strangerToken } = await signAccessToken({
-      userId: randomUUID(),
+      userId: strangerId,
       role: 'customer',
       cinemaIds: [],
     });
@@ -602,6 +643,7 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
   // --- US4 ---
   it('US4: enforces 6-tier RBAC/PII visibility on GET /api/v1/bookings/:bookingId and lookup cookie + rate limit', async () => {
     const customerId = randomUUID();
+    registerTestUser(customerId, 'customer');
     const { accessToken: customerToken } = await signAccessToken({
       userId: customerId,
       role: 'customer',
@@ -639,8 +681,10 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
     expect(anonView.status).toBe(401);
 
     // 3. Another customer -> 403
+    const otherId = randomUUID();
+    registerTestUser(otherId, 'customer');
     const { accessToken: otherToken } = await signAccessToken({
-      userId: randomUUID(),
+      userId: otherId,
       role: 'customer',
       cinemaIds: [],
     });
@@ -650,8 +694,10 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
     expect(otherView.status).toBe(403);
 
     // 4. Admin -> masked; Staff same cinema -> masked; Staff/Manager other cinema -> 403
+    const adminId = randomUUID();
+    registerTestUser(adminId, 'admin');
     const { accessToken: adminToken } = await signAccessToken({
-      userId: randomUUID(),
+      userId: adminId,
       role: 'admin',
       cinemaIds: [],
     });
@@ -666,6 +712,7 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
 
     const cinemaUuid = randomUUID();
     const staffApp = createApp({
+      authRepository,
       bookingsRepository: repo,
       seatLayoutProvider: new SeededSeatLayoutProvider([
         {
@@ -694,8 +741,10 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
         },
       ]),
     });
+    const staffSameId = randomUUID();
+    registerTestUser(staffSameId, 'staff', { cinemaIds: [cinemaUuid] });
     const { accessToken: staffSameToken } = await signAccessToken({
-      userId: randomUUID(),
+      userId: staffSameId,
       role: 'staff',
       cinemaIds: [cinemaUuid],
     });
@@ -707,10 +756,15 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
       bookingDetailResponseSchema.parse(staffSameView.body).data.visibility,
     ).toBe('masked');
 
+    const staffOtherId = randomUUID();
+    const otherManagerCinemaId = randomUUID();
+    registerTestUser(staffOtherId, 'manager', {
+      cinemaIds: [otherManagerCinemaId],
+    });
     const { accessToken: staffOtherCinema } = await signAccessToken({
-      userId: randomUUID(),
+      userId: staffOtherId,
       role: 'manager',
-      cinemaIds: [randomUUID()],
+      cinemaIds: [otherManagerCinemaId],
     });
     const otherCinemaView = await request(app)
       .get(`/api/v1/bookings/${booking.id}`)
@@ -1077,6 +1131,7 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
         nowProvider: () => new Date(tick),
       });
       const localApp = createApp({
+        authRepository,
         bookingsRepository: localRepo,
         seatLayoutProvider: new SeededSeatLayoutProvider(),
         comboCatalogProvider: new SeededComboCatalogProvider(),
@@ -1085,6 +1140,8 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
       });
       const userId = randomUUID();
       const otherUserId = randomUUID();
+      registerTestUser(userId, 'customer');
+      registerTestUser(otherUserId, 'customer');
       const { accessToken } = await signAccessToken({
         userId,
         role: 'customer',
@@ -1186,6 +1243,7 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
 
     it('lazy-expires stale pending bookings on read and moves them into history', async () => {
       const userId = randomUUID();
+      registerTestUser(userId, 'customer');
       const { accessToken } = await signAccessToken({
         userId,
         role: 'customer',
@@ -1211,6 +1269,7 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
 
     it('returns 400 VALIDATION_ERROR for invalid query parameters', async () => {
       const userId = randomUUID();
+      registerTestUser(userId, 'customer');
       const { accessToken } = await signAccessToken({
         userId,
         role: 'customer',
@@ -1223,6 +1282,135 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
         expect(res.status).toBe(400);
         expect(errorSchema.parse(res.body).error.code).toBe('VALIDATION_ERROR');
       }
+    });
+
+    it('blocks locked customer JWTs on GET /api/v1/bookings and optionalAuth routes while letting anonymous guests pass', async () => {
+      const { guestCookie, booking } = await createGuestBookingViaApi(app, [
+        'seat-C2',
+      ]);
+      const lockedUserId = randomUUID();
+      registerTestUser(lockedUserId, 'customer', {
+        status: 'locked',
+        lockedAt: new Date(),
+        lockedReason: 'Account locked',
+      });
+      const { accessToken: lockedToken } = await signAccessToken({
+        userId: lockedUserId,
+        role: 'customer',
+        cinemaIds: [],
+      });
+
+      for (const attempt of [
+        request(app)
+          .get('/api/v1/bookings')
+          .set('Authorization', `Bearer ${lockedToken}`),
+        request(app)
+          .post('/api/v1/showtimes/demo-showtime-01/holds')
+          .set('Authorization', `Bearer ${lockedToken}`)
+          .send({ seatIds: ['seat-C3'] }),
+        request(app)
+          .post('/api/v1/bookings')
+          .set('Authorization', `Bearer ${lockedToken}`)
+          .send({
+            holdId: randomUUID(),
+            customerName: 'Locked User',
+            customerEmail: 'locked@skycinema.vn',
+            customerPhone: '0912345678',
+            combos: [],
+          }),
+        request(app)
+          .get(`/api/v1/bookings/${booking.id}`)
+          .set('Authorization', `Bearer ${lockedToken}`),
+      ]) {
+        const res = await attempt;
+        expect(res.status).toBe(403);
+        expect(errorSchema.parse(res.body).error.code).toBe('FORBIDDEN');
+      }
+
+      const guestDetail = await request(app)
+        .get(`/api/v1/bookings/${booking.id}`)
+        .set('Cookie', guestCookie);
+      expect(guestDetail.status).toBe(200);
+    });
+
+    it('listBookingsByUserId does not select b.refund_amount_vnd and derives refundAmountVnd from total_vnd', async () => {
+      let selectedCols: unknown[] = [];
+      const bookingRows = [
+        {
+          id: randomUUID(),
+          booking_code: 'SKC-20261224-UNIT0001',
+          showtime_id: 'demo-showtime-01',
+          showtime_snapshot: null,
+          status: 'confirmed',
+          total_vnd: 100_000,
+          hold_expires_at: new Date('2026-12-24T01:00:00Z'),
+          created_at: new Date('2026-12-24T00:00:00Z'),
+          refund_status: 'none',
+          joined_showtime_id: null,
+        },
+        {
+          id: randomUUID(),
+          booking_code: 'SKC-20261224-UNIT0002',
+          showtime_id: 'demo-showtime-01',
+          showtime_snapshot: null,
+          status: 'cancelled',
+          total_vnd: 150_000,
+          hold_expires_at: new Date('2026-12-24T01:00:00Z'),
+          created_at: new Date('2026-12-24T00:00:00Z'),
+          refund_status: 'refunded',
+          joined_showtime_id: null,
+        },
+      ];
+      const trx = Object.assign(
+        vi.fn((table: string) => {
+          if (table === 'bookings') {
+            return {
+              where: vi.fn().mockReturnThis(),
+              andWhere: vi.fn().mockReturnThis(),
+              forUpdate: vi.fn().mockReturnThis(),
+              skipLocked: vi.fn().mockReturnThis(),
+              select: vi.fn().mockResolvedValue([]),
+            };
+          }
+          if (table === 'bookings as b') {
+            return {
+              joinRaw: vi.fn().mockReturnThis(),
+              leftJoin: vi.fn().mockReturnThis(),
+              where: vi.fn().mockReturnThis(),
+              orderBy: vi.fn().mockReturnThis(),
+              limit: vi.fn().mockReturnThis(),
+              select: vi.fn(async (...cols: unknown[]) => {
+                selectedCols = cols;
+                return bookingRows;
+              }),
+            };
+          }
+          if (table === 'booking_seats') {
+            return {
+              whereIn: vi.fn().mockReturnThis(),
+              orderBy: vi.fn().mockReturnThis(),
+              select: vi.fn().mockResolvedValue([]),
+            };
+          }
+          throw new Error(`Unexpected table ${table}`);
+        }),
+        {
+          raw: vi.fn().mockResolvedValue({
+            rows: [{ server_now: new Date('2026-12-24T00:00:00Z') }],
+          }),
+        },
+      );
+      const fakeDb = {
+        transaction: vi.fn(async (cb: (t: unknown) => Promise<unknown>) =>
+          cb(trx),
+        ),
+      } as unknown as knex.Knex;
+
+      const result = await listBookingsByUserId(fakeDb, randomUUID());
+      expect(selectedCols).not.toContain('b.refund_amount_vnd');
+      expect(result.bookings.map((b) => b.refundAmountVnd)).toEqual([
+        0, 150_000,
+      ]);
     });
   });
 });

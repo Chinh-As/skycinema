@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { connect as netConnect } from 'node:net';
 import { once } from 'node:events';
 import express from 'express';
 import request from 'supertest';
@@ -164,7 +165,7 @@ describe('seat WebSocket hardening', () => {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('No port');
     activeServers.push({ server, adapter });
-    return { base: `ws://127.0.0.1:${address.port}`, bus };
+    return { base: `ws://127.0.0.1:${address.port}`, bus, adapter };
   }
 
   function connect(
@@ -232,6 +233,61 @@ describe('seat WebSocket hardening', () => {
       type: 'heartbeat',
       showtimeId: 'show-1',
     });
+  });
+
+  it('rejects pending upgrade with 503 when adapter closes before verifyShowtimeExists resolves', async () => {
+    let resolveVerify!: (exists: boolean) => void;
+    let notifyVerifyStarted!: () => void;
+    const verifyStarted = new Promise<void>((resolve) => {
+      notifyVerifyStarted = resolve;
+    });
+    const verifyShowtimeExists = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveVerify = resolve;
+          notifyVerifyStarted();
+        }),
+    );
+    const { base, adapter } = await start({ verifyShowtimeExists });
+    const client = connect(base);
+    const rejectionPromise = expectRejected(client, 503);
+    await verifyStarted;
+    adapter.close();
+    resolveVerify(true);
+    await rejectionPromise;
+  });
+
+  it('aborts cleanly without error when socket is destroyed before verifyShowtimeExists resolves', async () => {
+    let resolveVerify!: (exists: boolean) => void;
+    let notifyVerifyStarted!: () => void;
+    const verifyStarted = new Promise<void>((resolve) => {
+      notifyVerifyStarted = resolve;
+    });
+    const verifyShowtimeExists = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveVerify = resolve;
+          notifyVerifyStarted();
+        }),
+    );
+    const { base } = await start({ verifyShowtimeExists });
+    const port = Number(new URL(base).port);
+    const rawSocket = netConnect(port, '127.0.0.1');
+    await once(rawSocket, 'connect');
+    rawSocket.write(
+      'GET /api/v1/showtimes/show-1/seats/stream HTTP/1.1\r\n' +
+        `Host: 127.0.0.1:${port}\r\n` +
+        `Origin: ${origin}\r\n` +
+        'Connection: Upgrade\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+        'Sec-WebSocket-Version: 13\r\n\r\n',
+    );
+    await verifyStarted;
+    rawSocket.destroy();
+    await once(rawSocket, 'close');
+    resolveVerify(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
   });
 
   it('closes and unsubscribes clients that exceed maxBufferedBytes', async () => {

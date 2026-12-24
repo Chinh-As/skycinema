@@ -13,6 +13,7 @@ import {
   createAuthRouter,
   createGoogleOAuthProvider,
   createKnexAuthRepository,
+  createOptionalCurrentAccess,
   createRequireCurrentAccess,
   createUsersRouter,
   type AuthEmailDispatcher,
@@ -65,6 +66,7 @@ export interface CreateAppOptions {
   lookupRateLimitMax?: number;
   seatEventBus?: import('./modules/bookings/seat-stream').SeatEventBus;
   onRedisError?: (err: unknown) => void;
+  enableRedisRateLimit?: boolean;
 }
 
 export function createAppWithLifecycle({
@@ -80,10 +82,12 @@ export function createAppWithLifecycle({
   lookupRateLimitMax,
   seatEventBus,
   onRedisError,
+  enableRedisRateLimit = true,
 }: CreateAppOptions = {}) {
-  const redisRateLimit = env.REDIS_URL
-    ? createManagedRedisRateLimit(env.REDIS_URL, { onError: onRedisError })
-    : null;
+  const redisRateLimit =
+    enableRedisRateLimit && env.REDIS_URL
+      ? createManagedRedisRateLimit(env.REDIS_URL, { onError: onRedisError })
+      : null;
   const base = createBaseApp({
     service: 'core',
     database,
@@ -212,6 +216,7 @@ export function createAppWithLifecycle({
         'rl:core:bookings:lookup:',
       ),
       requireLiveStaffAccess: createRequireCurrentAccess(resolvedAuthRepo),
+      optionalLiveAccess: createOptionalCurrentAccess(resolvedAuthRepo),
     }),
   );
 
@@ -233,5 +238,6 @@ export function createAppWithLifecycle({
 }
 
 export function createApp(options: CreateAppOptions = {}) {
-  return createAppWithLifecycle(options).app;
+  return createAppWithLifecycle({ enableRedisRateLimit: false, ...options })
+    .app;
 }
