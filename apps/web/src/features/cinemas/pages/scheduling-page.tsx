@@ -177,7 +177,7 @@ function Management({
   const count = listing.data?.pagination.total ?? 0;
   return (
     <div className="grid min-w-0 gap-5">
-      <title>{title} · SkyCinema</title>
+      <title>{title + ' · SkyCinema'}</title>
       <AdminPageHeader
         title={title}
         sampleData={false}

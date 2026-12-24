@@ -147,7 +147,7 @@ export default function AdminRoomSeatsPage() {
 
   return (
     <div className="grid min-w-0 gap-6">
-      <title>{heading} · SkyCinema</title>
+      <title>{heading + ' · SkyCinema'}</title>
       <div>
         <Button asChild variant="secondary">
           <Link to={back}>

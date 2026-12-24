@@ -54,13 +54,14 @@ export function Pagination({
     );
     if (options.disabled) {
       return (
-        <span
-          aria-disabled="true"
+        <button
+          type="button"
+          disabled
           aria-label={options.ariaLabel}
           className={classes}
         >
           {content}
-        </span>
+        </button>
       );
     }
     if (hrefFor) {
