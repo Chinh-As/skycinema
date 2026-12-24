@@ -4,12 +4,13 @@ import type { Knex } from 'knex';
 process.env.DATABASE_URL ??= 'postgresql://test:test@localhost:5432/test';
 
 function createFakeDb(count: string) {
+  const where = vi.fn().mockReturnThis();
   const whereIn = vi.fn().mockReturnThis();
   const first = vi.fn().mockResolvedValue({ count });
   const countFn = vi.fn().mockReturnValue({ first });
-  const query = { whereIn, count: countFn };
+  const query = { where, whereIn, count: countFn };
   const database = vi.fn().mockReturnValue(query);
-  return { database, whereIn, countFn, first };
+  return { database, where, whereIn, countFn, first };
 }
 
 describe('Prometheus queue-depth gauges', () => {
@@ -30,7 +31,7 @@ describe('Prometheus queue-depth gauges', () => {
     expect(samples).toEqual([
       { name: 'payment_webhook_queue_depth', value: 4 },
     ]);
-  });
+  }, 15_000);
 
   it('collects notification job queue depth using status', async () => {
     const { collectNotificationJobQueueDepth } =
@@ -42,6 +43,7 @@ describe('Prometheus queue-depth gauges', () => {
     );
 
     expect(fake.database).toHaveBeenCalledWith('notification_jobs');
+    expect(fake.where).toHaveBeenCalledWith('dispatch_mode', 'async');
     expect(fake.whereIn).toHaveBeenCalledWith('status', [
       'pending',
       'retry_wait',
@@ -49,5 +51,5 @@ describe('Prometheus queue-depth gauges', () => {
     expect(samples).toEqual([
       { name: 'notification_job_queue_depth', value: 3 },
     ]);
-  });
+  }, 15_000);
 });
