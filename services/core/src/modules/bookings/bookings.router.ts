@@ -1,5 +1,5 @@
 import { Router, type Request, type RequestHandler } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, type Store } from 'express-rate-limit';
 import { z } from 'zod';
 import {
   adminBookingRefundRequestSchema,
@@ -39,6 +39,7 @@ const paymentTxParamsSchema = z.object({
 
 export interface BookingsRouterOptions {
   lookupRateLimitMax?: number;
+  lookupRateLimitStore?: Store;
   requireLiveStaffAccess?: RequestHandler;
 }
 
@@ -54,6 +55,9 @@ export function createBookingsRouter(
     limit: options?.lookupRateLimitMax ?? 15,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
+    ...(options?.lookupRateLimitStore
+      ? { store: options.lookupRateLimitStore }
+      : {}),
     handler: (req, res) => {
       res.status(429).json({
         error: {

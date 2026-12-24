@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
 import {
   createBaseApp,
-  createRedisRateLimitStore,
+  createManagedRedisRateLimit,
 } from '@skycinema/service-kit';
 import { cinemaShowtimeLayoutParamsSchema } from '@skycinema/contracts';
 import { env } from './config';
@@ -64,6 +64,7 @@ export interface CreateAppOptions {
   paymentCallbackSecret?: string;
   lookupRateLimitMax?: number;
   seatEventBus?: import('./modules/bookings/seat-stream').SeatEventBus;
+  onRedisError?: (err: unknown) => void;
 }
 
 export function createAppWithLifecycle({
@@ -78,7 +79,11 @@ export function createAppWithLifecycle({
   paymentCallbackSecret,
   lookupRateLimitMax,
   seatEventBus,
+  onRedisError,
 }: CreateAppOptions = {}) {
+  const redisRateLimit = env.REDIS_URL
+    ? createManagedRedisRateLimit(env.REDIS_URL, { onError: onRedisError })
+    : null;
   const base = createBaseApp({
     service: 'core',
     database,
@@ -87,8 +92,8 @@ export function createAppWithLifecycle({
     trustProxyHops: env.TRUST_PROXY_HOPS,
     rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
     rateLimitMax: env.RATE_LIMIT_MAX,
-    ...(env.REDIS_URL
-      ? { rateLimitStore: createRedisRateLimitStore(env.REDIS_URL) }
+    ...(redisRateLimit
+      ? { rateLimitStore: redisRateLimit.createStore('rl:core:api:') }
       : {}),
     metricsToken: env.METRICS_TOKEN,
     enableApiDocs: env.ENABLE_API_DOCS,
@@ -148,6 +153,11 @@ export function createAppWithLifecycle({
       resolvedAuthRepo,
       resolvedEmailDispatcher,
       resolvedGoogleOAuth,
+      {
+        createRateLimitStore: redisRateLimit
+          ? (prefix) => redisRateLimit.createStore(prefix)
+          : undefined,
+      },
     ),
   );
   app.use(
@@ -209,6 +219,9 @@ export function createAppWithLifecycle({
     '/api/v1',
     createBookingsRouter(bookingsService, {
       lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
+      lookupRateLimitStore: redisRateLimit?.createStore(
+        'rl:core:bookings:lookup:',
+      ),
       requireLiveStaffAccess: createRequireCurrentAccess(resolvedAuthRepo),
     }),
   );
@@ -224,7 +237,10 @@ export function createAppWithLifecycle({
           }
         : null,
   });
-  return base;
+  return {
+    ...base,
+    closeRateLimitStore: () => redisRateLimit?.close() ?? Promise.resolve(),
+  };
 }
 
 export function createApp(options: CreateAppOptions = {}) {

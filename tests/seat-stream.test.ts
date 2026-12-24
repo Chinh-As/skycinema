@@ -13,7 +13,10 @@ import {
   SeatEventBus,
   type SeatDeltaEvent,
 } from '../services/core/src/modules/bookings/seat-stream';
-import { createSeatWebSocketAdapter } from '../services/core/src/modules/bookings/seat-websocket';
+import {
+  createSeatWebSocketAdapter,
+  type SeatWebSocketOptions,
+} from '../services/core/src/modules/bookings/seat-websocket';
 
 describe('public seat WebSocket transport', () => {
   let server: Server;
@@ -127,6 +130,143 @@ describe('public seat WebSocket transport', () => {
   });
 });
 
+describe('seat WebSocket hardening', () => {
+  const origin = 'http://localhost:5173';
+  const activeServers: Array<{
+    server: Server;
+    adapter: ReturnType<typeof createSeatWebSocketAdapter>;
+  }> = [];
+  const clients: WebSocket[] = [];
+
+  afterEach(async () => {
+    for (const client of clients.splice(0)) client.terminate();
+    for (const { server, adapter } of activeServers.splice(0)) {
+      adapter.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  async function start(
+    options?: SeatWebSocketOptions,
+    existingBus?: SeatEventBus,
+  ) {
+    const server = createServer();
+    const bus = existingBus ?? new SeatEventBus();
+    const adapter = createSeatWebSocketAdapter(
+      server,
+      bus,
+      origin,
+      undefined,
+      options,
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No port');
+    activeServers.push({ server, adapter });
+    return { base: `ws://127.0.0.1:${address.port}`, bus };
+  }
+
+  function connect(
+    base: string,
+    path = '/api/v1/showtimes/show-1/seats/stream',
+  ) {
+    const client = new WebSocket(`${base}${path}`, { origin });
+    clients.push(client);
+    return client;
+  }
+
+  async function expectRejected(client: WebSocket, expectedStatus: number) {
+    const status = await new Promise<number>((resolve, reject) => {
+      client.once('unexpected-response', (_req, res) => {
+        resolve(res.statusCode ?? 0);
+        res.resume();
+      });
+      client.once('error', reject);
+    });
+    expect(status).toBe(expectedStatus);
+  }
+
+  it('enforces maxTotalConnections and frees capacity when a client closes', async () => {
+    const { base } = await start({ maxTotalConnections: 2 });
+    const first = connect(base);
+    const second = connect(base);
+    await Promise.all([once(first, 'message'), once(second, 'message')]);
+    await expectRejected(connect(base), 429);
+    const closed = once(first, 'close');
+    first.close();
+    await closed;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const replacement = connect(base);
+    const [heartbeat] = await once(replacement, 'message');
+    expect(JSON.parse(String(heartbeat)).type).toBe('heartbeat');
+  });
+
+  it('enforces maxConnectionsPerIp and allows reconnect after close', async () => {
+    const { base } = await start({ maxConnectionsPerIp: 1 });
+    const first = connect(base);
+    await once(first, 'message');
+    await expectRejected(connect(base), 429);
+    const closed = once(first, 'close');
+    first.close();
+    await closed;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const replacement = connect(base);
+    const [heartbeat] = await once(replacement, 'message');
+    expect(JSON.parse(String(heartbeat)).type).toBe('heartbeat');
+  });
+
+  it('rejects showtimes that fail verifyShowtimeExists and accepts existing ones', async () => {
+    const verifyShowtimeExists = vi.fn(
+      async (showtimeId: string) => showtimeId === 'show-1',
+    );
+    const { base } = await start({ verifyShowtimeExists });
+    await expectRejected(
+      connect(base, '/api/v1/showtimes/show-missing/seats/stream'),
+      404,
+    );
+    expect(verifyShowtimeExists).toHaveBeenCalledWith('show-missing');
+    const accepted = connect(base);
+    const [heartbeat] = await once(accepted, 'message');
+    expect(JSON.parse(String(heartbeat))).toMatchObject({
+      type: 'heartbeat',
+      showtimeId: 'show-1',
+    });
+  });
+
+  it('closes and unsubscribes clients that exceed maxBufferedBytes', async () => {
+    const bus = new SeatEventBus();
+    const unsubscribe = vi.fn();
+    const originalSubscribe = bus.subscribe.bind(bus);
+    vi.spyOn(bus, 'subscribe').mockImplementation((showtimeId, listener) => {
+      const off = originalSubscribe(showtimeId, listener);
+      return () => {
+        unsubscribe();
+        off();
+      };
+    });
+    const { base } = await start({ maxBufferedBytes: 10 }, bus);
+    const client = connect(base);
+    await once(client, 'message');
+    const bufferedAmount = vi
+      .spyOn(WebSocket.prototype, 'bufferedAmount', 'get')
+      .mockReturnValue(100);
+    try {
+      const closed = once(client, 'close');
+      await bus.publish({
+        showtimeId: 'show-1',
+        changedSeats: [{ seatId: 'A1', status: 'sold' }],
+        serverNowIso: new Date().toISOString(),
+      });
+      const [code] = await closed;
+      expect(code).toBe(1008);
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      bufferedAmount.mockRestore();
+    }
+  });
+});
+
 describe('SeatEventBus transport fallback', () => {
   it('emits locally when PG listener drops after startListening', async () => {
     const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -151,6 +291,7 @@ describe('SeatEventBus transport fallback', () => {
 
     // Simulate PostgreSQL listener connection drop
     for (const cb of listeners.get('end') ?? []) cb();
+    expect(db.client.releaseConnection).toHaveBeenCalledWith(client);
 
     const received: SeatDeltaEvent[] = [];
     bus.subscribe('show-1', (event) => received.push(event));
@@ -164,6 +305,66 @@ describe('SeatEventBus transport fallback', () => {
     expect(received[0]?.changedSeats).toEqual([
       { seatId: 'A1', status: 'available' },
     ]);
+    await bus.stop();
+  });
+
+  it('releases PG connection and auto-reconnects after listener disconnect', async () => {
+    const createListenerClient = () => {
+      const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+      const client = {
+        on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+          const list = listeners.get(event) ?? [];
+          list.push(cb);
+          listeners.set(event, list);
+        }),
+        removeListener: vi.fn(
+          (event: string, cb: (...args: unknown[]) => void) => {
+            const list = listeners.get(event) ?? [];
+            listeners.set(
+              event,
+              list.filter((item) => item !== cb),
+            );
+          },
+        ),
+        query: vi.fn().mockResolvedValue(undefined),
+      };
+      return { client, listeners };
+    };
+    const first = createListenerClient();
+    const second = createListenerClient();
+    const acquireConnection = vi
+      .fn()
+      .mockResolvedValueOnce(first.client)
+      .mockResolvedValueOnce(second.client);
+    const releaseConnection = vi.fn().mockResolvedValue(undefined);
+    const db = {
+      client: { acquireConnection, releaseConnection },
+      raw: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Knex;
+    const onError = vi.fn();
+    const bus = new SeatEventBus(db, undefined, {
+      reconnectBaseDelayMs: 20,
+      onError,
+    });
+    await bus.startListening();
+
+    for (const cb of first.listeners.get('error') ?? []) {
+      cb(new Error('listener dropped'));
+    }
+    expect(releaseConnection).toHaveBeenCalledWith(first.client);
+    expect(onError).toHaveBeenCalledWith(
+      expect.any(Error),
+      'pg_listener_error',
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(acquireConnection).toHaveBeenCalledTimes(2);
+    expect(second.client.query).toHaveBeenCalledWith('LISTEN seat_events');
+
+    await bus.stop();
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(acquireConnection).toHaveBeenCalledTimes(2);
+    expect(releaseConnection).toHaveBeenCalledWith(second.client);
   });
 });
 

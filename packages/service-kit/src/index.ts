@@ -24,4 +24,9 @@ export {
   type TraceContext,
 } from './telemetry';
 export { validateRequest, type RequestSchemas } from './validation';
-export { createRedisRateLimitStore } from './redis';
+export {
+  createManagedRedisRateLimit,
+  createRedisRateLimitStore,
+  type ManagedRedisRateLimit,
+  type RedisRateLimitOptions,
+} from './redis';

@@ -1,6 +1,6 @@
 import {
   createBaseApp,
-  createRedisRateLimitStore,
+  createManagedRedisRateLimit,
 } from '@skycinema/service-kit';
 import type { Knex } from 'knex';
 import { env } from './config';
@@ -25,7 +25,14 @@ export async function collectPaymentWebhookQueueDepth(database: Knex) {
   ];
 }
 
-export function createAppWithLifecycle() {
+export function createAppWithLifecycle(
+  options: { onRedisError?: (err: unknown) => void } = {},
+) {
+  const redisRateLimit = env.REDIS_URL
+    ? createManagedRedisRateLimit(env.REDIS_URL, {
+        onError: options.onRedisError,
+      })
+    : null;
   const base = createBaseApp({
     service: 'payment',
     database: db,
@@ -34,8 +41,8 @@ export function createAppWithLifecycle() {
     trustProxyHops: env.TRUST_PROXY_HOPS,
     rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
     rateLimitMax: env.RATE_LIMIT_MAX,
-    ...(env.REDIS_URL
-      ? { rateLimitStore: createRedisRateLimitStore(env.REDIS_URL) }
+    ...(redisRateLimit
+      ? { rateLimitStore: redisRateLimit.createStore('rl:payment:api:') }
       : {}),
     metricsToken: env.METRICS_TOKEN || undefined,
     enableApiDocs: env.ENABLE_API_DOCS,
@@ -70,7 +77,10 @@ export function createAppWithLifecycle() {
   );
   // Simulation remains internal only; no public checkout or automatic refund.
   base.finish();
-  return base;
+  return {
+    ...base,
+    closeRateLimitStore: () => redisRateLimit?.close() ?? Promise.resolve(),
+  };
 }
 
 export function createApp() {

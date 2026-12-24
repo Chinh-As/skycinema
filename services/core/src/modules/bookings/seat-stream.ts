@@ -11,21 +11,45 @@ export interface SeatDeltaEvent {
   serverNowIso: string;
 }
 
+export interface SeatEventBusOptions {
+  onError?: (err: unknown, context: string) => void;
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
+}
+
 const SEAT_EVENTS_CHANNEL = 'seat_events';
 
 export class SeatEventBus {
   private readonly emitter = new EventEmitter();
   private readonly db?: Knex;
   private readonly redisUrl?: string;
+  private readonly onError?: (err: unknown, context: string) => void;
+  private readonly reconnectBaseDelayMs: number;
+  private readonly reconnectMaxDelayMs: number;
   private listenerClient: import('pg').PoolClient | null = null;
   private redisSubscriber: RedisClientType | null = null;
   private redisPublisher: RedisClientType | null = null;
   private transportMode: 'none' | 'redis' | 'pg' = 'none';
   private started = false;
+  private stopped = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
+  private listenerHandlers: {
+    notification: (msg: import('pg').Notification) => void;
+    error: (err?: unknown) => void;
+    end: () => void;
+  } | null = null;
 
-  constructor(database?: Knex, redisUrl?: string) {
+  constructor(
+    database?: Knex,
+    redisUrl?: string,
+    options: SeatEventBusOptions = {},
+  ) {
     this.db = database;
     this.redisUrl = redisUrl;
+    this.onError = options.onError;
+    this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1000;
+    this.reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
     this.emitter.setMaxListeners(0);
   }
 
@@ -35,8 +59,27 @@ export class SeatEventBus {
     );
   }
 
+  private scheduleReconnect(): void {
+    if (this.stopped || this.reconnectTimer || !this.db) return;
+    const delay = Math.min(
+      this.reconnectMaxDelayMs,
+      this.reconnectBaseDelayMs * 2 ** this.reconnectAttempt,
+    );
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.startListening();
+    }, delay);
+    this.reconnectTimer.unref?.();
+  }
+
   async startListening(): Promise<void> {
     if (this.started || !this.db) return;
+    this.stopped = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     if (this.redisUrl) {
       let publisher: RedisClientType | null = null;
@@ -64,50 +107,106 @@ export class SeatEventBus {
     }
 
     let client: import('pg').PoolClient | null = null;
-    const handleDisconnect = () => {
-      if (client && this.listenerClient === client) {
-        this.listenerClient = null;
-        this.transportMode = 'none';
-        this.started = false;
-      }
-    };
+    let detachListeners: (() => void) | null = null;
     try {
       client =
         (await this.db.client.acquireConnection()) as import('pg').PoolClient;
-      client.on('notification', (msg) => {
+      if (this.stopped) {
+        await this.db.client.releaseConnection(client).catch(() => undefined);
+        client = null;
+        return;
+      }
+      const listenerClient = client;
+      const onNotification = (msg: import('pg').Notification) => {
         if (msg.channel === SEAT_EVENTS_CHANNEL && msg.payload)
           this.emitPayload(msg.payload);
-      });
-      client.on('error', handleDisconnect);
-      client.on('end', handleDisconnect);
-      await client.query(`LISTEN ${SEAT_EVENTS_CHANNEL}`);
-      this.listenerClient = client;
+      };
+      const handleError = (err?: unknown) => {
+        handleDisconnect(err);
+      };
+      const handleEnd = () => {
+        handleDisconnect();
+      };
+      const handleDisconnect = (err?: unknown) => {
+        if (this.listenerClient !== listenerClient) return;
+        this.listenerClient = null;
+        this.transportMode = 'none';
+        this.started = false;
+        detachListeners?.();
+        this.listenerHandlers = null;
+        if (err) {
+          this.onError?.(err, 'pg_listener_error');
+        }
+        void this.db?.client
+          .releaseConnection(listenerClient)
+          .catch(() => undefined);
+        this.scheduleReconnect();
+      };
+      detachListeners = () => {
+        listenerClient.removeListener('notification', onNotification);
+        listenerClient.removeListener('error', handleError);
+        listenerClient.removeListener('end', handleEnd);
+      };
+      listenerClient.on('notification', onNotification);
+      listenerClient.on('error', handleError);
+      listenerClient.on('end', handleEnd);
+      await listenerClient.query(`LISTEN ${SEAT_EVENTS_CHANNEL}`);
+      if (this.stopped) {
+        detachListeners();
+        this.listenerHandlers = null;
+        await this.db.client
+          .releaseConnection(listenerClient)
+          .catch(() => undefined);
+        client = null;
+        return;
+      }
+      this.listenerClient = listenerClient;
       this.transportMode = 'pg';
       this.started = true;
-    } catch {
+      this.reconnectAttempt = 0;
+      this.listenerHandlers = {
+        notification: onNotification,
+        error: handleError,
+        end: handleEnd,
+      };
+    } catch (err) {
       if (client) {
-        client.removeListener('error', handleDisconnect);
-        client.removeListener('end', handleDisconnect);
+        detachListeners?.();
         await this.db.client.releaseConnection(client).catch(() => undefined);
       }
+      this.listenerHandlers = null;
       this.started = false;
       this.listenerClient = null;
       this.transportMode = 'none';
+      this.onError?.(err, 'pg_listener_connect_failed');
+      this.scheduleReconnect();
     }
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     const client = this.listenerClient;
+    const handlers = this.listenerHandlers;
     this.listenerClient = null;
+    this.listenerHandlers = null;
     this.transportMode = 'none';
     this.started = false;
     if (client && this.db) {
+      if (handlers) {
+        client.removeListener('notification', handlers.notification);
+        client.removeListener('error', handlers.error);
+        client.removeListener('end', handlers.end);
+      }
       try {
         await client.query(`UNLISTEN ${SEAT_EVENTS_CHANNEL}`);
       } catch {
         // Ignore teardown errors during shutdown.
       }
-      await this.db.client.releaseConnection(client);
+      await this.db.client.releaseConnection(client).catch(() => undefined);
     }
     await Promise.allSettled([
       this.redisPublisher?.quit(),
