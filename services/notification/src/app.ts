@@ -37,6 +37,8 @@ export function createAppWithLifecycle() {
       'req.headers.cookie',
       'req.headers["x-api-key"]',
       'req.headers["x-service-secret"]',
+      'req.headers["x-service-token"]',
+      'req.headers["x-metrics-token"]',
       'res.headers["set-cookie"]',
     ],
   });
@@ -72,9 +74,11 @@ export function createAppWithLifecycle() {
         }),
       }),
     );
+  const notificationPayloadKey =
+    env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY;
   if (
     env.NOTIFICATION_SERVICE_SECRET.length >= 32 &&
-    /^[a-f0-9]{64}$/i.test(env.DEMO_PAYLOAD_KEY)
+    /^[a-f0-9]{64}$/i.test(notificationPayloadKey)
   ) {
     app.use(
       '/api/v1/notifications/emails',
@@ -82,7 +86,7 @@ export function createAppWithLifecycle() {
         serviceSecret: env.NOTIFICATION_SERVICE_SECRET,
         service: createNotificationEmailService({
           database: db,
-          encryptionKey: env.DEMO_PAYLOAD_KEY,
+          encryptionKey: notificationPayloadKey,
           mailer: createNotificationMailer({
             host: env.SMTP_HOST,
             port: env.SMTP_PORT,

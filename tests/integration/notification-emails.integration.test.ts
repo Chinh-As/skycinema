@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import knex from 'knex';
+import nodemailer from 'nodemailer';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createNotificationEmailsRouter } from '../../services/notification/src/modules/emails/routes';
 import {
   createNotificationEmailService,
+  createNotificationMailer,
   type NotificationMailer,
 } from '../../services/notification/src/modules/emails/service';
+import { PAYMENT_LOG_REDACT_PATHS } from '../../services/payment/src/logging';
 import { renderNotificationEmail } from '../../services/notification/src/modules/emails/templates';
 import express from 'express';
 
@@ -55,6 +58,66 @@ describe('Notification email templates (T032)', () => {
     });
     expect(refund.subject).toContain('hoàn tiền');
     expect(refund.html).toContain('150.000');
+  });
+});
+
+describe('Notification email mailer TLS and log redaction', () => {
+  it('configures SMTP TLS flags for local Mailpit and remote relays', () => {
+    const spy = vi
+      .spyOn(nodemailer, 'createTransport')
+      .mockReturnValue({} as ReturnType<typeof nodemailer.createTransport>);
+    try {
+      createNotificationMailer({
+        host: 'mailpit',
+        port: 1025,
+        from: 'no-reply@skycinema.test',
+      });
+      createNotificationMailer({
+        host: 'smtp.resend.com',
+        port: 587,
+        from: 'no-reply@skycinema.test',
+      });
+      createNotificationMailer({
+        host: 'smtp.resend.com',
+        port: 465,
+        from: 'no-reply@skycinema.test',
+      });
+
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(spy.mock.calls[0]?.[0]).toMatchObject({
+        host: 'mailpit',
+        port: 1025,
+        secure: false,
+        ignoreTLS: true,
+        requireTLS: false,
+      });
+      expect(spy.mock.calls[1]?.[0]).toMatchObject({
+        host: 'smtp.resend.com',
+        port: 587,
+        secure: false,
+        ignoreTLS: false,
+        requireTLS: true,
+      });
+      expect(spy.mock.calls[2]?.[0]).toMatchObject({
+        host: 'smtp.resend.com',
+        port: 465,
+        secure: true,
+        ignoreTLS: false,
+        requireTLS: false,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('redacts internal auth headers from payment request logs', () => {
+    expect(PAYMENT_LOG_REDACT_PATHS).toEqual(
+      expect.arrayContaining([
+        'req.headers["x-metrics-token"]',
+        'req.headers["x-service-token"]',
+        'req.headers["x-payment-signature"]',
+      ]),
+    );
   });
 });
 
@@ -167,6 +230,62 @@ describe.skipIf(!pgUrl && !requirePg)(
         .where({ id: first.body.data.jobId })
         .first();
       expect(updated.status).toBe('sent');
+      expect(updated.template_data_encrypted).toBeNull();
+      expect(updated.payload_key_version).toBeNull();
+    });
+
+    it('preserves encrypted payload on retry_wait and scrubs it on terminal failure', async () => {
+      let current = new Date();
+      const failingService = createNotificationEmailService({
+        database: db,
+        encryptionKey: TEST_PAYLOAD_KEY,
+        mailer: {
+          send: vi.fn(async () => {
+            throw Object.assign(new Error('SMTP down'), {
+              code: 'ECONNECTION',
+            });
+          }),
+        },
+        now: () => current,
+      });
+
+      const enqueued = await failingService.enqueue({
+        callerService: 'core',
+        idempotencyKey: `verify_email:${randomUUID()}`,
+        request: {
+          templateKey: 'verify_email',
+          recipientEmail: 'retry@skycinema.vn',
+          referenceType: 'user',
+          referenceId: randomUUID(),
+          payload: {
+            fullName: 'Retry User',
+            verificationUrl: 'https://skycinema.vn/verify-email?token=abc',
+            expiresAtIso: '2026-12-21T10:00:00+07:00',
+          },
+        },
+      });
+
+      for (const attempt of [1, 2]) {
+        current = new Date(current.getTime() + 10 * 60_000);
+        expect(await failingService.processNextDueJob()).toBe(true);
+        const row = await db('notification_jobs')
+          .where({ id: enqueued.jobId })
+          .first();
+        expect(row.status).toBe('retry_wait');
+        expect(row.attempt_count).toBe(attempt);
+        expect(row.template_data_encrypted).not.toBeNull();
+        expect(row.payload_key_version).toBe(1);
+      }
+
+      current = new Date(current.getTime() + 10 * 60_000);
+      expect(await failingService.processNextDueJob()).toBe(true);
+      const failed = await db('notification_jobs')
+        .where({ id: enqueued.jobId })
+        .first();
+      expect(failed.status).toBe('failed');
+      expect(failed.attempt_count).toBe(3);
+      expect(failed.template_data_encrypted).toBeNull();
+      expect(failed.payload_key_version).toBeNull();
     });
   },
 );

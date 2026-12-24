@@ -59,10 +59,12 @@ const envSchema = z
           message:
             'NOTIFICATION_SERVICE_SECRET (tối thiểu 32 ký tự) là bắt buộc trong môi trường production',
         });
-      if (!/^[a-f0-9]{64}$/i.test(value.DEMO_PAYLOAD_KEY))
+      const payloadKey =
+        value.NOTIFICATION_PAYLOAD_KEY || value.DEMO_PAYLOAD_KEY;
+      if (!/^[a-f0-9]{64}$/i.test(payloadKey))
         ctx.addIssue({
           code: 'custom',
-          path: ['DEMO_PAYLOAD_KEY'],
+          path: ['NOTIFICATION_PAYLOAD_KEY'],
           message: 'Payload key requires 32 bytes in hex in production',
         });
     }
