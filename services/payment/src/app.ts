@@ -26,13 +26,17 @@ export async function collectPaymentWebhookQueueDepth(database: Knex) {
 }
 
 export function createAppWithLifecycle(
-  options: { onRedisError?: (err: unknown) => void } = {},
+  options: {
+    onRedisError?: (err: unknown) => void;
+    enableRedisRateLimit?: boolean;
+  } = {},
 ) {
-  const redisRateLimit = env.REDIS_URL
-    ? createManagedRedisRateLimit(env.REDIS_URL, {
-        onError: options.onRedisError,
-      })
-    : null;
+  const redisRateLimit =
+    (options.enableRedisRateLimit ?? true) && env.REDIS_URL
+      ? createManagedRedisRateLimit(env.REDIS_URL, {
+          onError: options.onRedisError,
+        })
+      : null;
   const base = createBaseApp({
     service: 'payment',
     database: db,
@@ -83,6 +87,12 @@ export function createAppWithLifecycle(
   };
 }
 
-export function createApp() {
-  return createAppWithLifecycle().app;
+export function createApp(
+  options: {
+    onRedisError?: (err: unknown) => void;
+    enableRedisRateLimit?: boolean;
+  } = {},
+) {
+  return createAppWithLifecycle({ enableRedisRateLimit: false, ...options })
+    .app;
 }
