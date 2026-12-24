@@ -18,6 +18,7 @@ import type {
   HoldDetailRecord,
   ReleaseHoldResult,
   ShowtimeOccupancySnapshot,
+  UserBookingsListResult,
 } from './bookings.repository.types';
 
 export * from './bookings.repository.types';
@@ -77,6 +78,13 @@ export class PgBookingsRepository implements BookingsRepository {
       bookingCode,
       email,
     );
+  }
+
+  listBookingsByUserId(
+    userId: string,
+    options?: { limit?: number },
+  ): Promise<UserBookingsListResult> {
+    return checkoutRepo.listBookingsByUserId(this.db, userId, options);
   }
 
   findHistoricalShowtimeSnapshot(

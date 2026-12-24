@@ -402,3 +402,56 @@ export const staffBookingListResponseSchema = z.strictObject({
 export const showtimeAudienceResponseSchema = z.strictObject({
   data: z.array(audienceTicketSchema),
 });
+
+export const userBookingListQuerySchema = z.strictObject({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(20),
+  tab: z.enum(['all', 'upcoming', 'history']).default('all'),
+});
+export type UserBookingListQuery = z.infer<typeof userBookingListQuerySchema>;
+
+export const userBookingListItemSchema = z.strictObject({
+  bookingId: z.string().uuid(),
+  bookingCode: z.string().min(6).max(64),
+  status: bookingStatusSchema,
+  showtimeId: z.string().min(1),
+  movieTitle: z.string().min(1),
+  cinemaId: z.string().min(1),
+  cinemaName: z.string().min(1),
+  roomName: z.string().min(1),
+  startsAtIso: z.string().datetime({ offset: true }),
+  seats: z.array(
+    z.strictObject({
+      code: z.string().min(1),
+      type: bookingSeatTypeSchema,
+      priceVnd: z.number().int().nonnegative(),
+      seatCount: z.union([z.literal(1), z.literal(2)]),
+    }),
+  ),
+  totalVnd: z.number().int().nonnegative(),
+  holdExpiresAtIso: z.string().datetime({ offset: true }).nullable(),
+  createdAtIso: z.string().datetime({ offset: true }),
+  refundStatus: refundStatusSchema,
+  refundAmountVnd: z.number().int().nonnegative(),
+});
+export type UserBookingListItem = z.infer<typeof userBookingListItemSchema>;
+
+export const userBookingListResponseSchema = z.strictObject({
+  data: z.strictObject({
+    bookings: z.array(userBookingListItemSchema),
+    counts: z.strictObject({
+      upcoming: z.number().int().nonnegative(),
+      history: z.number().int().nonnegative(),
+    }),
+    pagination: z.strictObject({
+      page: z.number().int().min(1),
+      pageSize: z.number().int().min(1),
+      total: z.number().int().nonnegative(),
+      totalPages: z.number().int().min(1),
+    }),
+    serverNowIso: z.string().datetime({ offset: true }),
+  }),
+});
+export type UserBookingListResponse = z.infer<
+  typeof userBookingListResponseSchema
+>;

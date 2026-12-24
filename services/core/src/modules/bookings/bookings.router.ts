@@ -10,6 +10,7 @@ import {
   lookupBookingRequestSchema,
   confirmCheckInRequestSchema,
   staffBookingListQuerySchema,
+  userBookingListQuerySchema,
 } from '@skycinema/contracts';
 import { optionalAuth, requireAuth, requireRole } from '../auth/middleware';
 import { BookingsError } from './bookings.errors';
@@ -198,6 +199,25 @@ export function createBookingsRouter(
         );
       }
       const data = await service.listBookingCombos(query.data.cinemaId);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/bookings', requireAuth, async (req, res, next) => {
+    try {
+      const query = userBookingListQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        throw new BookingsError(
+          400,
+          'VALIDATION_ERROR',
+          'Tham số phân trang hoặc phân loại danh sách vé không hợp lệ.',
+          query.error.flatten(),
+        );
+      }
+
+      const data = await service.listUserBookings(req.auth!.userId, query.data);
       res.json({ data });
     } catch (err) {
       next(err);

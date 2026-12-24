@@ -14,6 +14,8 @@ import {
   type BookingDetailRecord,
   type BookingShowtimeSnapshot,
   type CreateBookingFromHoldInput,
+  type UserBookingSummaryRecord,
+  type UserBookingsListResult,
 } from './bookings.repository.types';
 
 async function hydrateBookingDetail(
@@ -593,4 +595,162 @@ export async function findHistoricalShowtimeSnapshot(
   } catch {
     return null;
   }
+}
+
+export async function listBookingsByUserId(
+  db: Knex,
+  userId: string,
+  options?: { limit?: number },
+): Promise<UserBookingsListResult> {
+  const safeLimit = Math.max(
+    1,
+    Math.min(200, Math.trunc(options?.limit ?? 200)),
+  );
+  return db.transaction(async (trx) => {
+    const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
+      'SELECT clock_timestamp() AS server_now',
+    );
+    const serverNow = new Date(nowRes.rows[0]!.server_now);
+
+    const expiredRows = await trx('bookings')
+      .where({ user_id: userId, status: 'pending_payment' })
+      .andWhere('hold_expires_at', '<=', serverNow)
+      .forUpdate()
+      .skipLocked()
+      .select<{ id: string }[]>('id');
+
+    if (expiredRows.length > 0) {
+      const expiredIds = expiredRows.map((row) => String(row.id));
+      await trx('bookings').whereIn('id', expiredIds).update({
+        status: 'expired',
+        expired_at: serverNow,
+        updated_at: serverNow,
+      });
+      await trx('booking_seats')
+        .whereIn('booking_id', expiredIds)
+        .andWhere('is_active', true)
+        .update({ is_active: false });
+      await trx('booking_status_history').insert(
+        expiredIds.map((bookingId) => ({
+          booking_id: bookingId,
+          from_status: 'pending_payment',
+          to_status: 'expired',
+          reason: 'Hết hạn giữ ghế trước khi thanh toán hoàn tất',
+          actor_type: 'system',
+          actor_id: null,
+          created_at: serverNow,
+        })),
+      );
+    }
+
+    const rows = await trx('bookings as b')
+      .joinRaw('LEFT JOIN showtimes as s ON s.id::text = b.showtime_id')
+      .leftJoin('rooms as r', 'r.id', 's.room_id')
+      .leftJoin('cinemas as c', 'c.id', 'r.cinema_id')
+      .leftJoin('movies as m', 'm.id', 's.movie_id')
+      .where('b.user_id', userId)
+      .orderBy('b.created_at', 'desc')
+      .orderBy('b.id', 'desc')
+      .limit(safeLimit)
+      .select<Record<string, unknown>[]>(
+        'b.id',
+        'b.booking_code',
+        'b.showtime_id',
+        'b.showtime_snapshot',
+        'b.status',
+        'b.total_vnd',
+        'b.hold_expires_at',
+        'b.created_at',
+        'b.refund_status',
+        'b.refund_amount_vnd',
+        's.id as joined_showtime_id',
+        's.format as joined_format',
+        's.starts_at as joined_starts_at',
+        'm.id as joined_movie_id',
+        'm.title as joined_movie_title',
+        'm.age_rating as joined_age_rating',
+        'c.id as joined_cinema_id',
+        'c.name as joined_cinema_name',
+        'r.name as joined_room_name',
+      );
+
+    if (rows.length === 0) {
+      return { bookings: [], serverNow };
+    }
+
+    const bookingIds = rows.map((row) => String(row.id));
+    const seatRows = await trx('booking_seats')
+      .whereIn('booking_id', bookingIds)
+      .orderBy('seat_code', 'asc')
+      .select(
+        'booking_id',
+        'seat_code',
+        'seat_type',
+        'seat_count',
+        'unit_price_vnd',
+      );
+
+    const seatsByBooking = new Map<string, UserBookingSummaryRecord['seats']>();
+    for (const seat of seatRows) {
+      const bookingId = String(seat.booking_id);
+      const list = seatsByBooking.get(bookingId) ?? [];
+      list.push({
+        seatCode: String(seat.seat_code),
+        seatType: seat.seat_type as 'standard' | 'vip' | 'couple',
+        seatCount: (Number(seat.seat_count) === 2 ? 2 : 1) as 1 | 2,
+        unitPriceVnd: Number(seat.unit_price_vnd),
+      });
+      seatsByBooking.set(bookingId, list);
+    }
+
+    const bookings: UserBookingSummaryRecord[] = rows.map((row) => {
+      const bookingId = String(row.id);
+      let showtimeSnapshot = parseShowtimeSnapshot(row.showtime_snapshot);
+      if (
+        !showtimeSnapshot &&
+        row.joined_showtime_id &&
+        row.joined_starts_at &&
+        row.joined_movie_id &&
+        row.joined_cinema_id
+      ) {
+        showtimeSnapshot = {
+          showtimeId: String(row.joined_showtime_id),
+          movieId: String(row.joined_movie_id),
+          movieTitle: String(row.joined_movie_title ?? ''),
+          ageRating: String(row.joined_age_rating ?? 'P'),
+          formatLabel: String(row.joined_format ?? '2D'),
+          cinemaId: String(row.joined_cinema_id),
+          cinemaName: String(row.joined_cinema_name ?? ''),
+          roomName: String(row.joined_room_name ?? ''),
+          startsAtIso: new Date(
+            row.joined_starts_at as string | Date,
+          ).toISOString(),
+        };
+      }
+      const refundStatus =
+        (row.refund_status as
+          UserBookingSummaryRecord['refundStatus'] | null) ?? 'none';
+      const refundAmountVnd =
+        row.refund_amount_vnd != null
+          ? Number(row.refund_amount_vnd)
+          : refundStatus !== 'none'
+            ? Number(row.total_vnd)
+            : 0;
+      return {
+        id: bookingId,
+        bookingCode: String(row.booking_code),
+        showtimeId: String(row.showtime_id),
+        showtimeSnapshot,
+        status: row.status as BookingStatusDto,
+        totalVnd: Number(row.total_vnd),
+        holdExpiresAt: new Date(row.hold_expires_at as string | Date),
+        createdAt: new Date(row.created_at as string | Date),
+        refundStatus,
+        refundAmountVnd,
+        seats: seatsByBooking.get(bookingId) ?? [],
+      };
+    });
+
+    return { bookings, serverNow };
+  });
 }
