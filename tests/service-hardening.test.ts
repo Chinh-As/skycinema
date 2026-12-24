@@ -174,6 +174,8 @@ describe('notification emails unconfigured guard', () => {
   });
 
   it('mounts /api/v1/notifications/emails with 503 in notification app when unconfigured', async () => {
+    vi.stubEnv('DEMO_EMAIL_ENABLED', 'false');
+    vi.stubEnv('NOTIFICATION_SERVICE_TOKEN', '');
     vi.stubEnv('NOTIFICATION_SERVICE_SECRET', '');
     vi.stubEnv('NOTIFICATION_PAYLOAD_KEY', '');
     vi.stubEnv('DEMO_PAYLOAD_KEY', '');
