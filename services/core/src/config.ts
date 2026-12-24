@@ -102,6 +102,12 @@ const envSchema = z
       .optional()
       .transform((v) => (v ? v : undefined)),
     GOOGLE_REDIRECT_URI: optionalNonEmptyUrl,
+    GEMINI_API_KEY: z
+      .string()
+      .trim()
+      .optional()
+      .transform((value) => value || undefined),
+    GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   })
   .superRefine((val, ctx) => {
     if (val.DB_POOL_MAX < val.DB_POOL_MIN) {

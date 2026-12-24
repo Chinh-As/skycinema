@@ -129,7 +129,7 @@ suất chiếu, đặt chỗ, vé và báo cáo.
 
 - [ ] Google Login, sau đó dùng phiên JWT/refresh token của hệ thống.
 - [ ] WebSocket cập nhật giữ/giải phóng/bán ghế theo từng suất.
-- [ ] Trợ lý LLM tra cứu dữ liệu công khai và hướng dẫn; không tự đặt/hủy/thanh toán hoặc đọc dữ liệu riêng của khách.
+- [x] Trợ lý LLM tra cứu dữ liệu công khai và hướng dẫn; không tự đặt/hủy/thanh toán hoặc đọc dữ liệu riêng của khách.
 
 ### Chính sách nhóm đã thống nhất
 

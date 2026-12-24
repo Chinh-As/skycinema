@@ -19,6 +19,7 @@ import { MovieShowtimes } from '../components/movie-showtimes';
 import { Poster } from '../components/poster';
 import { TrailerDialog } from '../components/trailer-dialog';
 import { useMovie } from '../hooks/use-movies';
+import { useShowtimes } from '../hooks/use-showtimes';
 import {
   applyShowtimeChanges,
   parseShowtimeFilters,
@@ -54,10 +55,12 @@ function CrewRow({ label, value }: { label: string; value: string | null }) {
 
 function MovieInfo({
   movie,
+  bookable,
   onBook,
   onTrailer,
 }: {
   movie: MovieDetail;
+  bookable: boolean;
   onBook: () => void;
   onTrailer: () => void;
 }) {
@@ -112,14 +115,14 @@ function MovieInfo({
           <CrewRow label="Diễn viên" value={movie.cast} />
         </dl>
         <div className="flex flex-wrap gap-3">
-          {nowShowing && (
+          {bookable && (
             <Button size="lg" onClick={onBook}>
               Đặt vé
             </Button>
           )}
           <Button
             size="lg"
-            variant={nowShowing ? 'secondary' : 'default'}
+            variant={bookable ? 'secondary' : 'default'}
             onClick={onTrailer}
           >
             <Play aria-hidden="true" />
@@ -164,6 +167,8 @@ export default function MovieDetailPage() {
     [searchParams],
   );
   const movie = query.data;
+  const comingSoon = movie?.releaseState === 'coming-soon';
+  const presale = useShowtimes({ movieId }, { enabled: comingSoon });
 
   function updateFilters(changes: Partial<ShowtimeFilters>) {
     setSearchParams((current) => applyShowtimeChanges(current, changes), {
@@ -262,6 +267,7 @@ export default function MovieDetailPage() {
         <div className="mt-4">
           <MovieInfo
             movie={movie}
+            bookable={!comingSoon || Boolean(presale.data?.length)}
             onBook={() => scrollToShowtimes(true)}
             onTrailer={() => setTrailerOpen(true)}
           />
