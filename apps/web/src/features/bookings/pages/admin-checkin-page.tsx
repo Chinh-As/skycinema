@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { Suspense, lazy, useCallback, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -27,7 +27,11 @@ import {
   validateStaffTicket,
 } from '../bookings-api';
 import type { TicketValidationResponse } from '@skycinema/contracts';
-import { TicketQrScanner } from '../components/ticket-qr-scanner';
+const LazyTicketQrScanner = lazy(() =>
+  import('../components/ticket-qr-scanner').then((mod) => ({
+    default: mod.TicketQrScanner,
+  })),
+);
 
 interface CheckInLogEntry {
   id: string;
@@ -377,10 +381,18 @@ export default function AdminCheckInPage() {
               Camera chỉ được mở sau khi nhân viên chủ động bấm nút.
             </p>
           ) : (
-            <TicketQrScanner
-              onTicketCode={onTicketCode}
-              onClose={() => setCameraActive(false)}
-            />
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  Đang tải trình quét mã QR…
+                </p>
+              }
+            >
+              <LazyTicketQrScanner
+                onTicketCode={onTicketCode}
+                onClose={() => setCameraActive(false)}
+              />
+            </Suspense>
           )}
         </section>
 

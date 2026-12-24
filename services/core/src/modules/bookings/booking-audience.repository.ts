@@ -8,6 +8,9 @@ import type { AudienceTicketRecord } from './bookings.repository.types';
 import { BookingsError } from './bookings.errors';
 import { maskFullName } from './pii-masking';
 
+const DEFAULT_STAFF_SHOWTIMES_LIMIT = 200;
+const MAX_STAFF_SHOWTIMES_LIMIT = 500;
+
 export async function listStaffBookings(
   database: Knex,
   auth: AuthenticatedUser,
@@ -165,6 +168,7 @@ export async function listStaffBookings(
 export async function listStaffShowtimes(
   database: Knex,
   auth: AuthenticatedUser | null,
+  limit = DEFAULT_STAFF_SHOWTIMES_LIMIT,
 ) {
   if (!auth || !['admin', 'manager', 'staff'].includes(auth.role)) {
     throw new BookingsError(
@@ -173,6 +177,10 @@ export async function listStaffShowtimes(
       'Bạn không có quyền xem suất chiếu dành cho nhân viên.',
     );
   }
+  const safeLimit = Math.max(
+    1,
+    Math.min(MAX_STAFF_SHOWTIMES_LIMIT, Math.trunc(limit)),
+  );
   const query = database('showtimes as s')
     .join('rooms as r', 'r.id', 's.room_id')
     .join('cinemas as c', 'c.id', 'r.cinema_id')
@@ -186,7 +194,8 @@ export async function listStaffShowtimes(
       'm.title as movieTitle',
       's.starts_at as startsAt',
     )
-    .orderBy('s.starts_at', 'desc');
+    .orderBy('s.starts_at', 'desc')
+    .limit(safeLimit);
   if (auth.role !== 'admin') {
     if (auth.cinemaIds.length === 0) return [];
     query.whereIn('c.id', auth.cinemaIds);
