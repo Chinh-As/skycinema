@@ -23,4 +23,4 @@ ARG WORKSPACE
 COPY --from=build --chown=node:node /app/services/$WORKSPACE ./services/$WORKSPACE
 ENV SERVICE=$WORKSPACE
 USER node
-CMD ["sh", "-c", "npm run start -w @skycinema/$SERVICE"]
+CMD ["sh", "-c", "cd /app/services/$SERVICE && exec node dist/server.js"]

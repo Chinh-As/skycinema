@@ -65,6 +65,20 @@ const envSchema = z
           path: ['DEMO_PAYLOAD_KEY'],
           message: 'Payload key requires 32 bytes in hex in production',
         });
+      if (value.METRICS_TOKEN.length < 32)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['METRICS_TOKEN'],
+          message:
+            'METRICS_TOKEN (tối thiểu 32 ký tự) là bắt buộc trong môi trường production',
+        });
+      if (value.NOTIFICATION_SERVICE_TOKEN.length < 32)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['NOTIFICATION_SERVICE_TOKEN'],
+          message:
+            'NOTIFICATION_SERVICE_TOKEN (tối thiểu 32 ký tự) là bắt buộc trong môi trường production',
+        });
     }
     if (value.DEMO_EMAIL_ENABLED === 'true') {
       if (value.DEMO_EMAIL_API_KEY.length < 32)

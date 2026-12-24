@@ -2,6 +2,7 @@ import {
   createBaseApp,
   createRedisRateLimitStore,
 } from '@skycinema/service-kit';
+import type { Knex } from 'knex';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
@@ -16,6 +17,19 @@ import {
   createNotificationEmailService,
   createNotificationMailer,
 } from './modules/emails/service';
+
+export async function collectNotificationJobQueueDepth(database: Knex) {
+  const row = await database('notification_jobs')
+    .whereIn('status', ['pending', 'retry_wait'])
+    .count<{ count: string }[]>('* as count')
+    .first();
+  return [
+    {
+      name: 'notification_job_queue_depth',
+      value: Number(row?.count ?? 0),
+    },
+  ];
+}
 
 export function createAppWithLifecycle() {
   const base = createBaseApp({
@@ -42,18 +56,7 @@ export function createAppWithLifecycle() {
   });
   const { app, metrics } = base;
 
-  metrics.registerGaugeCollector(async () => {
-    const row = await db('notification_jobs')
-      .whereIn('status', ['pending', 'retry_scheduled'])
-      .count<{ count: string }[]>('* as count')
-      .first();
-    return [
-      {
-        name: 'notification_job_queue_depth',
-        value: Number(row?.count ?? 0),
-      },
-    ];
-  });
+  metrics.registerGaugeCollector(() => collectNotificationJobQueueDepth(db));
 
   if (env.DEMO_EMAIL_ENABLED === 'true')
     app.use(

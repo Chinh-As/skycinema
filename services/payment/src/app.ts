@@ -2,6 +2,7 @@ import {
   createBaseApp,
   createRedisRateLimitStore,
 } from '@skycinema/service-kit';
+import type { Knex } from 'knex';
 import { env } from './config';
 import { PAYMENT_LOG_REDACT_PATHS } from './logging';
 import { db } from './db';
@@ -10,6 +11,19 @@ import { createCallbackRouter } from './modules/callbacks/routes';
 import { createPaymentCompletionService } from './modules/callbacks/service';
 import { createPaymentRouter } from './modules/transactions/routes';
 import { createPaymentService } from './modules/transactions/service';
+
+export async function collectPaymentWebhookQueueDepth(database: Knex) {
+  const row = await database('payment_webhook_events')
+    .whereIn('delivery_status', ['pending', 'retry_wait'])
+    .count<{ count: string }[]>('* as count')
+    .first();
+  return [
+    {
+      name: 'payment_webhook_queue_depth',
+      value: Number(row?.count ?? 0),
+    },
+  ];
+}
 
 export function createAppWithLifecycle() {
   const base = createBaseApp({
@@ -30,18 +44,7 @@ export function createAppWithLifecycle() {
   });
   const { app, metrics } = base;
 
-  metrics.registerGaugeCollector(async () => {
-    const row = await db('payment_webhook_events')
-      .whereIn('status', ['pending', 'retry_scheduled'])
-      .count<{ count: string }[]>('* as count')
-      .first();
-    return [
-      {
-        name: 'payment_webhook_queue_depth',
-        value: Number(row?.count ?? 0),
-      },
-    ];
-  });
+  metrics.registerGaugeCollector(() => collectPaymentWebhookQueueDepth(db));
 
   app.use(
     '/api/v1/payments/transactions',

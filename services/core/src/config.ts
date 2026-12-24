@@ -80,7 +80,6 @@ const envSchema = z
       .int()
       .positive()
       .default(7 * 24 * 60 * 60),
-    EMAIL_VERIFICATION_REQUIRED: optionalBooleanFlag,
     APP_PUBLIC_URL: z.string().url().default('http://localhost:5173'),
     EMAIL_VERIFY_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
     PASSWORD_RESET_TTL_SECONDS: z.coerce
@@ -136,6 +135,8 @@ const envSchema = z
     requireStrong('PAYMENT_CALLBACK_SECRET', val.PAYMENT_CALLBACK_SECRET, [
       DEV_FALLBACK_PAYMENT_CALLBACK_SECRET,
     ]);
+    requireStrong('METRICS_TOKEN', val.METRICS_TOKEN);
+    requireStrong('NOTIFICATION_SERVICE_TOKEN', val.NOTIFICATION_SERVICE_TOKEN);
   })
   .transform((val) => ({
     ...val,
@@ -144,7 +145,6 @@ const envSchema = z
         ? val.NODE_ENV !== 'production'
         : val.ENABLE_API_DOCS === 'true',
     JWT_ACCESS_SECRET: val.JWT_ACCESS_SECRET ?? DEV_FALLBACK_JWT_SECRET,
-    EMAIL_VERIFICATION_REQUIRED: val.EMAIL_VERIFICATION_REQUIRED === 'true',
   }));
 
 export function parseEnv(source: NodeJS.ProcessEnv) {
