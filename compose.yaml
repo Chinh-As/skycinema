@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        VITE_ENABLE_PREVIEW: ${VITE_ENABLE_PREVIEW:-false}
     ports: ['8080:8080']
     depends_on:
       core: { condition: service_healthy }
