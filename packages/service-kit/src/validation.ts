@@ -39,7 +39,12 @@ export function validateRequest(schemas: RequestSchemas): RequestHandler {
           );
           return;
         }
-        Object.assign(req.query, parsed.data);
+        Object.defineProperty(req, 'query', {
+          value: parsed.data,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
       }
       if (schemas.body) {
         const parsed = schemas.body.safeParse(req.body);

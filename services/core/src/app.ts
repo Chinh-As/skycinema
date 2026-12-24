@@ -131,17 +131,6 @@ export function createAppWithLifecycle({
       },
     ];
   });
-  app.get('/api/v1/ready', async (req, res) => {
-    try {
-      await database.raw('select 1');
-      res.json({ data: { service: 'core', status: 'ready' } });
-    } catch {
-      res.status(503).json({
-        error: { code: 'NOT_READY', message: 'CSDL chưa sẵn sàng' },
-        requestId: String(req.id),
-      });
-    }
-  });
   const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
   const resolvedEmailDispatcher =
     authEmailDispatcher ?? createAuthEmailDispatcher();
