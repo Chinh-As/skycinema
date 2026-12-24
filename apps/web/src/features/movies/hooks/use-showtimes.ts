@@ -5,6 +5,8 @@ import { showtimesApi, type ShowtimeListParams } from '../api/showtimes-api';
 import type { ShowtimeWithMovie } from '../types';
 import { cinemaKeys, showtimeKeys } from './query-keys';
 
+const SHOWTIME_FILTER_STALE_TIME_MS = 60_000;
+
 export function useShowtimes(
   params: ShowtimeListParams,
   {
@@ -30,7 +32,7 @@ export function useCinemas() {
   return useQuery({
     queryKey: cinemaKeys.all,
     queryFn: showtimesApi.listCinemas,
-    staleTime: 0,
+    staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
   });
 }
 
@@ -38,6 +40,6 @@ export function useShowtimeDates() {
   return useQuery({
     queryKey: showtimeKeys.dates(),
     queryFn: showtimesApi.listDates,
-    staleTime: 0,
+    staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
   });
 }
