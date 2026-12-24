@@ -15,6 +15,7 @@ export interface SeatEventBusOptions {
   onError?: (err: unknown, context: string) => void;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
+  createRedisClient?: (url: string) => RedisClientType;
 }
 
 const SEAT_EVENTS_CHANNEL = 'seat_events';
@@ -26,12 +27,14 @@ export class SeatEventBus {
   private readonly onError?: (err: unknown, context: string) => void;
   private readonly reconnectBaseDelayMs: number;
   private readonly reconnectMaxDelayMs: number;
+  private readonly createRedisClient: (url: string) => RedisClientType;
   private listenerClient: import('pg').PoolClient | null = null;
   private redisSubscriber: RedisClientType | null = null;
   private redisPublisher: RedisClientType | null = null;
   private transportMode: 'none' | 'redis' | 'pg' = 'none';
   private started = false;
   private stopped = false;
+  private startingPromise: Promise<void> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private listenerHandlers: {
@@ -50,6 +53,8 @@ export class SeatEventBus {
     this.onError = options.onError;
     this.reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1000;
     this.reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
+    this.createRedisClient =
+      options.createRedisClient ?? ((url) => createClient({ url }));
     this.emitter.setMaxListeners(0);
   }
 
@@ -60,7 +65,9 @@ export class SeatEventBus {
   }
 
   private scheduleReconnect(): void {
-    if (this.stopped || this.reconnectTimer || !this.db) return;
+    if (this.stopped || this.reconnectTimer || (!this.db && !this.redisUrl)) {
+      return;
+    }
     const delay = Math.min(
       this.reconnectMaxDelayMs,
       this.reconnectBaseDelayMs * 2 ** this.reconnectAttempt,
@@ -74,37 +81,93 @@ export class SeatEventBus {
   }
 
   async startListening(): Promise<void> {
-    if (this.started || !this.db) return;
+    if (this.started || (!this.db && !this.redisUrl)) return;
+    if (this.startingPromise) return this.startingPromise;
     this.stopped = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
 
+    const promise = this.performStartListening().finally(() => {
+      if (this.startingPromise === promise) {
+        this.startingPromise = null;
+      }
+    });
+    this.startingPromise = promise;
+    return promise;
+  }
+
+  private async performStartListening(): Promise<void> {
     if (this.redisUrl) {
       let publisher: RedisClientType | null = null;
       let subscriber: RedisClientType | null = null;
       try {
-        publisher = createClient({ url: this.redisUrl });
+        publisher = this.createRedisClient(this.redisUrl);
         subscriber = publisher.duplicate();
-        publisher.on('error', () => undefined);
-        subscriber.on('error', () => undefined);
+        publisher.on('error', (err) => {
+          this.onError?.(err, 'redis_publisher_error');
+        });
+        subscriber.on('error', (err) => {
+          this.onError?.(err, 'redis_subscriber_error');
+        });
         await Promise.all([publisher.connect(), subscriber.connect()]);
+        if (this.stopped) {
+          await Promise.allSettled([publisher.quit(), subscriber.quit()]);
+          return;
+        }
         await subscriber.subscribe(SEAT_EVENTS_CHANNEL, (payload) => {
           this.emitPayload(payload);
         });
+        if (this.stopped) {
+          await Promise.allSettled([publisher.quit(), subscriber.quit()]);
+          return;
+        }
+        const handleRedisDisconnect = (context: string) => {
+          if (
+            this.redisSubscriber !== subscriber &&
+            this.redisPublisher !== publisher
+          ) {
+            return;
+          }
+          this.redisSubscriber = null;
+          this.redisPublisher = null;
+          this.transportMode = 'none';
+          this.started = false;
+          void Promise.allSettled([publisher?.quit(), subscriber?.quit()]);
+          if (!this.stopped) {
+            this.onError?.(
+              new Error('Redis seat event transport closed'),
+              context,
+            );
+            this.scheduleReconnect();
+          }
+        };
         this.redisPublisher = publisher;
         this.redisSubscriber = subscriber;
+        subscriber.on('end', () =>
+          handleRedisDisconnect('redis_subscriber_end'),
+        );
+        publisher.on('end', () => handleRedisDisconnect('redis_publisher_end'));
         this.transportMode = 'redis';
         this.started = true;
+        this.reconnectAttempt = 0;
         return;
-      } catch {
+      } catch (err) {
         await Promise.allSettled([publisher?.quit(), subscriber?.quit()]);
         this.redisPublisher = null;
         this.redisSubscriber = null;
         this.transportMode = 'none';
+        this.onError?.(err, 'redis_connect_failed');
+        if (this.stopped) return;
+        if (!this.db) {
+          this.scheduleReconnect();
+          return;
+        }
       }
     }
+
+    if (!this.db || this.stopped) return;
 
     let client: import('pg').PoolClient | null = null;
     let detachListeners: (() => void) | null = null;
@@ -191,8 +254,12 @@ export class SeatEventBus {
     }
     const client = this.listenerClient;
     const handlers = this.listenerHandlers;
+    const redisPublisher = this.redisPublisher;
+    const redisSubscriber = this.redisSubscriber;
     this.listenerClient = null;
     this.listenerHandlers = null;
+    this.redisPublisher = null;
+    this.redisSubscriber = null;
     this.transportMode = 'none';
     this.started = false;
     if (client && this.db) {
@@ -208,12 +275,7 @@ export class SeatEventBus {
       }
       await this.db.client.releaseConnection(client).catch(() => undefined);
     }
-    await Promise.allSettled([
-      this.redisPublisher?.quit(),
-      this.redisSubscriber?.quit(),
-    ]);
-    this.redisPublisher = null;
-    this.redisSubscriber = null;
+    await Promise.allSettled([redisPublisher?.quit(), redisSubscriber?.quit()]);
   }
 
   private emitPayload(payload: string): void {
