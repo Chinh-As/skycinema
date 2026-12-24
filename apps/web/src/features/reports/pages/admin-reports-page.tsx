@@ -44,13 +44,17 @@ export default function AdminReportsPage() {
     Array<{ cinemaId: string; name: string }>
   >([]);
   const userId = user?.id ?? null;
+  const isDateRangeInvalid = Boolean(from && to && from > to);
 
-  const summary = useReportsSummary({
-    from,
-    to,
-    granularity,
-    cinemaId: cinemaId || undefined,
-  });
+  const summary = useReportsSummary(
+    {
+      from,
+      to,
+      granularity,
+      cinemaId: cinemaId || undefined,
+    },
+    { enabled: !isDateRangeInvalid },
+  );
   const data = summary.data;
   const allowedCinemaIds = new Set(
     user?.role === 'manager' ? (user.cinemaIds ?? []) : [],
@@ -87,7 +91,6 @@ export default function AdminReportsPage() {
     (cinema) =>
       allowedCinemaIds.size === 0 || allowedCinemaIds.has(cinema.cinemaId),
   );
-  const isDateRangeInvalid = Boolean(from && to && from > to);
 
   const handleExport = () => {
     setExportError(null);
@@ -200,7 +203,7 @@ export default function AdminReportsPage() {
         </Field>
       </section>
 
-      {summary.isError ? (
+      {!isDateRangeInvalid && summary.isError ? (
         <div
           role="alert"
           className="rounded-panel border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive"

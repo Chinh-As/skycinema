@@ -249,6 +249,33 @@ describe('AdminReportsPage', () => {
     );
     expect(screen.getByRole('button', { name: /Xuất CSV/ })).toBeDisabled();
   });
+
+  it('disables the summary query and suppresses duplicate query errors when from > to', () => {
+    reportMocks.useReportsSummary.mockReturnValue({
+      data: undefined,
+      isError: true,
+      isPending: false,
+    });
+
+    render(<AdminReportsPage />);
+
+    fireEvent.change(screen.getByLabelText('Từ ngày'), {
+      target: { value: '2026-12-25' },
+    });
+    fireEvent.change(screen.getByLabelText('Đến ngày'), {
+      target: { value: '2026-12-20' },
+    });
+
+    expect(reportMocks.useReportsSummary.mock.calls.at(-1)?.[1]).toEqual({
+      enabled: false,
+    });
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(
+      'Ngày bắt đầu không được lớn hơn ngày kết thúc.',
+    );
+    expect(screen.queryByText(/Không thể tải báo cáo/)).toBeNull();
+  });
 });
 
 describe('AdminUsersPage', () => {
