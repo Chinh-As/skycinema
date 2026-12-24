@@ -129,11 +129,16 @@ describe.skipIf(!pgUrl && !requirePg)(
         },
       ]);
       await db('showtimes')
-        .whereIn('id', [showtimeAId, showtimeA2Id, showtimeBId])
+        .whereIn('id', [
+          showtimeAId,
+          showtimeA2Id,
+          showtimeBId,
+          startedShowtimeId,
+        ])
         .update({ status: 'on_sale', capacity_at_sale: 1 });
       await db('showtimes')
         .where({ id: startedShowtimeId })
-        .update({ status: 'started', capacity_at_sale: 1 });
+        .update({ status: 'started' });
 
       const provider = new SeededSeatLayoutProvider([
         {
