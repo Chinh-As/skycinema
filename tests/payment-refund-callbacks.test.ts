@@ -181,6 +181,8 @@ describe('Payment refund callback sender', () => {
     const tx2 = Object.assign(
       vi.fn(() => ({
         where: vi.fn().mockReturnThis(),
+        select: vi.fn().mockReturnThis(),
+        forKeyShare: vi.fn().mockReturnThis(),
         forUpdate: vi.fn().mockReturnThis(),
         first: vi.fn(async () => ({
           status: 'failed',
