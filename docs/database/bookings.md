@@ -452,6 +452,7 @@ stateDiagram-v2
 - Chỉ mục báo cáo đơn đã xác nhận: [202612200003_reporting_indexes.cjs](../../services/core/migrations/202612200003_reporting_indexes.cjs)
 - Vé theo từng lượt vào (`tickets.booking_seat_id`, bỏ `UNIQUE(booking_id)`): [202612220001_tickets_per_admission.cjs](../../services/core/migrations/202612220001_tickets_per_admission.cjs)
 - Sự kiện hoàn tiền bất biến: [202612220002_booking_refund_events.cjs](../../services/core/migrations/202612220002_booking_refund_events.cjs)
+- Chỉ mục tối ưu truy vấn đặt chỗ & suất chiếu: [202612240001_bookings_perf_indexes.cjs](../../services/core/migrations/202612240001_bookings_perf_indexes.cjs)
 - Seed suất chiếu & ghế bán mẫu: [002_bookings_showtimes.cjs](../../services/core/seeds/002_bookings_showtimes.cjs)
 
 ## 8. Checklist bàn giao tuần 1 — 02–08/12/2026
