@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { connect as netConnect } from 'node:net';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import express from 'express';
 import request from 'supertest';
 import { WebSocket } from 'ws';
@@ -421,6 +421,172 @@ describe('SeatEventBus transport fallback', () => {
     await new Promise((resolve) => setTimeout(resolve, 70));
     expect(acquireConnection).toHaveBeenCalledTimes(2);
     expect(releaseConnection).toHaveBeenCalledWith(second.client);
+  });
+});
+
+describe('SeatEventBus Redis resilience', () => {
+  function createMockRedisPair(overrides?: {
+    connectPublisher?: () => Promise<void>;
+    connectSubscriber?: () => Promise<void>;
+    subscribe?: () => Promise<void>;
+  }) {
+    const subscriber = Object.assign(new EventEmitter(), {
+      isReady: true,
+      connect: vi.fn(overrides?.connectSubscriber ?? (() => Promise.resolve())),
+      subscribe: vi.fn(overrides?.subscribe ?? (() => Promise.resolve())),
+      quit: vi.fn().mockResolvedValue(undefined),
+    });
+    const publisher = Object.assign(new EventEmitter(), {
+      isReady: true,
+      connect: vi.fn(overrides?.connectPublisher ?? (() => Promise.resolve())),
+      duplicate: vi.fn(() => subscriber),
+      publish: vi.fn().mockResolvedValue(1),
+      quit: vi.fn().mockResolvedValue(undefined),
+    });
+    return { publisher, subscriber };
+  }
+
+  it('forwards publisher and subscriber error events to onError', async () => {
+    const { publisher, subscriber } = createMockRedisPair();
+    const onError = vi.fn();
+    const bus = new SeatEventBus(undefined, 'redis://localhost:6379', {
+      onError,
+      createRedisClient: () => publisher as never,
+    });
+    await bus.startListening();
+
+    const pubErr = new Error('pub boom');
+    const subErr = new Error('sub boom');
+    publisher.emit('error', pubErr);
+    subscriber.emit('error', subErr);
+
+    expect(onError).toHaveBeenCalledWith(pubErr, 'redis_publisher_error');
+    expect(onError).toHaveBeenCalledWith(subErr, 'redis_subscriber_error');
+    await bus.stop();
+  });
+
+  it('quits both clients and stays stopped when stop() is called during connect or subscribe', async () => {
+    let resolveConnect!: () => void;
+    const pair1 = createMockRedisPair({
+      connectSubscriber: () =>
+        new Promise<void>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    });
+    const bus1 = new SeatEventBus(undefined, 'redis://localhost:6379', {
+      createRedisClient: () => pair1.publisher as never,
+    });
+    const start1 = bus1.startListening();
+    await bus1.stop();
+    resolveConnect();
+    await start1;
+
+    expect(pair1.publisher.quit).toHaveBeenCalledTimes(1);
+    expect(pair1.subscriber.quit).toHaveBeenCalledTimes(1);
+    expect(pair1.subscriber.subscribe).not.toHaveBeenCalled();
+
+    let resolveSubscribe!: () => void;
+    let notifySubscribeStarted!: () => void;
+    const subscribeStarted = new Promise<void>((resolve) => {
+      notifySubscribeStarted = resolve;
+    });
+    const pair2 = createMockRedisPair({
+      subscribe: () => {
+        notifySubscribeStarted();
+        return new Promise<void>((resolve) => {
+          resolveSubscribe = resolve;
+        });
+      },
+    });
+    const bus2 = new SeatEventBus(undefined, 'redis://localhost:6379', {
+      createRedisClient: () => pair2.publisher as never,
+    });
+    const start2 = bus2.startListening();
+    await subscribeStarted;
+    await bus2.stop();
+    resolveSubscribe();
+    await start2;
+
+    expect(pair2.publisher.quit).toHaveBeenCalledTimes(1);
+    expect(pair2.subscriber.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs subscriber end, schedules reconnect, and falls back to PG LISTEN/NOTIFY when Redis stays down', async () => {
+    const first = createMockRedisPair();
+    const second = createMockRedisPair({
+      connectPublisher: () => Promise.reject(new Error('redis down')),
+    });
+    const createRedisClient = vi
+      .fn()
+      .mockReturnValueOnce(first.publisher as never)
+      .mockReturnValueOnce(second.publisher as never);
+
+    const pgListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+    const pgClient = {
+      on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
+        const list = pgListeners.get(event) ?? [];
+        list.push(cb);
+        pgListeners.set(event, list);
+      }),
+      removeListener: vi.fn(),
+      query: vi.fn().mockResolvedValue(undefined),
+    };
+    const db = {
+      client: {
+        acquireConnection: vi.fn().mockResolvedValue(pgClient),
+        releaseConnection: vi.fn().mockResolvedValue(undefined),
+      },
+      raw: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Knex;
+    const onError = vi.fn();
+    const bus = new SeatEventBus(db, 'redis://localhost:6379', {
+      reconnectBaseDelayMs: 20,
+      onError,
+      createRedisClient,
+    });
+
+    await bus.startListening();
+    first.subscriber.emit('end');
+
+    expect(onError).toHaveBeenCalledWith(
+      expect.any(Error),
+      'redis_subscriber_end',
+    );
+    expect(first.publisher.quit).toHaveBeenCalledTimes(1);
+    expect(first.subscriber.quit).toHaveBeenCalledTimes(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(createRedisClient).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledWith(
+      expect.any(Error),
+      'redis_connect_failed',
+    );
+    expect(db.client.acquireConnection).toHaveBeenCalledTimes(1);
+    expect(pgClient.query).toHaveBeenCalledWith('LISTEN seat_events');
+
+    await bus.stop();
+  });
+
+  it('deduplicates overlapping startListening() calls', async () => {
+    let resolveConnect!: () => void;
+    const { publisher } = createMockRedisPair({
+      connectPublisher: () =>
+        new Promise<void>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    });
+    const createRedisClient = vi.fn(() => publisher as never);
+    const bus = new SeatEventBus(undefined, 'redis://localhost:6379', {
+      createRedisClient,
+    });
+
+    const p1 = bus.startListening();
+    const p2 = bus.startListening();
+    resolveConnect();
+    await Promise.all([p1, p2]);
+
+    expect(createRedisClient).toHaveBeenCalledTimes(1);
+    await bus.stop();
   });
 });
 

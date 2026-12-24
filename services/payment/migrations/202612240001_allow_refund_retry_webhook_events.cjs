@@ -31,6 +31,35 @@ exports.down = async function (knex) {
     'DROP INDEX IF EXISTS payment_webhook_events_non_refund_unique',
   );
   await knex.raw(`
+    WITH ranked AS (
+      SELECT
+        id,
+        ROW_NUMBER() OVER (
+          PARTITION BY payment_id, event_type
+          ORDER BY created_at DESC, id DESC
+        ) AS rn
+      FROM payment_webhook_events
+    ),
+    duplicates AS (
+      SELECT id FROM ranked WHERE rn > 1
+    )
+    DELETE FROM payment_webhook_attempts
+    WHERE event_id IN (SELECT id FROM duplicates)
+  `);
+  await knex.raw(`
+    WITH ranked AS (
+      SELECT
+        id,
+        ROW_NUMBER() OVER (
+          PARTITION BY payment_id, event_type
+          ORDER BY created_at DESC, id DESC
+        ) AS rn
+      FROM payment_webhook_events
+    )
+    DELETE FROM payment_webhook_events
+    WHERE id IN (SELECT id FROM ranked WHERE rn > 1)
+  `);
+  await knex.raw(`
     ALTER TABLE payment_webhook_events
       ADD CONSTRAINT payment_webhook_events_payment_id_event_type_unique
       UNIQUE (payment_id, event_type)

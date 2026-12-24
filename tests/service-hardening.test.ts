@@ -143,3 +143,45 @@ describe('rate-limit store fail-open hardening', () => {
     expect(failingStore.increment).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('notification emails unconfigured guard', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns 503 NOTIFICATION_NOT_CONFIGURED from router when serviceSecret or service is missing', async () => {
+    const express = (await import('express')).default;
+    const { createNotificationEmailsRouter } =
+      await import('../services/notification/src/modules/emails/routes');
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/api/v1/notifications/emails',
+      createNotificationEmailsRouter({
+        serviceSecret: '',
+        service: null,
+      }),
+    );
+
+    const res = await request(app)
+      .post('/api/v1/notifications/emails')
+      .send({});
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('NOTIFICATION_NOT_CONFIGURED');
+  });
+
+  it('mounts /api/v1/notifications/emails with 503 in notification app when unconfigured', async () => {
+    vi.stubEnv('NOTIFICATION_SERVICE_SECRET', '');
+    vi.stubEnv('NOTIFICATION_PAYLOAD_KEY', '');
+    vi.stubEnv('DEMO_PAYLOAD_KEY', '');
+    const { createApp } = await import('../services/notification/src/app');
+    const res = await request(createApp())
+      .post('/api/v1/notifications/emails')
+      .send({});
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('NOTIFICATION_NOT_CONFIGURED');
+  });
+});
