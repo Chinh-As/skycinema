@@ -2,14 +2,14 @@
 
 Giao diện dùng phiên đăng nhập của Auth và dữ liệu Core. Các đường dẫn quản trị chuyển người chưa đăng nhập sang `/login` và quay lại sau khi đăng nhập. Access token nằm trong bộ nhớ, tải lại trang có thể cần đăng nhập lại.
 
-| Trang                                   | Admin                      | Manager                               |
-| --------------------------------------- | -------------------------- | ------------------------------------- |
-| `/admin/cinemas`                        | Thêm, sửa và xem rạp       | Xem rạp được gán                      |
-| `/admin/cinemas/:cinemaId/rooms`        | Thêm, sửa và xem phòng     | Xem phòng của rạp được gán            |
-| `/admin/rooms/:roomId/seats?cinemaId=…` | Tạo, sửa và xem sơ đồ      | Xem sơ đồ trong phạm vi rạp           |
-| `/admin/showtimes`                      | Xếp lịch và vận hành       | Xếp lịch và vận hành tại rạp được gán |
-| `/admin/pricing`                        | Đặt giá theo suất nháp     | Xem giá tại rạp được gán              |
-| `/admin/combos`                         | Thêm, sửa, ngừng bán combo | Không có quyền                        |
+| Trang                                   | Admin                              | Manager                               |
+| --------------------------------------- | ---------------------------------- | ------------------------------------- |
+| `/admin/cinemas`                        | Thêm, sửa và xem rạp               | Xem rạp được gán                      |
+| `/admin/cinemas/:cinemaId/rooms`        | Thêm, sửa và xem phòng             | Xem phòng của rạp được gán            |
+| `/admin/rooms/:roomId/seats?cinemaId=…` | Tạo, sửa và xem sơ đồ              | Xem sơ đồ trong phạm vi rạp           |
+| `/admin/showtimes`                      | Xếp lịch và vận hành               | Xếp lịch và vận hành tại rạp được gán |
+| `/admin/pricing`                        | Giá mặc định và giá theo suất nháp | Xem giá tại rạp được gán              |
+| `/admin/combos`                         | Thêm, sửa, ngừng bán combo         | Không có quyền                        |
 
 ## Demo
 
@@ -24,6 +24,10 @@ Từ **Phòng chiếu**, chọn **Lịch chiếu của rạp**. Khi chuyển gi�
 
 Quản lý chỉ thấy rạp được gán, có thể lập lịch và xem giá. Admin có thể sửa rạp, phòng, giá và combo. Nếu URL chứa mã rạp ngoài phạm vi quản lý, chọn lại rạp được phép trước khi tạo suất.
 
+## Giá mặc định theo rạp
+
+Admin vào **Giá vé**, chọn rạp, bấm **Thiết lập giá mặc định**, điền ba mức giá và lưu. Manager tạo suất tại rạp được gán rồi kiểm tra giá trên thẻ suất trước khi mở bán. Các suất tạo trước khi đổi giá vẫn giữ giá cũ. Với suất nháp chưa có giá, Admin dùng **Đặt giá** trên chính suất đó.
+
 ## Vận hành suất
 
 Kiểm tra phim, định dạng, rạp, phòng và ngày giờ trong hộp xác nhận. Với suất qua nửa đêm, hộp thoại hiển thị cả ngày kết thúc. Nút **Bắt đầu chiếu** và **Kết thúc suất** hiện mốc thao tác theo giờ máy chủ khi chưa đến giờ. Nếu quên ghi nhận lúc bắt đầu, sau giờ kết thúc chỉ chọn **Xác nhận đã chiếu** khi suất đó thực sự diễn ra.
@@ -32,7 +36,7 @@ Kiểm tra phim, định dạng, rạp, phòng và ngày giờ trong hộp xác 
 
 Vào **Rạp → Phòng chiếu → Sơ đồ ghế** trên một phòng mới. Chọn **Tạo sơ đồ ghế**, nhập tên hàng và số ô, rồi chọn **Thêm hàng**. Chọn Thường, VIP, Đôi hoặc Lối đi và bấm vào các ô cần đổi. Nút cộng và trừ điều chỉnh cuối hàng. Nút thùng rác bỏ một hàng khỏi bản nháp.
 
-Kiểm tra mã ghế và sức chứa trước khi chọn **Lưu sơ đồ → Xác nhận**. Để bỏ bản nháp, chọn **Hủy sửa**. Nếu một Admin khác đã lưu trước, chọn **Tải lại** để xem phiên bản mới. Các phòng có suất đang bán, đang chiếu hoặc có đặt chỗ chờ thanh toán hay đã xác nhận chỉ cho xem sơ đồ.
+Kiểm tra mã ghế và sức chứa trước khi chọn **Lưu sơ đồ → Xác nhận**. Để bỏ bản nháp, chọn **Hủy sửa**. Nếu một Admin khác đã lưu trước, chọn **Tải lại** để xem phiên bản mới. Phòng có suất đang bán, đang chiếu, đơn chờ thanh toán hoặc đơn đã xác nhận của suất chưa hoàn tất chỉ cho xem sơ đồ. Nếu chỉ còn đơn đã xác nhận của suất đã kết thúc, chọn **Bảo trì ghế** để đổi trạng thái từng ghế. Sơ đồ và mã ghế cũ được giữ nguyên.
 
 Với phòng chưa khóa, chọn **Bảo trì** rồi bấm ghế để ngừng bán hoặc khôi phục. Một ghế đôi bảo trì giảm hai chỗ có thể bán. Kiểm tra số chỗ có thể bán trước khi mở bán.
 

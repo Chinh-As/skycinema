@@ -10,6 +10,7 @@
 
 ```mermaid
 erDiagram
+    CINEMAS ||--o| CINEMA_DEFAULT_PRICES : configures
     CINEMAS ||--o{ ROOMS : contains
     ROOMS ||--o{ SEATS : has
     ROOMS ||--o{ SHOWTIMES : hosts
@@ -34,7 +35,7 @@ Quản lý tuần 1 hỗ trợ ngừng sử dụng bằng `is_active`. Việc s�
 
 ## Chỉnh sơ đồ sau tuần 2
 
-Mỗi lần sửa sơ đồ, Core khóa bản ghi phòng, đối chiếu `layout_version` và kiểm tra trạng thái suất cùng đặt chỗ. Các suất `on_sale`, `started` hoặc đơn `pending_payment`, `confirmed` của bất kỳ suất nào trong phòng đều ngăn chỉnh sửa. Phòng chỉ có suất nháp hoặc suất hoàn tất không có các đơn trên vẫn sửa được. Sức chứa lịch sử nằm trong `capacity_at_sale`.
+Mỗi lần sửa sơ đồ, Core khóa bản ghi phòng, đối chiếu `layout_version` và kiểm tra trạng thái suất cùng đặt chỗ. Suất `on_sale`, `started`, đơn `pending_payment` hoặc đơn `confirmed` của suất chưa hoàn tất khóa toàn bộ sơ đồ. Nếu chỉ có đơn `confirmed` của suất `completed`, Admin được cập nhật `is_available` tại chỗ. Core giữ nguyên hàng, cột, loại, mã và UUID ghế. Phòng không có các ràng buộc này cho phép sửa cấu trúc. Sức chứa lịch sử nằm trong `capacity_at_sale`.
 
 Khi thay đổi sơ đồ, phiên bản tăng một lần. Vị trí giữ nguyên hàng, cột, mã và loại ghế giữ nguyên UUID. Các vị trí đổi mã hoặc loại được thay thế trong cùng transaction. Mã ghế được đánh lại theo hàng, bỏ qua khoảng trống. Xem [hợp đồng API](../../services/core/src/modules/cinemas/README.md#lưu-sơ-đồ-ghế).
 
@@ -100,6 +101,7 @@ Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi su�
 | `price_rules` | `showtime_id uuid` FK đến `showtimes`, `seat_type varchar(8)`, `price_vnd integer`, timestamps                                                                                                                    | Đã triển khai để đọc sơ đồ theo suất. FK `ON DELETE CASCADE`, PK `(showtime_id, seat_type)`. Giá là số nguyên VND không âm cho một mục chọn. Giá ghế đôi trả cho cả cặp. |
 | `combos`      | `id uuid` PK, `cinema_id uuid` FK đến `cinemas`, `code varchar(32)`, `name varchar(120)`, `description text DEFAULT ''`, `image_url text NULL`, `price_vnd integer`, `is_active boolean DEFAULT true`, timestamps | Đã triển khai. FK `ON DELETE RESTRICT`. Unique `(cinema_id, code)`. Giá là số nguyên VND không âm.                                                                       |
 
+- `cinema_default_prices` có `cinema_id` vừa là khóa chính vừa là khóa ngoại đến `cinemas.id`. Ba cột `standard`, `vip`, `couple` là số nguyên VND dương theo giới hạn đơn giá của Payment. Core sao chép ba mức giá vào `price_rules` khi tạo suất, không cập nhật ngược các suất đã tồn tại.
 - Luồng chính là `draft → on_sale → started → completed`. Chỉ hủy từ `draft`. Mở bán chốt lịch, giá và sức chứa khi có ít nhất một chỗ bán được và đủ giá cho các loại ghế trong phòng. `ends_at` bằng giờ bắt đầu cộng thời lượng phim, chưa cộng thời gian dọn phòng.
 - Khi bắt đầu chiếu, Core khóa bản ghi phòng trong transaction và kiểm tra phòng chưa có suất `started`. Chỉ bắt đầu trong khoảng `[starts_at, ends_at)`. Từ `ends_at`, quản lý có thể kết thúc suất hoặc xác nhận `on_sale → completed` nếu đã chiếu nhưng bỏ lỡ thao tác bắt đầu. Thay đổi trạng thái giữ nguyên sức chứa đã chốt.
 - Mô-đun rạp cung cấp giá áp dụng phía server. Mô-đun đặt chỗ lưu bản chụp giá ghế/combo lúc tạo đơn để thay đổi giá sau đó không làm đổi đơn cũ.
