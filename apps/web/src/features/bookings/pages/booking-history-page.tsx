@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { UserBookingListItem } from '@skycinema/contracts';
 import { ArrowRight, Ticket } from 'lucide-react';
@@ -75,7 +75,8 @@ export default function BookingHistoryPage() {
     'upcoming',
   );
   const [page, setPage] = useState(1);
-  const [fallbackNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const expiredRefetchedKeysRef = useRef<Set<string>>(new Set());
   const demo = useDemoState();
   const { user, accessToken, isBootstrapping } = useAuth();
   const pageSize = demo.pageSize ?? DEFAULT_PAGE_SIZE;
@@ -95,6 +96,93 @@ export default function BookingHistoryPage() {
       ),
     enabled: Boolean(accessToken) && demo.state === null,
   });
+
+  const liveData = demo.state === 'empty' ? undefined : bookingsQuery.data;
+  const pagedBookings = liveData?.bookings ?? [];
+  const counts = liveData?.counts ?? { upcoming: 0, history: 0 };
+  const pagination = liveData?.pagination ?? {
+    page: 1,
+    pageSize,
+    total: 0,
+    totalPages: 1,
+  };
+  const parsedServerNow = liveData?.serverNowIso
+    ? Date.parse(liveData.serverNowIso)
+    : Number.NaN;
+  const referenceNowMs = !Number.isNaN(parsedServerNow)
+    ? bookingsQuery.dataUpdatedAt > 0
+      ? parsedServerNow + Math.max(0, nowMs - bookingsQuery.dataUpdatedAt)
+      : parsedServerNow
+    : nowMs;
+
+  const hasActivePendingHold =
+    demo.state === null &&
+    Boolean(accessToken) &&
+    !bookingsQuery.isPending &&
+    !bookingsQuery.isError &&
+    pagedBookings.some(
+      (booking) =>
+        booking.status === 'pending_payment' &&
+        Boolean(booking.holdExpiresAtIso) &&
+        computeRemainingHoldSeconds(booking.holdExpiresAtIso!, referenceNowMs) >
+          0,
+    );
+
+  useEffect(() => {
+    if (!hasActivePendingHold) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActivePendingHold]);
+
+  const {
+    isPending: isBookingsPending,
+    isError: isBookingsError,
+    refetch: refetchBookings,
+  } = bookingsQuery;
+
+  useEffect(() => {
+    if (
+      demo.state !== null ||
+      !accessToken ||
+      isBookingsPending ||
+      isBookingsError
+    ) {
+      return;
+    }
+    const newlyExpiredKeys: string[] = [];
+    for (const booking of pagedBookings) {
+      if (booking.status !== 'pending_payment' || !booking.holdExpiresAtIso) {
+        continue;
+      }
+      if (
+        computeRemainingHoldSeconds(
+          booking.holdExpiresAtIso,
+          referenceNowMs,
+        ) === 0
+      ) {
+        const key = `${booking.bookingId}:${booking.holdExpiresAtIso}`;
+        if (!expiredRefetchedKeysRef.current.has(key)) {
+          newlyExpiredKeys.push(key);
+        }
+      }
+    }
+    if (newlyExpiredKeys.length > 0) {
+      for (const key of newlyExpiredKeys) {
+        expiredRefetchedKeysRef.current.add(key);
+      }
+      void refetchBookings();
+    }
+  }, [
+    accessToken,
+    demo.state,
+    isBookingsError,
+    isBookingsPending,
+    pagedBookings,
+    referenceNowMs,
+    refetchBookings,
+  ]);
 
   if (
     demo.state === 'loading' ||
@@ -197,22 +285,6 @@ export default function BookingHistoryPage() {
       </>
     );
   }
-
-  const liveData = demo.state === 'empty' ? undefined : bookingsQuery.data;
-  const pagedBookings = liveData?.bookings ?? [];
-  const counts = liveData?.counts ?? { upcoming: 0, history: 0 };
-  const pagination = liveData?.pagination ?? {
-    page: 1,
-    pageSize,
-    total: 0,
-    totalPages: 1,
-  };
-  const parsedServerNow = liveData?.serverNowIso
-    ? Date.parse(liveData.serverNowIso)
-    : Number.NaN;
-  const referenceNowMs = Number.isNaN(parsedServerNow)
-    ? fallbackNowMs
-    : parsedServerNow;
 
   const handleSelectTab = (tab: 'upcoming' | 'history') => {
     setActiveTab(tab);

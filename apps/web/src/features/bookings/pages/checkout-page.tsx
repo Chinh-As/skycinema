@@ -120,8 +120,9 @@ export default function CheckoutPage() {
   });
 
   const bookingQuery = useQuery({
-    queryKey: ['booking-checkout', bookingId],
-    queryFn: () => fetchBookingById(bookingId),
+    queryKey: ['booking-checkout', user?.id ?? null, bookingId],
+    queryFn: ({ signal }) =>
+      fetchBookingById(bookingId, { accessToken, signal }),
     enabled: !isHoldUuid && liveHoldHandoff === null,
     retry: false,
   });

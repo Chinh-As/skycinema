@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -96,6 +97,7 @@ describe('BookingHistoryPage', () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.resetAllMocks();
   });
 
@@ -291,5 +293,62 @@ describe('BookingHistoryPage', () => {
     expect(
       screen.getByRole('tab', { name: 'Lịch sử (0)' }),
     ).toBeInTheDocument();
+  });
+
+  it('ticks down pending hold countdown every second and refetches when expired', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(SERVER_NOW_ISO));
+
+    mocks.auth = {
+      user: { id: 'user-1' },
+      accessToken: 'user-token',
+      isBootstrapping: false,
+    };
+
+    const expiringBooking = bookingItem({
+      bookingId: '55555555-5555-4555-8555-555555555555',
+      bookingCode: 'SKC-20261224-EXPIRING',
+      status: 'pending_payment',
+      movieTitle: 'Phim Sắp Hết Giữ Ghế',
+      holdExpiresAtIso: '2026-12-24T10:00:02.000Z',
+    });
+
+    mocks.fetchMyBookings
+      .mockResolvedValueOnce(
+        listResponse({
+          bookings: [expiringBooking],
+          counts: { upcoming: 1, history: 0 },
+          pagination: { page: 1, pageSize: 4, total: 1, totalPages: 1 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          bookings: [{ ...expiringBooking, status: 'expired' }],
+          counts: { upcoming: 0, history: 1 },
+          pagination: { page: 1, pageSize: 4, total: 1, totalPages: 1 },
+        }),
+      );
+
+    renderHistory();
+
+    expect(await screen.findByText(/Còn 00:02/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Tiếp tục thanh toán' }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByText(/Còn 00:01/)).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await waitFor(() => {
+      expect(mocks.fetchMyBookings).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      screen.queryByRole('link', { name: 'Tiếp tục thanh toán' }),
+    ).toBeNull();
   });
 });

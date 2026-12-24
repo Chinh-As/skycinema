@@ -358,9 +358,10 @@ export default function AdminBookingsPage() {
                         <Button
                           type="button"
                           variant="outline"
-                          onClick={() =>
-                            setSelectedBookingId(booking.bookingId)
-                          }
+                          onClick={() => {
+                            setActionError(null);
+                            setSelectedBookingId(booking.bookingId);
+                          }}
                         >
                           Chi tiết
                         </Button>
@@ -458,9 +459,10 @@ export default function AdminBookingsPage() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                onClick={() =>
-                                  setSelectedBookingId(booking.bookingId)
-                                }
+                                onClick={() => {
+                                  setActionError(null);
+                                  setSelectedBookingId(booking.bookingId);
+                                }}
                               >
                                 Chi tiết
                               </Button>
@@ -588,6 +590,14 @@ export default function AdminBookingsPage() {
             </div>
 
             <div className="space-y-2 border-t border-border pt-4">
+              {actionError && cancelTarget === null && (
+                <p
+                  role="alert"
+                  className="rounded-control border border-destructive/30 bg-destructive-soft px-3 py-2 text-sm font-semibold text-destructive"
+                >
+                  {actionError}
+                </p>
+              )}
               {canRefund &&
                 selectedBooking.status === 'cancelled' &&
                 ['pending', 'failed'].includes(
@@ -620,13 +630,18 @@ export default function AdminBookingsPage() {
                             queryKey: ['admin-bookings'],
                           });
                         })
-                        .catch((err) =>
-                          setActionError(
+                        .catch((err) => {
+                          const message =
                             err instanceof Error
                               ? err.message
-                              : 'Không thể thử lại hoàn tiền.',
-                          ),
-                        )
+                              : 'Không thể thử lại hoàn tiền.';
+                          setActionError(message);
+                          toast({
+                            title: 'Thử lại hoàn tiền thất bại',
+                            description: message,
+                            variant: 'error',
+                          });
+                        })
                         .finally(() => setIsRefunding(false));
                     }}
                   >
@@ -665,11 +680,16 @@ export default function AdminBookingsPage() {
                           });
                         })
                         .catch((err) => {
-                          setActionError(
+                          const message =
                             err instanceof Error
                               ? err.message
-                              : 'Không thể thực hiện hoàn tiền.',
-                          );
+                              : 'Không thể thực hiện hoàn tiền.';
+                          setActionError(message);
+                          toast({
+                            title: 'Hoàn tiền thất bại',
+                            description: message,
+                            variant: 'error',
+                          });
                         })
                         .finally(() => setIsRefunding(false));
                     }}
@@ -693,7 +713,10 @@ export default function AdminBookingsPage() {
       <Dialog
         open={cancelTarget !== null}
         onClose={() => {
-          if (!isCancelling) setCancelTarget(null);
+          if (!isCancelling) {
+            setActionError(null);
+            setCancelTarget(null);
+          }
         }}
         title={
           cancelTarget
@@ -707,7 +730,10 @@ export default function AdminBookingsPage() {
                 type="button"
                 variant="outline"
                 disabled={isCancelling}
-                onClick={() => setCancelTarget(null)}
+                onClick={() => {
+                  setActionError(null);
+                  setCancelTarget(null);
+                }}
               >
                 Giữ lại đơn
               </Button>

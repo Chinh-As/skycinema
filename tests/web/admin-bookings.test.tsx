@@ -201,4 +201,56 @@ describe('AdminBookingsPage (T060)', () => {
       screen.getByRole('button', { name: 'Hoàn tiền đơn' }),
     ).toBeInTheDocument();
   });
+
+  it('surfaces refundBookingAdmin errors in the aside panel alert and error toast', async () => {
+    apiMocks.fetchStaffBookings.mockResolvedValue({
+      bookings: [booking('required', 'expired')],
+      cinemas: [{ cinemaId, name: 'SkyCinema' }],
+    });
+    apiMocks.refundBookingAdmin.mockRejectedValueOnce(
+      new Error('Cổng thanh toán từ chối hoàn tiền'),
+    );
+
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Hoàn tiền đơn' }),
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Cổng thanh toán từ chối hoàn tiền');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(apiMocks.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: 'error',
+        description: 'Cổng thanh toán từ chối hoàn tiền',
+      }),
+    );
+  });
+
+  it('surfaces retryBookingRefundAdmin errors in the aside panel alert and error toast', async () => {
+    apiMocks.fetchStaffBookings.mockResolvedValue({
+      bookings: [booking('failed', 'cancelled')],
+      cinemas: [{ cinemaId, name: 'SkyCinema' }],
+    });
+    apiMocks.retryBookingRefundAdmin.mockRejectedValueOnce(
+      new Error('Không thể kết nối dịch vụ thanh toán'),
+    );
+
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Thử lại hoàn tiền' }),
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Không thể kết nối dịch vụ thanh toán');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(apiMocks.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: 'error',
+        description: 'Không thể kết nối dịch vụ thanh toán',
+      }),
+    );
+  });
 });

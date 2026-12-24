@@ -71,6 +71,29 @@ function LogoutRaceConsumer() {
   );
 }
 
+function SetSessionConsumer() {
+  const { isLoading, isAuthenticated, setSession } = useAuth();
+  return (
+    <div>
+      <div data-testid="auth-state">
+        {isLoading ? 'loading' : isAuthenticated ? 'authed' : 'guest'}
+      </div>
+      <button
+        type="button"
+        onClick={() =>
+          setSession({
+            accessToken: 'login-token',
+            expiresInSeconds: 900,
+            user: mockUser,
+          })
+        }
+      >
+        sign-in
+      </button>
+    </div>
+  );
+}
+
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
     status,
@@ -316,5 +339,45 @@ describe('AuthProvider bootstrap & single-flight 401 refresh (T022)', () => {
     // 1 bootstrap refresh + 1 recovery refresh (no second refresh in authenticatedRequest)
     expect(refreshCount).toBe(2);
     expect(protectedCalls).toBe(2);
+  });
+
+  it('clears cached guest queries when transitioning from guest to authenticated via setSession', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        json(401, {
+          error: { code: 'REFRESH_INVALID', message: 'Guest' },
+          requestId: 'r8',
+        }),
+      ),
+    );
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['booking-checkout', null, 'b-1'], {
+      masked: true,
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <SetSessionConsumer />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('guest');
+    });
+    expect(queryClient.getQueryData(['booking-checkout', null, 'b-1'])).toEqual(
+      { masked: true },
+    );
+
+    screen.getByRole('button', { name: 'sign-in' }).click();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('authed');
+    });
+    expect(
+      queryClient.getQueryData(['booking-checkout', null, 'b-1']),
+    ).toBeUndefined();
   });
 });

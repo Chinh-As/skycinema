@@ -86,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const next = { user: data.user, accessToken: data.accessToken };
       sessionRef.current = next;
       setSessionState(next);
-      if (previousUserId && previousUserId !== data.user.id) {
+      if (previousUserId !== data.user.id) {
         queryClient?.clear();
       }
     },
