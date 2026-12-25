@@ -3,6 +3,8 @@ const genreId = (n) =>
 const movieId = (n) =>
   `00000000-0000-4000-8000-0000000003${String(n).padStart(2, '0')}`;
 
+const posterUrl = (slug) => `/images/posters/${slug}.webp`;
+
 const GENRES = [
   { n: 1, name: 'Tâm lý', slug: 'tam-ly' },
   { n: 2, name: 'Phiêu lưu', slug: 'phieu-luu' },
@@ -25,6 +27,7 @@ const MOVIES = [
     status: 'active',
     genres: [1],
     featuredRank: 2,
+    poster: posterUrl('mua-hoa-da'),
   },
   {
     n: 2,
@@ -37,6 +40,7 @@ const MOVIES = [
     status: 'active',
     genres: [2, 1],
     featuredRank: 3,
+    poster: posterUrl('qua-tang-may'),
   },
   {
     n: 3,
@@ -49,6 +53,7 @@ const MOVIES = [
     status: 'active',
     genres: [3],
     featuredRank: 4,
+    poster: posterUrl('duoi-long-bien'),
   },
   {
     n: 4,
@@ -61,6 +66,7 @@ const MOVIES = [
     status: 'active',
     genres: [2],
     featuredRank: 5,
+    poster: posterUrl('dau-chan-rung-gia'),
   },
   {
     n: 5,
@@ -73,6 +79,7 @@ const MOVIES = [
     status: 'active',
     genres: [7],
     featuredRank: 6,
+    poster: posterUrl('dem-qua-pho'),
   },
   {
     n: 6,
@@ -85,6 +92,7 @@ const MOVIES = [
     status: 'active',
     genres: [5],
     featuredRank: 7,
+    poster: posterUrl('gio-dau-mua'),
   },
   {
     n: 7,
@@ -97,6 +105,7 @@ const MOVIES = [
     status: 'active',
     genres: [5, 1],
     featuredRank: null,
+    poster: posterUrl('ben-nang'),
   },
   {
     n: 8,
@@ -109,6 +118,7 @@ const MOVIES = [
     status: 'active',
     genres: [6, 1],
     featuredRank: 8,
+    poster: posterUrl('du-am'),
   },
   {
     n: 9,
@@ -121,6 +131,7 @@ const MOVIES = [
     status: 'active',
     genres: [4],
     featuredRank: 1,
+    poster: posterUrl('sao-do'),
   },
   {
     n: 10,
@@ -133,6 +144,7 @@ const MOVIES = [
     status: 'active',
     genres: [5],
     featuredRank: 9,
+    poster: posterUrl('chuyen-tau-xuan'),
   },
   {
     n: 11,
@@ -145,6 +157,7 @@ const MOVIES = [
     status: 'draft',
     genres: [1],
     featuredRank: null,
+    poster: null,
   },
   {
     n: 12,
@@ -157,6 +170,7 @@ const MOVIES = [
     status: 'inactive',
     genres: [5],
     featuredRank: null,
+    poster: null,
   },
 ];
 
@@ -197,11 +211,19 @@ exports.seed = async function (knex) {
           age_rating: movie.ageRating,
           status: movie.status,
           featured_rank: movie.featuredRank,
+          poster_url: movie.poster,
         })),
       )
       .onConflict()
       .ignore()
       .returning('id');
+
+    for (const movie of MOVIES.filter(({ poster }) => poster !== null)) {
+      await trx('movies')
+        .where({ id: movieId(movie.n), title: movie.title })
+        .whereNull('poster_url')
+        .update({ poster_url: movie.poster });
+    }
 
     const newMovieIds = new Set(insertedMovies.map((row) => row.id));
     if (newMovieIds.size === 0) return;
