@@ -53,4 +53,26 @@ describe('Payment agreed transport', () => {
       openapi.components?.securitySchemes?.CoreServiceSecret,
     ).toMatchObject({ type: 'apiKey', in: 'header', name: 'X-Service-Secret' });
   });
+
+  it('registers OpenAPI 3.1 component schemas without $schema and includes refund path', () => {
+    expect(openapi.openapi).toBe('3.1.0');
+    const schemas = openapi.components?.schemas as
+      Record<string, Record<string, unknown>> | undefined;
+    const expectedSchemaNames = [
+      'PaymentCallbackHeaders',
+      'PaymentCallbackPayload',
+      'PaymentCallbackAck',
+      'RefundCallbackPayload',
+      'RefundCallbackAck',
+    ];
+    for (const name of expectedSchemaNames) {
+      const schema = schemas?.[name];
+      expect(schema).toBeTypeOf('object');
+      expect(schema).not.toBeNull();
+      expect(schema).not.toHaveProperty('$schema');
+    }
+    expect(
+      openapi.paths?.['/api/v1/payments/transactions/{id}/refund']?.post,
+    ).toBeDefined();
+  });
 });

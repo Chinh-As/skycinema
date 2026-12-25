@@ -177,14 +177,22 @@ export async function createOrReplaceHoldAtomic(
           ['id'],
         );
 
+      const lazyReleasedSeatIds: string[] = [];
       if (expiredHoldIds.length > 0) {
-        await trx('seat_hold_items')
+        const expiredHoldItems = (await trx('seat_hold_items')
           .whereIn(
             'hold_id',
             expiredHoldIds.map((r) => r.id),
           )
           .andWhere('is_active', true)
-          .update({ is_active: false });
+          .update({ is_active: false }, ['seat_id'])) as Array<{
+          seat_id: string;
+        }>;
+        if (Array.isArray(expiredHoldItems)) {
+          lazyReleasedSeatIds.push(
+            ...expiredHoldItems.map((r) => String(r.seat_id)),
+          );
+        }
       }
 
       // Lazy-expire any expired pending_payment bookings in this showtime
@@ -203,10 +211,17 @@ export async function createOrReplaceHoldAtomic(
 
       if (expiredBookingIds.length > 0) {
         const expiredIds = expiredBookingIds.map((r) => r.id);
-        await trx('booking_seats')
+        const expiredBookingSeats = (await trx('booking_seats')
           .whereIn('booking_id', expiredIds)
           .andWhere('is_active', true)
-          .update({ is_active: false });
+          .update({ is_active: false }, ['seat_id'])) as Array<{
+          seat_id: string;
+        }>;
+        if (Array.isArray(expiredBookingSeats)) {
+          lazyReleasedSeatIds.push(
+            ...expiredBookingSeats.map((r) => String(r.seat_id)),
+          );
+        }
         await trx('booking_status_history').insert(
           expiredIds.map((id) => ({
             booking_id: id,
@@ -243,7 +258,7 @@ export async function createOrReplaceHoldAtomic(
         ['id'],
       );
 
-      let releasedSeatIds: string[] = [];
+      let releasedSeatIds: string[] = [...lazyReleasedSeatIds];
       if (releasedActorHolds.length > 0) {
         const releasedRows = await trx('seat_hold_items')
           .whereIn(
@@ -252,9 +267,7 @@ export async function createOrReplaceHoldAtomic(
           )
           .andWhere('is_active', true)
           .select('seat_id');
-        releasedSeatIds = releasedRows
-          .map((r) => String(r.seat_id))
-          .filter((id) => !seatIds.includes(id));
+        releasedSeatIds.push(...releasedRows.map((r) => String(r.seat_id)));
         await trx('seat_hold_items')
           .whereIn(
             'hold_id',
@@ -263,6 +276,9 @@ export async function createOrReplaceHoldAtomic(
           .andWhere('is_active', true)
           .update({ is_active: false });
       }
+      releasedSeatIds = Array.from(new Set(releasedSeatIds)).filter(
+        (id) => !seatIds.includes(id),
+      );
 
       // Check active conflicts in both booking_seats and seat_hold_items
       const activeBookedSeats = await trx('booking_seats')

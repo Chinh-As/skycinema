@@ -7,17 +7,34 @@ import {
   filmOptionsSchema,
 } from '@skycinema/contracts';
 
+const MAX_OPTIONS_PAGES = 20;
+const OPTIONS_PAGE_CONCURRENCY = 4;
+
 export async function allOptions<T>(
   load: (
     page: number,
   ) => Promise<{ data: T[]; pagination: { pageSize: number; total: number } }>,
 ) {
-  const rows: T[] = [];
-  for (let page = 1; ; page++) {
-    const { data, pagination } = await load(page);
-    rows.push(...data);
-    if (page * pagination.pageSize >= pagination.total) return rows;
+  const first = await load(1);
+  const { pageSize, total } = first.pagination;
+  if (pageSize <= 0) return first.data;
+  const totalPages = Math.min(MAX_OPTIONS_PAGES, Math.ceil(total / pageSize));
+  if (totalPages <= 1) return first.data;
+  const pages: T[][] = [first.data];
+  const remainingPages: number[] = [];
+  for (let page = 2; page <= totalPages; page++) {
+    remainingPages.push(page);
   }
+  for (
+    let start = 0;
+    start < remainingPages.length;
+    start += OPTIONS_PAGE_CONCURRENCY
+  ) {
+    const batch = remainingPages.slice(start, start + OPTIONS_PAGE_CONCURRENCY);
+    const results = await Promise.all(batch.map((page) => load(page)));
+    pages.push(...results.map((result) => result.data));
+  }
+  return pages.flat();
 }
 
 export function createSchedulingApi(accessToken: string) {

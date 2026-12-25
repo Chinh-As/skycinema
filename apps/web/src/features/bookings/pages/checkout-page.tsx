@@ -120,8 +120,9 @@ export default function CheckoutPage() {
   });
 
   const bookingQuery = useQuery({
-    queryKey: ['booking-checkout', bookingId],
-    queryFn: () => fetchBookingById(bookingId),
+    queryKey: ['booking-checkout', user?.id ?? null, bookingId],
+    queryFn: ({ signal }) =>
+      fetchBookingById(bookingId, { accessToken, signal }),
     enabled: !isHoldUuid && liveHoldHandoff === null,
     retry: false,
   });
@@ -424,6 +425,13 @@ export default function CheckoutPage() {
 
   if (liveError !== null) {
     const isNotFound = liveError instanceof BookingNotFoundError;
+    const retrySeatsPath =
+      liveHoldHandoff?.showtimeId &&
+      !liveHoldHandoff.showtimeId.startsWith('demo-showtime-')
+        ? `/showtimes/${encodeURIComponent(liveHoldHandoff.showtimeId)}/seats`
+        : '/showtimes';
+    const retrySeatsLabel =
+      retrySeatsPath === '/showtimes' ? 'Chọn suất chiếu' : 'Chọn lại ghế';
     return (
       <>
         <title>Combo và thông tin · SkyCinema</title>
@@ -447,9 +455,7 @@ export default function CheckoutPage() {
                 <>
                   {isNotFound || isHoldUuid ? (
                     <Button asChild>
-                      <Link to="/showtimes/demo-showtime-01/seats">
-                        Chọn lại ghế
-                      </Link>
+                      <Link to={retrySeatsPath}>{retrySeatsLabel}</Link>
                     </Button>
                   ) : (
                     <Button

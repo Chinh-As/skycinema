@@ -12,7 +12,13 @@ import {
   movieSuggestQuerySchema,
   movieUpdateSchema,
 } from '@skycinema/contracts';
-import { requireAuth, requireRole } from '../auth';
+import {
+  createKnexAuthRepository,
+  createRequireCurrentAccess,
+  requireAuth,
+  requireRole,
+  type AuthRepository,
+} from '../auth';
 import { MovieError } from './movies.helpers';
 import { createMoviesRepository } from './movies.repository';
 
@@ -119,10 +125,18 @@ export function createMoviesRouter(db: Knex) {
   return router;
 }
 
-export function createAdminMoviesRouter(db: Knex) {
+export function createAdminMoviesRouter(
+  db: Knex,
+  authRepo?: Pick<AuthRepository, 'findById'>,
+) {
   const router = Router();
   const movies = createMoviesRepository(db);
-  router.use(['/movies', '/genres'], requireAuth, requireRole('admin'));
+  router.use(
+    ['/movies', '/genres'],
+    requireAuth,
+    requireRole('admin'),
+    createRequireCurrentAccess(authRepo ?? createKnexAuthRepository(db)),
+  );
 
   router.get('/movies', async (req, res) => {
     res.json(

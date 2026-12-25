@@ -14,21 +14,34 @@ const telemetryPromise = startTelemetry({
   serviceName: 'skycinema-notification',
 });
 
-const worker = /^[a-f0-9]{64}$/i.test(env.DEMO_PAYLOAD_KEY)
+const notificationPayloadKey =
+  env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY;
+const worker = /^[a-f0-9]{64}$/i.test(notificationPayloadKey)
   ? startNotificationEmailWorker({
       service: createNotificationEmailService({
         database: db,
-        encryptionKey: env.DEMO_PAYLOAD_KEY,
+        encryptionKey: notificationPayloadKey,
         mailer: createNotificationMailer({
           host: env.SMTP_HOST,
           port: env.SMTP_PORT,
           from: env.SMTP_FROM,
         }),
       }),
+      onError: (err) =>
+        logger.error(
+          { err, code: 'NOTIFICATION_WORKER_ERROR' },
+          'Notification email worker tick failed',
+        ),
     })
   : null;
 
-const { app, setDraining } = createAppWithLifecycle();
+const { app, setDraining, closeRateLimitStore } = createAppWithLifecycle({
+  onRedisError: (err) =>
+    logger.error(
+      { err, code: 'REDIS_RATE_LIMIT_ERROR' },
+      'Redis rate-limit store error',
+    ),
+});
 
 startGracefulServer({
   app,
@@ -39,6 +52,7 @@ startGracefulServer({
   onShutdown: async () => {
     const telemetry = await telemetryPromise;
     await worker?.stop();
+    await closeRateLimitStore();
     await telemetry.shutdown();
     await db.destroy();
   },

@@ -18,9 +18,16 @@ import {
   paymentTransactionResponseSchema,
   refundCallbackAckSchema,
   refundCallbackPayloadSchema,
+  refundIdempotencyKeySchema,
 } from '@skycinema/contracts';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
+
+function toOpenApiSchemaComponent(schema: z.ZodType) {
+  const json = z.toJSONSchema(schema) as Record<string, unknown>;
+  delete json.$schema;
+  return json;
+}
 registry.registerPath({
   method: 'get',
   path: '/api/v1/health',
@@ -97,18 +104,31 @@ registry.registerPath({
     503: { description: 'Service auth not configured' },
   },
 });
-// Clone after extending Zod: contracts may have been instantiated by an earlier import.
-registry.register(
+registry.registerComponent(
+  'schemas',
   'PaymentCallbackHeaders',
-  paymentCallbackHeadersSchema.clone(),
+  toOpenApiSchemaComponent(paymentCallbackHeadersSchema),
 );
-registry.register(
+registry.registerComponent(
+  'schemas',
   'PaymentCallbackPayload',
-  paymentCallbackPayloadSchema.clone(),
+  toOpenApiSchemaComponent(paymentCallbackPayloadSchema),
 );
-registry.register('PaymentCallbackAck', paymentCallbackAckSchema.clone());
-registry.register('RefundCallbackPayload', refundCallbackPayloadSchema.clone());
-registry.register('RefundCallbackAck', refundCallbackAckSchema.clone());
+registry.registerComponent(
+  'schemas',
+  'PaymentCallbackAck',
+  toOpenApiSchemaComponent(paymentCallbackAckSchema),
+);
+registry.registerComponent(
+  'schemas',
+  'RefundCallbackPayload',
+  toOpenApiSchemaComponent(refundCallbackPayloadSchema),
+);
+registry.registerComponent(
+  'schemas',
+  'RefundCallbackAck',
+  toOpenApiSchemaComponent(refundCallbackAckSchema),
+);
 registry.registerPath({
   method: 'post',
   path: '/api/v1/payments/transactions/{id}/simulate',
@@ -170,9 +190,12 @@ registry.registerPath({
   security: [{ CoreServiceSecret: [] }],
   request: {
     params: z.object({ id: z.string().uuid() }),
+    headers: z.object({
+      'Idempotency-Key': refundIdempotencyKeySchema,
+    }),
     body: {
       content: {
-        'application/json': { schema: paymentRefundRequestSchema.clone() },
+        'application/json': { schema: paymentRefundRequestSchema },
       },
     },
   },
@@ -180,13 +203,13 @@ registry.registerPath({
     201: {
       description: 'Refund executed',
       content: {
-        'application/json': { schema: paymentRefundResponseSchema.clone() },
+        'application/json': { schema: paymentRefundResponseSchema },
       },
     },
     200: {
       description: 'Idempotent replay',
       content: {
-        'application/json': { schema: paymentRefundResponseSchema.clone() },
+        'application/json': { schema: paymentRefundResponseSchema },
       },
     },
     400: { description: 'Invalid input' },

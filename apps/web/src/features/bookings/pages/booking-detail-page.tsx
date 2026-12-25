@@ -140,7 +140,10 @@ export default function BookingDetailPage() {
       let message: string;
       if (booking.demoMode) {
         const res = await cancelBookingPreview(booking.bookingId);
-        queryClient.setQueryData(['booking-detail', resolvedId], res.booking);
+        queryClient.setQueryData(
+          ['booking-detail', resolvedId, Boolean(accessToken)],
+          res.booking,
+        );
         message =
           res.refundedVnd > 0
             ? `Đã hủy đặt chỗ ${res.booking.bookingCode}. Hoàn tiền giả lập toàn bộ: ${formatPrice(res.refundedVnd)}.`

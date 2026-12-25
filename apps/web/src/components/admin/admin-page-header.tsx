@@ -9,7 +9,7 @@ type AdminPageHeaderProps = {
 
 export function AdminPageHeader({
   title,
-  sampleData = true,
+  sampleData = false,
   actions,
 }: AdminPageHeaderProps) {
   return (

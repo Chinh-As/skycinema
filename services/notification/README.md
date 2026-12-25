@@ -2,9 +2,9 @@
 
 ## Trạng thái
 
-Đã triển khai local: migration notification_jobs/notification_attempts, seed demo không gửi thư, template tiếng Việt, API gửi/tra cứu email mẫu, SMTP Mailpit, lưu kết quả và test.
+Đã triển khai local: migration `notification_jobs`/`notification_attempts`, seed demo không gửi thư, API email thử nghiệm (`POST/GET /api/v1/demo-emails` khi `DEMO_EMAIL_ENABLED=true`), API email xác thực tài khoản nội bộ (`POST /api/v1/internal/auth-emails`), API email giao dịch & vé QR (`POST /api/v1/notifications/emails` kèm worker retry và mã hóa payload AES-256-GCM), SMTP Mailpit và bộ kiểm thử unit/integration.
 
-Chưa tích hợp Core, email xác thực/đặt lại mật khẩu/vé, worker retry, HMAC/service token. API key dưới đây chỉ bảo vệ chức năng thử local, không thay thế đầy đủ yêu cầu server-to-server của đề. Không dùng endpoint demo trên môi trường thật.
+Các endpoint nội bộ hiện dùng shared-secret (`X-Service-Secret` / `X-Service-Token`) cho tích hợp cục bộ; không dùng endpoint `/api/v1/demo-emails` trên môi trường thật.
 
 ## Chạy bằng Docker — CMD tại gốc repo
 
@@ -23,7 +23,7 @@ Demo mặc định tắt trong code/Compose nếu không opt-in; có thể dùng
 - Mailpit: http://localhost:8025.
 - Schema JSON: http://localhost:3003/openapi.json.
 - Health /api/v1/health; database readiness /api/v1/ready.
-- Migration và seed tự chạy trong container trước khi server khởi động. Dữ liệu không tự gửi thư.
+- Container backend không tự chạy migration/seed khi khởi động (`Dockerfile` chỉ chạy `npm run start`); chạy `npm run db:migrate -w @skycinema/notification` và `npm run db:seed -w @skycinema/notification` riêng. Dữ liệu seed không tự gửi thư.
 
 ## Gửi email mẫu
 

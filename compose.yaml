@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        VITE_ENABLE_PREVIEW: ${VITE_ENABLE_PREVIEW:-false}
     ports: ['8080:8080']
     depends_on:
       core: { condition: service_healthy }
@@ -45,7 +47,7 @@ services:
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
       AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-}
       REDIS_URL: ${REDIS_URL:-}
-      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-local-metrics-token-change-in-production}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
     ports: ['127.0.0.1:3001:3001']
@@ -99,7 +101,7 @@ services:
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
       REDIS_URL: ${REDIS_URL:-}
-      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-local-metrics-token-change-in-production}
       PAYMENT_FRONTEND_URL: ${PAYMENT_FRONTEND_URL:-http://localhost:8080}
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
@@ -153,7 +155,7 @@ services:
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
       REDIS_URL: ${REDIS_URL:-}
-      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-local-metrics-token-change-in-production}
       SMTP_FROM: no-reply@skycinema.test
     ports: ['127.0.0.1:3003:3003']
     depends_on:

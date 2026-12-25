@@ -45,10 +45,11 @@ export function TicketQrScanner({
       if (stopped) return;
       stopped = true;
       controls?.stop();
-      const stream = videoRef.current?.srcObject;
+      const stream = video.srcObject;
       if (typeof MediaStream !== 'undefined' && stream instanceof MediaStream) {
         stream.getTracks().forEach((track) => track.stop());
       }
+      video.srcObject = null;
     };
 
     void reader

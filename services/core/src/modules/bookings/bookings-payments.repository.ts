@@ -4,7 +4,10 @@ import type {
   PaymentCallbackAck,
   PaymentCallbackPayload,
 } from '@skycinema/contracts';
-import { generateTicketCode } from './bookings.repository.types';
+import {
+  generateTicketCode,
+  parseShowtimeSnapshot,
+} from './bookings.repository.types';
 
 export async function setPaymentTransactionRef(
   db: Knex,
@@ -321,9 +324,12 @@ export async function handlePaymentCallbackAtomic(
     const comboRows = await trx('booking_combos')
       .where({ booking_id: bookingId })
       .select('combo_name', 'quantity');
-    const startsAtIso = booking.showtime_starts_at
-      ? new Date(booking.showtime_starts_at).toISOString()
-      : serverNow.toISOString();
+    const snapshot = parseShowtimeSnapshot(booking.showtime_snapshot);
+    const startsAtIso =
+      snapshot?.startsAtIso ??
+      (booking.showtime_starts_at
+        ? new Date(booking.showtime_starts_at).toISOString()
+        : serverNow.toISOString());
     await trx('core_notification_outbox')
       .insert({
         idempotency_key: `booking_ticket:v2:${bookingId}`,
@@ -333,9 +339,15 @@ export async function handlePaymentCallbackAtomic(
         reference_id: bookingId,
         payload: JSON.stringify({
           bookingCode,
-          movieTitle: String(booking.showtime_movie_title ?? 'Suất chiếu'),
-          cinemaName: String(booking.showtime_cinema_name ?? 'SkyCinema'),
-          roomName: String(booking.showtime_room_name ?? 'Phòng chiếu'),
+          movieTitle:
+            snapshot?.movieTitle ??
+            String(booking.showtime_movie_title ?? 'Suất chiếu'),
+          cinemaName:
+            snapshot?.cinemaName ??
+            String(booking.showtime_cinema_name ?? 'SkyCinema'),
+          roomName:
+            snapshot?.roomName ??
+            String(booking.showtime_room_name ?? 'Phòng chiếu'),
           startsAtIso,
           seats: seatRows.map((s) => String(s.seat_code)),
           combos: comboRows.map((c) => ({

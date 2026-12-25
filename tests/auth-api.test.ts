@@ -404,6 +404,8 @@ class InMemoryAuthRepository implements AuthRepository {
     if (!user) {
       return null;
     }
+    const previousRole = user.role;
+    const previousCinemaIds = [...user.cinemaIds];
     if (input.fullName !== undefined) {
       user.fullName = input.fullName;
     }
@@ -415,6 +417,19 @@ class InMemoryAuthRepository implements AuthRepository {
     }
     if (input.cinemaIds !== undefined) {
       user.cinemaIds = [...new Set(input.cinemaIds)];
+    }
+    const roleChanged = input.role !== undefined && input.role !== previousRole;
+    const sameCinemas = (a: string[], b: string[]) => {
+      if (a.length !== b.length) return false;
+      const sortedA = [...a].sort();
+      const sortedB = [...b].sort();
+      return sortedA.every((id, idx) => id === sortedB[idx]);
+    };
+    const cinemasChanged =
+      input.cinemaIds !== undefined &&
+      !sameCinemas(previousCinemaIds, user.cinemaIds);
+    if (roleChanged || cinemasChanged) {
+      await this.revokeAllUserRefreshTokens(userId, 'permissions_changed');
     }
     user.updatedAt = new Date();
     return { ...user, cinemaIds: [...user.cinemaIds] };
@@ -681,6 +696,22 @@ function cookiePair(setCookieHeader: string[] | string | undefined): string {
   return full.split(';')[0] ?? '';
 }
 
+function expectBookingSessionCookiesCleared(
+  setCookieHeader: string[] | string | undefined,
+): void {
+  const list = Array.isArray(setCookieHeader)
+    ? setCookieHeader
+    : setCookieHeader
+      ? [setCookieHeader]
+      : [];
+  for (const name of ['sky_guest_session', 'sky_booking_lookup']) {
+    const header = list.find((cookie) => cookie.startsWith(`${name}=`));
+    expect(header, `missing Set-Cookie for ${name}`).toBeDefined();
+    expect(header).toContain('Expires=Thu, 01 Jan 1970');
+    expect(header).toContain('Path=/');
+  }
+}
+
 async function makeSeededRepo() {
   const repo = new InMemoryAuthRepository();
   const passwordHash = await bcrypt.hash('SkyCinema@2026', 10);
@@ -938,6 +969,7 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         .post('/api/v1/auth/logout')
         .set('Cookie', cookie);
       expect(logoutRes.status).toBe(200);
+      expectBookingSessionCookiesCleared(logoutRes.headers['set-cookie']);
 
       const afterLogout = await request(app)
         .post('/api/v1/auth/refresh')
@@ -989,6 +1021,7 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         .post('/api/v1/auth/reset-password')
         .send({ token: resetToken, newPassword: 'NewPassword123' });
       expect(resetRes.status).toBe(200);
+      expectBookingSessionCookiesCleared(resetRes.headers['set-cookie']);
 
       // Old refresh cookie must be revoked after password reset
       const oldSessionRefresh = await request(app)
@@ -1116,6 +1149,7 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
           newPassword: 'ChangedPass123',
         });
       expect(okChange.status).toBe(200);
+      expectBookingSessionCookiesCleared(okChange.headers['set-cookie']);
 
       const oldRefresh = await request(app)
         .post('/api/v1/auth/refresh')
@@ -1247,6 +1281,86 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
         .set('Authorization', `Bearer ${managerToken}`)
         .send({ fullName: 'Hacked' });
       expect(otherStaffPatch.status).toBe(403);
+    });
+
+    it('revokes manager sessions and strips removed cinemas live after a cinema reassignment', async () => {
+      const { accessToken: adminToken } = await loginAs('admin@skycinema.demo');
+      const { accessToken: managerToken, cookie: managerCookie } =
+        await loginAs('manager@skycinema.demo');
+
+      const patchRes = await request(app)
+        .patch(`/api/v1/admin/users/${USER_IDS.manager}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ cinemaIds: [OTHER_CINEMA_ID] });
+      expect(patchRes.status).toBe(200);
+      expect(patchRes.body.data.cinemaIds).toEqual([OTHER_CINEMA_ID]);
+
+      const refreshAfter = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', managerCookie);
+      expect(refreshAfter.status).toBe(401);
+
+      const listAfter = await request(app)
+        .get('/api/v1/admin/users')
+        .set('Authorization', `Bearer ${managerToken}`);
+      expect(listAfter.status).toBe(200);
+      expect(listAfter.body.data).toEqual([]);
+
+      const editStaff = await request(app)
+        .patch(`/api/v1/admin/users/${USER_IDS.staff}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ fullName: 'Removed Cinema Edit' });
+      expect(editStaff.status).toBe(403);
+      expect(editStaff.body.error.code).toBe('FORBIDDEN');
+    });
+
+    it('revokes manager sessions and denies admin users immediately when manager is demoted', async () => {
+      const { accessToken: adminToken } = await loginAs('admin@skycinema.demo');
+      const { accessToken: managerToken, cookie: managerCookie } =
+        await loginAs('manager@skycinema.demo');
+
+      const demoteRes = await request(app)
+        .patch(`/api/v1/admin/users/${USER_IDS.manager}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ role: 'staff' });
+      expect(demoteRes.status).toBe(200);
+      expect(demoteRes.body.data.role).toBe('staff');
+
+      const refreshAfter = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', managerCookie);
+      expect(refreshAfter.status).toBe(401);
+
+      const adminUsersAfter = await request(app)
+        .get('/api/v1/admin/users')
+        .set('Authorization', `Bearer ${managerToken}`);
+      expect(adminUsersAfter.status).toBe(403);
+      expect(adminUsersAfter.body.error.code).toBe('FORBIDDEN');
+    });
+
+    it('keeps refresh sessions when only profile fields change', async () => {
+      const { accessToken: adminToken } = await loginAs('admin@skycinema.demo');
+      const { accessToken: staffToken, cookie: staffCookie } = await loginAs(
+        'staff@skycinema.demo',
+      );
+
+      const patchRes = await request(app)
+        .patch(`/api/v1/admin/users/${USER_IDS.staff}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ fullName: 'Staff Renamed', phone: '0909888777' });
+      expect(patchRes.status).toBe(200);
+      expect(patchRes.body.data.fullName).toBe('Staff Renamed');
+
+      const refreshAfter = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', staffCookie);
+      expect(refreshAfter.status).toBe(200);
+      expect(refreshAfter.body.data.accessToken).toBeTypeOf('string');
+
+      const me = await request(app)
+        .get('/api/v1/users/me')
+        .set('Authorization', `Bearer ${staffToken}`);
+      expect(me.status).toBe(200);
     });
   });
 

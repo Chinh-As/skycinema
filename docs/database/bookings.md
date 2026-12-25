@@ -2,12 +2,12 @@
 
 - Phụ trách: **Nguyễn Anh Thái**.
 - Database: **Core** (`sky_core`, PostgreSQL 17).
-- Trạng thái: **Đã thiết kế & có migration/seed tuần 1 (chờ Leader review chéo)**.
+- Trạng thái: **Đã triển khai đầy đủ schema đặt chỗ trên Core (11 bảng nghiệp vụ, đồng bộ tới migration `202612220002_booking_refund_events.cjs`)**.
 - ERD mô-đun sử dụng Mermaid `erDiagram` trực tiếp tại mục 2 bên dưới (đồng bộ với Knex migration và hợp đồng Zod tại `packages/contracts`).
 
 ## 1. Phạm vi cần thiết kế
 
-- Thiết kế đầy đủ 9 bảng nghiệp vụ đặt chỗ: giữ ghế tạm (`seat_holds`), chi tiết ghế giữ (`seat_hold_items`), đơn đặt chỗ (`bookings`), chi tiết ghế đặt (`booking_seats`), chi tiết combo đặt (`booking_combos`), vé điện tử (`tickets`), bản ghi check-in (`check_ins`), lịch sử trạng thái đơn (`booking_status_history`) và nhật ký sự kiện thanh toán/lũy đẳng (`booking_payment_events`).
+- Thiết kế đầy đủ 11 bảng nghiệp vụ đặt chỗ: giữ ghế tạm (`seat_holds`), chi tiết ghế giữ (`seat_hold_items`), đơn đặt chỗ (`bookings`), chi tiết ghế đặt (`booking_seats`), chi tiết combo đặt (`booking_combos`), vé điện tử (`tickets`), bản ghi check-in (`check_ins`), lịch sử trạng thái đơn (`booking_status_history`), nhật ký sự kiện thanh toán/lũy đẳng (`booking_payment_events`), hộp thư thông báo giao dịch (`core_notification_outbox`) và nhật ký sự kiện hoàn tiền (`booking_refund_events`).
 - Dùng transaction PostgreSQL (`pg_advisory_xact_lock` theo thứ tự ghế tăng dần), lazy-expire độ trễ 0 giây theo đồng hồ server DB (`NOW()`) và partial unique indexes trên `(showtime_id, seat_id)` để bảo đảm tuyệt đối không bán/giữ trùng cùng ghế trong một suất chiếu.
 - Tách bạch vòng đời **Phiên giữ ghế** (`active` → `released` | `expired` | `converted`) và **Đơn đặt chỗ** (chỉ khởi tạo khi sang bước thanh toán: `pending_payment` → `confirmed` | `cancelled` | `expired`); quy định rõ chính sách hủy đơn, hoàn tiền giả lập và check-in một lần.
 - Hỗ trợ khách vãng lai (`user_id` nullable) qua cookie phiên `sky_guest_session` lưu mã băm `SHA-256` (`guest_session_hash`), đồng thời hỗ trợ tra cứu đơn bằng `booking_code` + `customer_email` và che PII khi hiển thị.
@@ -49,6 +49,7 @@ erDiagram
     text booking_code UK
     uuid seat_hold_id FK
     text showtime_id
+    jsonb showtime_snapshot
     text user_id
     text guest_session_hash
     text customer_name
@@ -64,6 +65,10 @@ erDiagram
     timestamptz expired_at
     text cancellation_reason
     text payment_transaction_ref
+    text refund_status
+    uuid refund_id
+    timestamptz refunded_at
+    uuid refunded_by
     timestamptz created_at
     timestamptz updated_at
   }
@@ -95,6 +100,7 @@ erDiagram
   TICKETS {
     uuid id PK
     uuid booking_id FK
+    uuid booking_seat_id FK
     text ticket_code UK
     text qr_payload
     text status
@@ -136,30 +142,64 @@ erDiagram
     timestamptz received_at
   }
 
+  CORE_NOTIFICATION_OUTBOX {
+    uuid id PK
+    text idempotency_key UK
+    text template_key
+    text recipient_email
+    text reference_type
+    text reference_id
+    jsonb payload
+    text status
+    integer attempt_count
+    timestamptz next_attempt_at
+    timestamptz locked_until
+    text last_error_code
+    timestamptz sent_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  BOOKING_REFUND_EVENTS {
+    uuid id PK
+    uuid booking_id FK
+    uuid refund_id
+    uuid payment_event_id UK
+    text status
+    integer amount_vnd
+    timestamptz confirmed_at
+    timestamptz received_at
+  }
+
   SEAT_HOLDS ||--o{ SEAT_HOLD_ITEMS : "contains"
   SEAT_HOLDS ||--o| BOOKINGS : "converts_to"
   BOOKINGS ||--o{ BOOKING_SEATS : "reserves"
   BOOKINGS ||--o{ BOOKING_COMBOS : "includes"
-  BOOKINGS ||--o| TICKETS : "issues"
+  BOOKINGS ||--o{ TICKETS : "issues"
+  BOOKING_SEATS ||--o{ TICKETS : "admits"
   TICKETS ||--o| CHECK_INS : "verified_by"
   BOOKINGS ||--o{ CHECK_INS : "logs"
   BOOKINGS ||--o{ BOOKING_STATUS_HISTORY : "audits"
   BOOKINGS ||--o{ BOOKING_PAYMENT_EVENTS : "records"
+  BOOKINGS ||--o{ BOOKING_REFUND_EVENTS : "refunds"
+  BOOKINGS ||--o{ CORE_NOTIFICATION_OUTBOX : "notifies"
 ```
 
 ## 3. Danh sách bảng
 
-| Database | Tên bảng tiếng Anh       | Mục đích                                                  | Phạm vi                       | Người sở hữu    |
-| -------- | ------------------------ | --------------------------------------------------------- | ----------------------------- | --------------- |
-| Core     | `seat_holds`             | Phiên giữ ghế tạm thời (thành viên hoặc khách vãng lai)   | Triển khai tuần 1 (mốc 08/12) | Nguyễn Anh Thái |
-| Core     | `seat_hold_items`        | Chi tiết ghế trong phiên giữ + khóa chống giữ trùng       | Triển khai tuần 1 (mốc 08/12) | Nguyễn Anh Thái |
-| Core     | `bookings`               | Đơn đặt chỗ (khởi tạo khi từ hold chuyển sang thanh toán) | Migration tuần 1; API tuần 2  | Nguyễn Anh Thái |
-| Core     | `booking_seats`          | Chi tiết ghế đặt kèm bản chụp giá VND & chống bán trùng   | Migration tuần 1; API tuần 2  | Nguyễn Anh Thái |
-| Core     | `booking_combos`         | Chi tiết combo bắp nước kèm bản chụp giá VND              | Migration tuần 1; API tuần 2  | Nguyễn Anh Thái |
-| Core     | `tickets`                | Vé điện tử duy nhất phục vụ phát hành QR                  | Migration tuần 1; API tuần 2  | Nguyễn Anh Thái |
-| Core     | `check_ins`              | Ghi nhận check-in một lần duy nhất cho từng vé            | Migration tuần 1; API tuần 2  | Nguyễn Anh Thái |
-| Core     | `booking_status_history` | Nhật ký bất biến các lần chuyển trạng thái đơn            | Migration tuần 1; API tuần 2  | Nguyễn Anh Thái |
-| Core     | `booking_payment_events` | Lưu sự kiện callback & khóa lũy đẳng từ Payment DB        | Migration tuần 1; API tuần 2  | Nguyễn Anh Thái |
+| Database | Tên bảng tiếng Anh         | Mục đích                                                           | Phạm vi                           | Người sở hữu    |
+| -------- | -------------------------- | ------------------------------------------------------------------ | --------------------------------- | --------------- |
+| Core     | `seat_holds`               | Phiên giữ ghế tạm thời (thành viên hoặc khách vãng lai)            | Triển khai tuần 1 (mốc 08/12)     | Nguyễn Anh Thái |
+| Core     | `seat_hold_items`          | Chi tiết ghế trong phiên giữ + khóa chống giữ trùng                | Triển khai tuần 1 (mốc 08/12)     | Nguyễn Anh Thái |
+| Core     | `bookings`                 | Đơn đặt chỗ (khởi tạo khi từ hold chuyển sang thanh toán)          | Migration tuần 1; API tuần 2      | Nguyễn Anh Thái |
+| Core     | `booking_seats`            | Chi tiết ghế đặt kèm bản chụp giá VND & chống bán trùng            | Migration tuần 1; API tuần 2      | Nguyễn Anh Thái |
+| Core     | `booking_combos`           | Chi tiết combo bắp nước kèm bản chụp giá VND                       | Migration tuần 1; API tuần 2      | Nguyễn Anh Thái |
+| Core     | `tickets`                  | Vé điện tử theo từng lượt vào (1 vé/lượt) phục vụ phát hành QR     | Migration tuần 1; API tuần 2      | Nguyễn Anh Thái |
+| Core     | `check_ins`                | Ghi nhận check-in một lần duy nhất cho từng vé                     | Migration tuần 1; API tuần 2      | Nguyễn Anh Thái |
+| Core     | `booking_status_history`   | Nhật ký bất biến các lần chuyển trạng thái đơn                     | Migration tuần 1; API tuần 2      | Nguyễn Anh Thái |
+| Core     | `booking_payment_events`   | Lưu sự kiện callback & khóa lũy đẳng từ Payment DB                 | Migration tuần 1; API tuần 2      | Nguyễn Anh Thái |
+| Core     | `core_notification_outbox` | Hộp thư gửi email giao dịch bất đồng bộ (idempotency, retry/lease) | Migration 20/12; worker thông báo | Nguyễn Anh Thái |
+| Core     | `booking_refund_events`    | Nhật ký sự kiện hoàn tiền bất biến theo từng giao dịch hoàn        | Migration 22/12; API hoàn tiền    | Nguyễn Anh Thái |
 
 ## 4. Chi tiết từng bảng
 
@@ -196,29 +236,34 @@ erDiagram
 
 ### Bảng `bookings`
 
-| Cột                       | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                                           | Ý nghĩa                                |
-| ------------------------- | --------------- | -------- | ------------------- | ---------------------------------------------------------------------------- | -------------------------------------- |
-| `id`                      | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                                                         | Mã đơn đặt chỗ                         |
-| `booking_code`            | `TEXT`          | Không    | —                   | `UNIQUE`                                                                     | Mã tra cứu khó đoán                    |
-| `seat_hold_id`            | `UUID`          | Không    | —                   | `UNIQUE`, `FK -> seat_holds(id) ON DELETE RESTRICT`                          | Phiên giữ nguồn                        |
-| `showtime_id`             | `TEXT`          | Không    | —                   | `INDEX`                                                                      | Mã suất chiếu                          |
-| `user_id`                 | `TEXT`          | Có       | `NULL`              | `INDEX`                                                                      | Mã thành viên (NULL nếu guest)         |
-| `guest_session_hash`      | `TEXT`          | Có       | `NULL`              | —                                                                            | Hash phiên guest khi đặt               |
-| `customer_name`           | `TEXT`          | Không    | —                   | —                                                                            | Tên người nhận vé                      |
-| `customer_email`          | `TEXT`          | Không    | —                   | —                                                                            | Email nhận vé & tra cứu                |
-| `customer_phone`          | `TEXT`          | Không    | —                   | —                                                                            | Số điện thoại liên hệ                  |
-| `seats_subtotal_vnd`      | `INTEGER`       | Không    | —                   | `CHECK (seats_subtotal_vnd >= 0)`                                            | Tiền ghế (VND nguyên)                  |
-| `combos_subtotal_vnd`     | `INTEGER`       | Không    | `0`                 | `CHECK (combos_subtotal_vnd >= 0)`                                           | Tiền combo (VND nguyên)                |
-| `total_vnd`               | `INTEGER`       | Không    | —                   | `CHECK (total_vnd = seats_subtotal_vnd + combos_subtotal_vnd)`               | Tổng thanh toán                        |
-| `status`                  | `TEXT`          | Không    | `'pending_payment'` | `CHECK (status IN ('pending_payment', 'confirmed', 'cancelled', 'expired'))` | Trạng thái đơn                         |
-| `hold_expires_at`         | `TIMESTAMPTZ`   | Không    | —                   | —                                                                            | Hạn thanh toán kế thừa từ `seat_holds` |
-| `confirmed_at`            | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                            | Thời điểm xác nhận thanh toán          |
-| `cancelled_at`            | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                            | Thời điểm hủy đơn                      |
-| `expired_at`              | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                            | Thời điểm hết hạn                      |
-| `cancellation_reason`     | `TEXT`          | Có       | `NULL`              | —                                                                            | Lý do hủy                              |
-| `payment_transaction_ref` | `TEXT`          | Có       | `NULL`              | —                                                                            | Mã tham chiếu giao dịch Payment        |
-| `created_at`              | `TIMESTAMPTZ`   | Không    | `NOW()`             | `INDEX`                                                                      | Thời điểm tạo đơn                      |
-| `updated_at`              | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                                            | Thời điểm cập nhật gần nhất            |
+| Cột                       | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                                               | Ý nghĩa                                                           |
+| ------------------------- | --------------- | -------- | ------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `id`                      | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                                                             | Mã đơn đặt chỗ                                                    |
+| `booking_code`            | `TEXT`          | Không    | —                   | `UNIQUE`                                                                         | Mã tra cứu khó đoán                                               |
+| `seat_hold_id`            | `UUID`          | Không    | —                   | `UNIQUE`, `FK -> seat_holds(id) ON DELETE RESTRICT`                              | Phiên giữ nguồn                                                   |
+| `showtime_id`             | `TEXT`          | Không    | —                   | `INDEX`                                                                          | Mã suất chiếu                                                     |
+| `showtime_snapshot`       | `JSONB`         | Có       | `NULL`              | —                                                                                | Bản chụp thông tin suất chiếu, phim, rạp, phòng tại thời điểm đặt |
+| `user_id`                 | `TEXT`          | Có       | `NULL`              | `INDEX`                                                                          | Mã thành viên (NULL nếu guest)                                    |
+| `guest_session_hash`      | `TEXT`          | Có       | `NULL`              | —                                                                                | Hash phiên guest khi đặt                                          |
+| `customer_name`           | `TEXT`          | Không    | —                   | —                                                                                | Tên người nhận vé                                                 |
+| `customer_email`          | `TEXT`          | Không    | —                   | —                                                                                | Email nhận vé & tra cứu                                           |
+| `customer_phone`          | `TEXT`          | Không    | —                   | —                                                                                | Số điện thoại liên hệ                                             |
+| `seats_subtotal_vnd`      | `INTEGER`       | Không    | —                   | `CHECK (seats_subtotal_vnd >= 0)`                                                | Tiền ghế (VND nguyên)                                             |
+| `combos_subtotal_vnd`     | `INTEGER`       | Không    | `0`                 | `CHECK (combos_subtotal_vnd >= 0)`                                               | Tiền combo (VND nguyên)                                           |
+| `total_vnd`               | `INTEGER`       | Không    | —                   | `CHECK (total_vnd = seats_subtotal_vnd + combos_subtotal_vnd)`                   | Tổng thanh toán                                                   |
+| `status`                  | `TEXT`          | Không    | `'pending_payment'` | `CHECK (status IN ('pending_payment', 'confirmed', 'cancelled', 'expired'))`     | Trạng thái đơn                                                    |
+| `hold_expires_at`         | `TIMESTAMPTZ`   | Không    | —                   | —                                                                                | Hạn thanh toán kế thừa từ `seat_holds`                            |
+| `confirmed_at`            | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                                | Thời điểm xác nhận thanh toán                                     |
+| `cancelled_at`            | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                                | Thời điểm hủy đơn                                                 |
+| `expired_at`              | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                                | Thời điểm hết hạn                                                 |
+| `cancellation_reason`     | `TEXT`          | Có       | `NULL`              | —                                                                                | Lý do hủy                                                         |
+| `payment_transaction_ref` | `TEXT`          | Có       | `NULL`              | —                                                                                | Mã tham chiếu giao dịch Payment                                   |
+| `refund_status`           | `TEXT`          | Không    | `'none'`            | `CHECK (refund_status IN ('none', 'required', 'pending', 'refunded', 'failed'))` | Trạng thái hoàn tiền của đơn                                      |
+| `refund_id`               | `UUID`          | Có       | `NULL`              | —                                                                                | Mã giao dịch hoàn tiền bên Payment                                |
+| `refunded_at`             | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                                | Thời điểm hoàn tiền được xác nhận                                 |
+| `refunded_by`             | `UUID`          | Có       | `NULL`              | `FK -> users(id) ON DELETE SET NULL`                                             | Người kích hoạt hoàn tiền                                         |
+| `created_at`              | `TIMESTAMPTZ`   | Không    | `NOW()`             | `INDEX`                                                                          | Thời điểm tạo đơn                                                 |
+| `updated_at`              | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                                                | Thời điểm cập nhật gần nhất                                       |
 
 ### Bảng `booking_seats`
 
@@ -250,15 +295,16 @@ erDiagram
 
 ### Bảng `tickets`
 
-| Cột           | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                | Ý nghĩa                        |
-| ------------- | --------------- | -------- | ------------------- | ------------------------------------------------- | ------------------------------ |
-| `id`          | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                              | Mã vé nội bộ                   |
-| `booking_id`  | `UUID`          | Không    | —                   | `UNIQUE`, `FK -> bookings(id) ON DELETE RESTRICT` | Đơn đã xác nhận                |
-| `ticket_code` | `TEXT`          | Không    | —                   | `UNIQUE`                                          | Mã vé soát QR                  |
-| `qr_payload`  | `TEXT`          | Không    | —                   | —                                                 | Nội dung mã QR (không PII thô) |
-| `status`      | `TEXT`          | Không    | `'valid'`           | `CHECK (status IN ('valid', 'used', 'voided'))`   | Trạng thái sử dụng             |
-| `issued_at`   | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                 | Thời điểm phát hành            |
-| `voided_at`   | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                 | Thời điểm vô hiệu khi hủy      |
+| Cột               | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                    | Ý nghĩa                            |
+| ----------------- | --------------- | -------- | ------------------- | ----------------------------------------------------- | ---------------------------------- |
+| `id`              | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                                  | Mã vé nội bộ                       |
+| `booking_id`      | `UUID`          | Không    | —                   | `INDEX`, `FK -> bookings(id) ON DELETE RESTRICT`      | Đơn đã xác nhận                    |
+| `booking_seat_id` | `UUID`          | Không    | —                   | `INDEX`, `FK -> booking_seats(id) ON DELETE RESTRICT` | Lượt vào tương ứng (1 vé mỗi lượt) |
+| `ticket_code`     | `TEXT`          | Không    | —                   | `UNIQUE`                                              | Mã vé soát QR                      |
+| `qr_payload`      | `TEXT`          | Không    | —                   | —                                                     | Nội dung mã QR (không PII thô)     |
+| `status`          | `TEXT`          | Không    | `'valid'`           | `CHECK (status IN ('valid', 'used', 'voided'))`       | Trạng thái sử dụng                 |
+| `issued_at`       | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                     | Thời điểm phát hành                |
+| `voided_at`       | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                     | Thời điểm vô hiệu khi hủy          |
 
 ### Bảng `check_ins`
 
@@ -287,18 +333,51 @@ erDiagram
 
 ### Bảng `booking_payment_events`
 
-| Cột                      | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                   | Ý nghĩa                    |
-| ------------------------ | --------------- | -------- | ------------------- | ---------------------------------------------------- | -------------------------- |
-| `id`                     | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                                 | Mã sự kiện                 |
-| `booking_id`             | `UUID`          | Có       | `NULL`              | `FK -> bookings(id) ON DELETE SET NULL`, `INDEX`     | Đơn liên quan              |
-| `booking_code`           | `TEXT`          | Không    | —                   | `INDEX`                                              | Mã tham chiếu đơn          |
-| `payment_event_id`       | `TEXT`          | Không    | —                   | `UNIQUE`                                             | Khóa lũy đẳng callback     |
-| `payment_transaction_id` | `TEXT`          | Không    | —                   | `INDEX`                                              | Mã giao dịch bên Payment   |
-| `callback_status`        | `TEXT`          | Không    | —                   | `CHECK (callback_status IN ('succeeded', 'failed'))` | Trạng thái callback        |
-| `amount_vnd`             | `INTEGER`       | Không    | —                   | `CHECK (amount_vnd >= 0)`                            | Số tiền VND                |
-| `handling_outcome`       | `TEXT`          | Không    | —                   | `CHECK (handling_outcome IN (...))`                  | Kết quả xử lý tại Core     |
-| `confirmed_at`           | `TIMESTAMPTZ`   | Không    | —                   | —                                                    | Thời điểm Payment xác nhận |
-| `received_at`            | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                    | Thời điểm Core tiếp nhận   |
+| Cột                      | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                                                                                                                 | Ý nghĩa                                     |
+| ------------------------ | --------------- | -------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `id`                     | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                                                                                                                               | Mã sự kiện                                  |
+| `booking_id`             | `UUID`          | Có       | `NULL`              | `FK -> bookings(id) ON DELETE SET NULL`, `INDEX`                                                                                                   | Đơn liên quan                               |
+| `booking_code`           | `TEXT`          | Không    | —                   | `INDEX`                                                                                                                                            | Mã tham chiếu đơn                           |
+| `payment_event_id`       | `TEXT`          | Không    | —                   | `UNIQUE`                                                                                                                                           | Khóa lũy đẳng callback                      |
+| `payment_transaction_id` | `TEXT`          | Không    | —                   | `INDEX`                                                                                                                                            | Mã giao dịch bên Payment                    |
+| `callback_status`        | `TEXT`          | Không    | —                   | `CHECK (callback_status IN ('succeeded', 'failed', 'expired'))`                                                                                    | Trạng thái callback (gồm giao dịch hết hạn) |
+| `amount_vnd`             | `INTEGER`       | Không    | —                   | `CHECK (amount_vnd >= 0)`                                                                                                                          | Số tiền VND                                 |
+| `handling_outcome`       | `TEXT`          | Không    | —                   | `CHECK (handling_outcome IN ('confirmed', 'failed_expired_or_cancelled', 'late_payment_refund_required', 'amount_mismatch', 'booking_not_found'))` | Kết quả xử lý tại Core                      |
+| `confirmed_at`           | `TIMESTAMPTZ`   | Không    | —                   | —                                                                                                                                                  | Thời điểm Payment xác nhận                  |
+| `received_at`            | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                                                                                                                  | Thời điểm Core tiếp nhận                    |
+
+### Bảng `core_notification_outbox`
+
+| Cột               | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                                                                                             | Ý nghĩa                     |
+| ----------------- | --------------- | -------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------- |
+| `id`              | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                                                                                                           | Mã bản ghi outbox           |
+| `idempotency_key` | `VARCHAR(128)`  | Không    | —                   | `UNIQUE`                                                                                                                       | Khóa chống gửi trùng        |
+| `template_key`    | `VARCHAR(40)`   | Không    | —                   | `CHECK (template_key IN ('verify_email', 'reset_password', 'booking_ticket', 'booking_cancelled', 'payment_refund_required'))` | Mẫu email giao dịch         |
+| `recipient_email` | `VARCHAR(254)`  | Không    | —                   | —                                                                                                                              | Email người nhận            |
+| `reference_type`  | `VARCHAR(24)`   | Không    | —                   | `CHECK (reference_type IN ('user', 'booking'))`                                                                                | Loại thực thể tham chiếu    |
+| `reference_id`    | `VARCHAR(128)`  | Không    | —                   | —                                                                                                                              | Mã thực thể tham chiếu      |
+| `payload`         | `JSONB`         | Không    | —                   | —                                                                                                                              | Dữ liệu mẫu email           |
+| `status`          | `VARCHAR(16)`   | Không    | `'pending'`         | `CHECK (status IN ('pending', 'sending', 'retry_wait', 'sent', 'dead'))`                                                       | Trạng thái gửi              |
+| `attempt_count`   | `INTEGER`       | Không    | `0`                 | `CHECK (attempt_count >= 0)`                                                                                                   | Số lần thử gửi              |
+| `next_attempt_at` | `TIMESTAMPTZ`   | Không    | `NOW()`             | partial `INDEX (status, next_attempt_at)`                                                                                      | Lịch thử lại kế tiếp        |
+| `locked_until`    | `TIMESTAMPTZ`   | Có       | `NULL`              | partial `INDEX (locked_until)`                                                                                                 | Hạn khóa xử lý của worker   |
+| `last_error_code` | `VARCHAR(64)`   | Có       | `NULL`              | —                                                                                                                              | Mã lỗi lần gửi gần nhất     |
+| `sent_at`         | `TIMESTAMPTZ`   | Có       | `NULL`              | —                                                                                                                              | Thời điểm gửi thành công    |
+| `created_at`      | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                                                                                              | Thời điểm tạo               |
+| `updated_at`      | `TIMESTAMPTZ`   | Không    | `NOW()`             | —                                                                                                                              | Thời điểm cập nhật gần nhất |
+
+### Bảng `booking_refund_events`
+
+| Cột                | Kiểu PostgreSQL | Nullable | Mặc định            | PK/FK/Unique/Check                                                             | Ý nghĩa                            |
+| ------------------ | --------------- | -------- | ------------------- | ------------------------------------------------------------------------------ | ---------------------------------- |
+| `id`               | `UUID`          | Không    | `gen_random_uuid()` | `PK`                                                                           | Mã sự kiện hoàn tiền               |
+| `booking_id`       | `UUID`          | Không    | —                   | `FK -> bookings(id) ON DELETE CASCADE`, `INDEX (booking_id, received_at DESC)` | Đơn được hoàn tiền                 |
+| `refund_id`        | `UUID`          | Không    | —                   | `INDEX`                                                                        | Mã giao dịch hoàn tiền bên Payment |
+| `payment_event_id` | `UUID`          | Không    | —                   | `UNIQUE`                                                                       | Khóa lũy đẳng sự kiện hoàn tiền    |
+| `status`           | `VARCHAR(16)`   | Không    | —                   | `CHECK (status IN ('succeeded', 'failed'))`                                    | Kết quả hoàn tiền                  |
+| `amount_vnd`       | `INTEGER`       | Không    | —                   | `CHECK (amount_vnd > 0)`                                                       | Số tiền hoàn (VND)                 |
+| `confirmed_at`     | `TIMESTAMPTZ`   | Không    | —                   | —                                                                              | Thời điểm Payment xác nhận         |
+| `received_at`      | `TIMESTAMPTZ`   | Không    | `clock_timestamp()` | —                                                                              | Thời điểm Core tiếp nhận           |
 
 ## 5. Quan hệ, chỉ mục, sơ đồ trạng thái và quy tắc
 
@@ -366,7 +445,14 @@ stateDiagram-v2
 
 ## 7. Migration và seed
 
-- Migration tuần 1 (đủ 9 bảng): [202612070001_bookings_core.cjs](../../services/core/migrations/202612070001_bookings_core.cjs)
+- Migration tuần 1 (9 bảng nền): [202612070001_bookings_core.cjs](../../services/core/migrations/202612070001_bookings_core.cjs)
+- Bản chụp suất chiếu trên đơn: [202612140001_bookings_showtime_snapshot.cjs](../../services/core/migrations/202612140001_bookings_showtime_snapshot.cjs)
+- Hỗ trợ callback `expired`: [202612180001_booking_payment_event_expired.cjs](../../services/core/migrations/202612180001_booking_payment_event_expired.cjs)
+- Outbox thông báo & cột hoàn tiền trên đơn: [202612200002_outbox_and_refund_tracking.cjs](../../services/core/migrations/202612200002_outbox_and_refund_tracking.cjs)
+- Chỉ mục báo cáo đơn đã xác nhận: [202612200003_reporting_indexes.cjs](../../services/core/migrations/202612200003_reporting_indexes.cjs)
+- Vé theo từng lượt vào (`tickets.booking_seat_id`, bỏ `UNIQUE(booking_id)`): [202612220001_tickets_per_admission.cjs](../../services/core/migrations/202612220001_tickets_per_admission.cjs)
+- Sự kiện hoàn tiền bất biến: [202612220002_booking_refund_events.cjs](../../services/core/migrations/202612220002_booking_refund_events.cjs)
+- Chỉ mục tối ưu truy vấn đặt chỗ & suất chiếu: [202612240001_bookings_perf_indexes.cjs](../../services/core/migrations/202612240001_bookings_perf_indexes.cjs)
 - Seed suất chiếu & ghế bán mẫu: [002_bookings_showtimes.cjs](../../services/core/seeds/002_bookings_showtimes.cjs)
 
 ## 8. Checklist bàn giao tuần 1 — 02–08/12/2026

@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, type Store } from 'express-rate-limit';
 import { z } from 'zod';
 import {
   adminCreateUserRequestSchema,
@@ -29,7 +29,13 @@ import {
   verifyOAuthStateCookie,
   type GoogleOAuthProvider,
 } from './google-oauth';
-import { requireAllowedOrigin, requireAuth, requireRole } from './middleware';
+import {
+  createRequireCurrentAccess,
+  requireAllowedOrigin,
+  requireAuth,
+  requireRole,
+} from './middleware';
+import { clearBookingSessionCookies } from '../bookings/guest-session';
 import type { AuthRepository } from './repository';
 import { AuthHttpError, createAuthService } from './service';
 
@@ -53,13 +59,15 @@ function parseSchema<T extends z.ZodTypeAny>(
   return result.data;
 }
 
-function createAuthRateLimiter(limit: number) {
+function createAuthRateLimiter(limit: number, store?: Store) {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: env.AUTH_RATE_LIMIT_MAX ?? limit,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
+    passOnStoreError: true,
     skip: () => env.NODE_ENV === 'test',
+    ...(store ? { store } : {}),
     handler: (req, res) => {
       res.status(429).json({
         error: {
@@ -162,17 +170,34 @@ const authErrorHandler: express.ErrorRequestHandler = (err, req, res, next) => {
   next(err);
 };
 
+export interface AuthRouterOptions {
+  createRateLimitStore?: (prefix: string) => Store;
+}
+
 export function createAuthRouter(
   repo: AuthRepository,
   emailDispatcher: AuthEmailDispatcher,
   googleOAuth: GoogleOAuthProvider = createGoogleOAuthProvider(),
+  options?: AuthRouterOptions,
 ): express.Router {
   const router = express.Router();
   const service = createAuthService(repo, emailDispatcher);
-  const registerLimiter = createAuthRateLimiter(5);
-  const verificationLimiter = createAuthRateLimiter(5);
-  const forgotPasswordLimiter = createAuthRateLimiter(5);
-  const loginLimiter = createAuthRateLimiter(10);
+  const registerLimiter = createAuthRateLimiter(
+    5,
+    options?.createRateLimitStore?.('rl:auth:register:'),
+  );
+  const verificationLimiter = createAuthRateLimiter(
+    5,
+    options?.createRateLimitStore?.('rl:auth:verify:'),
+  );
+  const forgotPasswordLimiter = createAuthRateLimiter(
+    5,
+    options?.createRateLimitStore?.('rl:auth:forgot:'),
+  );
+  const loginLimiter = createAuthRateLimiter(
+    10,
+    options?.createRateLimitStore?.('rl:auth:login:'),
+  );
 
   router.get('/providers', (_req, res) => {
     res.status(200).json({ data: { google: googleOAuth.isConfigured() } });
@@ -378,6 +403,7 @@ export function createAuthRouter(
   router.post('/logout', requireAllowedOrigin, async (req, res) => {
     await service.logout(getCookieToken(req));
     clearRefreshCookie(res);
+    clearBookingSessionCookies(res);
     res.status(200).json({ data: { message: 'Đăng xuất thành công' } });
   });
 
@@ -391,6 +417,7 @@ export function createAuthRouter(
     const input = parseSchema(resetPasswordRequestSchema, req.body);
     const result = await service.resetPassword(input.token, input.newPassword);
     clearRefreshCookie(res);
+    clearBookingSessionCookies(res);
     res.status(200).json({ data: result });
   });
 
@@ -428,6 +455,7 @@ export function createUsersRouter(
     const input = parseSchema(changePasswordRequestSchema, req.body);
     const result = await service.changePassword(req.auth!.userId, input);
     clearRefreshCookie(res);
+    clearBookingSessionCookies(res);
     res.status(200).json({ data: result });
   });
 
@@ -458,7 +486,11 @@ export function createAdminUsersRouter(repo: AuthRepository): express.Router {
   const router = express.Router();
   const service = createAdminUsersService(repo);
 
-  router.use(requireAuth, requireRole('admin', 'manager'));
+  router.use(
+    requireAuth,
+    requireRole('admin', 'manager'),
+    createRequireCurrentAccess(repo),
+  );
 
   router.get('/', async (req, res) => {
     const query = parseSchema(adminUsersQuerySchema, req.query);

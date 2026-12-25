@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
 import {
   createBaseApp,
-  createRedisRateLimitStore,
+  createManagedRedisRateLimit,
 } from '@skycinema/service-kit';
 import { cinemaShowtimeLayoutParamsSchema } from '@skycinema/contracts';
 import { env } from './config';
@@ -13,6 +13,8 @@ import {
   createAuthRouter,
   createGoogleOAuthProvider,
   createKnexAuthRepository,
+  createOptionalCurrentAccess,
+  createRequireCurrentAccess,
   createUsersRouter,
   type AuthEmailDispatcher,
   type AuthRepository,
@@ -67,6 +69,8 @@ export interface CreateAppOptions {
   lookupRateLimitMax?: number;
   assistantModel?: AssistantModel | null;
   seatEventBus?: import('./modules/bookings/seat-stream').SeatEventBus;
+  onRedisError?: (err: unknown) => void;
+  enableRedisRateLimit?: boolean;
 }
 
 function createDefaultAssistantModel() {
@@ -88,7 +92,13 @@ export function createAppWithLifecycle({
   lookupRateLimitMax,
   assistantModel = createDefaultAssistantModel(),
   seatEventBus,
+  onRedisError,
+  enableRedisRateLimit = true,
 }: CreateAppOptions = {}) {
+  const redisRateLimit =
+    enableRedisRateLimit && env.REDIS_URL
+      ? createManagedRedisRateLimit(env.REDIS_URL, { onError: onRedisError })
+      : null;
   const base = createBaseApp({
     service: 'core',
     database,
@@ -97,8 +107,8 @@ export function createAppWithLifecycle({
     trustProxyHops: env.TRUST_PROXY_HOPS,
     rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
     rateLimitMax: env.RATE_LIMIT_MAX,
-    ...(env.REDIS_URL
-      ? { rateLimitStore: createRedisRateLimitStore(env.REDIS_URL) }
+    ...(redisRateLimit
+      ? { rateLimitStore: redisRateLimit.createStore('rl:core:api:') }
       : {}),
     metricsToken: env.METRICS_TOKEN,
     enableApiDocs: env.ENABLE_API_DOCS,
@@ -136,17 +146,6 @@ export function createAppWithLifecycle({
       },
     ];
   });
-  app.get('/api/v1/ready', async (req, res) => {
-    try {
-      await database.raw('select 1');
-      res.json({ data: { service: 'core', status: 'ready' } });
-    } catch {
-      res.status(503).json({
-        error: { code: 'NOT_READY', message: 'CSDL chưa sẵn sàng' },
-        requestId: String(req.id),
-      });
-    }
-  });
   const resolvedAuthRepo = authRepository ?? createKnexAuthRepository(database);
   const resolvedEmailDispatcher =
     authEmailDispatcher ?? createAuthEmailDispatcher();
@@ -158,6 +157,11 @@ export function createAppWithLifecycle({
       resolvedAuthRepo,
       resolvedEmailDispatcher,
       resolvedGoogleOAuth,
+      {
+        createRateLimitStore: redisRateLimit
+          ? (prefix) => redisRateLimit.createStore(prefix)
+          : undefined,
+      },
     ),
   );
   app.use(
@@ -176,9 +180,8 @@ export function createAppWithLifecycle({
   app.use('/api/v1/cinemas', createCinemasRouter(database));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use('/api/v1', createMoviesRouter(database));
-  app.use('/api/v1/admin', createAdminMoviesRouter(database));
+  app.use('/api/v1/admin', createAdminMoviesRouter(database, resolvedAuthRepo));
   app.use('/api/v1/assistant', createAssistantRouter(database, assistantModel));
-
   app.use('/api/v1', createSchedulingRouter(database));
 
   const resolvedBookingsRepository =
@@ -221,6 +224,11 @@ export function createAppWithLifecycle({
     '/api/v1',
     createBookingsRouter(bookingsService, {
       lookupRateLimitMax: lookupRateLimitMax ?? env.LOOKUP_RATE_LIMIT_MAX,
+      lookupRateLimitStore: redisRateLimit?.createStore(
+        'rl:core:bookings:lookup:',
+      ),
+      requireLiveStaffAccess: createRequireCurrentAccess(resolvedAuthRepo),
+      optionalLiveAccess: createOptionalCurrentAccess(resolvedAuthRepo),
     }),
   );
 
@@ -235,9 +243,13 @@ export function createAppWithLifecycle({
           }
         : null,
   });
-  return base;
+  return {
+    ...base,
+    closeRateLimitStore: () => redisRateLimit?.close() ?? Promise.resolve(),
+  };
 }
 
 export function createApp(options: CreateAppOptions = {}) {
-  return createAppWithLifecycle(options).app;
+  return createAppWithLifecycle({ enableRedisRateLimit: false, ...options })
+    .app;
 }

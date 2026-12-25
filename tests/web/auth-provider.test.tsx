@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useEffect, useState } from 'react';
 import { apiClient, resetApiAuthHooks } from '../../apps/web/src/lib/api';
@@ -38,6 +39,59 @@ function RefreshRecoveryConsumer() {
     ]).then((items) => setResult(JSON.stringify(items)));
   }, [isLoading]);
   return <div data-testid="recovery">{result}</div>;
+}
+
+function RequestRecoveryConsumer() {
+  const { isLoading, authenticatedRequest } = useAuth();
+  const [result, setResult] = useState('pending');
+  useEffect(() => {
+    if (isLoading) return;
+    void authenticatedRequest('/protected')
+      .then((value) => setResult(JSON.stringify(value)))
+      .catch(() => setResult('error'));
+  }, [isLoading, authenticatedRequest]);
+  return <div data-testid="request-recovery">{result}</div>;
+}
+
+function LogoutRaceConsumer() {
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
+  return (
+    <div>
+      <div data-testid="status">
+        {isLoading
+          ? 'loading'
+          : isAuthenticated
+            ? `authed:${user?.email}`
+            : 'guest'}
+      </div>
+      <button type="button" onClick={() => void logout()}>
+        logout
+      </button>
+    </div>
+  );
+}
+
+function SetSessionConsumer() {
+  const { isLoading, isAuthenticated, setSession } = useAuth();
+  return (
+    <div>
+      <div data-testid="auth-state">
+        {isLoading ? 'loading' : isAuthenticated ? 'authed' : 'guest'}
+      </div>
+      <button
+        type="button"
+        onClick={() =>
+          setSession({
+            accessToken: 'login-token',
+            expiresInSeconds: 900,
+            user: mockUser,
+          })
+        }
+      >
+        sign-in
+      </button>
+    </div>
+  );
 }
 
 function json(status: number, body: unknown) {
@@ -142,5 +196,188 @@ describe('AuthProvider bootstrap & single-flight 401 refresh (T022)', () => {
     });
     // 1 bootstrap refresh + 1 single-flight recovery refresh
     expect(refreshCount).toBe(2);
+  });
+
+  it('does not resurrect a logged-out session when an in-flight bootstrap refresh resolves and clears the query cache', async () => {
+    let resolveRefresh!: (value: Response) => void;
+    const refreshResponse = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/auth/refresh')) {
+          return refreshResponse;
+        }
+        if (url.endsWith('/auth/logout')) {
+          return json(200, { data: { message: 'Đăng xuất thành công' } });
+        }
+        return json(404, {
+          error: { code: 'NOT_FOUND', message: 'Not found' },
+          requestId: 'r3',
+        });
+      }),
+    );
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['cached-admin-data'], { secret: true });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <LogoutRaceConsumer />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    screen.getByRole('button', { name: 'logout' }).click();
+    await waitFor(() => {
+      expect(queryClient.getQueryData(['cached-admin-data'])).toBeUndefined();
+    });
+    resolveRefresh(
+      json(200, {
+        data: {
+          accessToken: 'stale-token',
+          expiresInSeconds: 900,
+          user: mockUser,
+        },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('guest');
+    });
+  });
+
+  it('refreshes only once and retries cleanly when authenticatedRequest hits a 401', async () => {
+    let refreshCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/auth/refresh')) {
+          refreshCount += 1;
+          return json(200, {
+            data: {
+              accessToken: `tok-${refreshCount}`,
+              expiresInSeconds: 900,
+              user: mockUser,
+            },
+          });
+        }
+        if (url.endsWith('/protected')) {
+          const auth = new Headers(init?.headers).get('Authorization');
+          if (auth === 'Bearer tok-2') {
+            return json(200, { ok: true });
+          }
+          return json(401, {
+            error: { code: 'UNAUTHORIZED', message: 'Expired' },
+            requestId: 'r4',
+          });
+        }
+        return json(404, {
+          error: { code: 'NOT_FOUND', message: 'Not found' },
+          requestId: 'r5',
+        });
+      }),
+    );
+
+    render(
+      <AuthProvider>
+        <RequestRecoveryConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('request-recovery')).toHaveTextContent(
+        JSON.stringify({ ok: true }),
+      );
+    });
+    // 1 bootstrap refresh + 1 recovery refresh
+    expect(refreshCount).toBe(2);
+  });
+
+  it('does not perform a second refresh when a 401 retry is still rejected', async () => {
+    let refreshCount = 0;
+    let protectedCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/auth/refresh')) {
+          refreshCount += 1;
+          return json(200, {
+            data: {
+              accessToken: `tok-${refreshCount}`,
+              expiresInSeconds: 900,
+              user: mockUser,
+            },
+          });
+        }
+        if (url.endsWith('/protected')) {
+          protectedCalls += 1;
+          return json(401, {
+            error: { code: 'UNAUTHORIZED', message: 'Still expired' },
+            requestId: 'r6',
+          });
+        }
+        return json(404, {
+          error: { code: 'NOT_FOUND', message: 'Not found' },
+          requestId: 'r7',
+        });
+      }),
+    );
+
+    render(
+      <AuthProvider>
+        <RequestRecoveryConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('request-recovery')).toHaveTextContent('error');
+    });
+    // 1 bootstrap refresh + 1 recovery refresh (no second refresh in authenticatedRequest)
+    expect(refreshCount).toBe(2);
+    expect(protectedCalls).toBe(2);
+  });
+
+  it('clears cached guest queries when transitioning from guest to authenticated via setSession', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        json(401, {
+          error: { code: 'REFRESH_INVALID', message: 'Guest' },
+          requestId: 'r8',
+        }),
+      ),
+    );
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['booking-checkout', null, 'b-1'], {
+      masked: true,
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <SetSessionConsumer />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('guest');
+    });
+    expect(queryClient.getQueryData(['booking-checkout', null, 'b-1'])).toEqual(
+      { masked: true },
+    );
+
+    screen.getByRole('button', { name: 'sign-in' }).click();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-state')).toHaveTextContent('authed');
+    });
+    expect(
+      queryClient.getQueryData(['booking-checkout', null, 'b-1']),
+    ).toBeUndefined();
   });
 });
