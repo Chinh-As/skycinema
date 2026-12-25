@@ -72,6 +72,8 @@ Trong **Chỉnh sửa sơ đồ**, admin chọn **Bảo trì** và bấm vào gh
 
 ## Demo vận hành và đối chiếu lấp đầy
 
+[Xem kết quả nghiệm thu ngày 25/12, cách kiểm tra lịch qua web và Core, cùng SQL đối chiếu vé](../../../../../docs/cinemas-acceptance.md).
+
 Tại thư mục gốc, trỏ Core vào PostgreSQL demo và chạy `npm run db:migrate -w @skycinema/core`, sau đó `npm run db:seed -w @skycinema/core`. Seed `010` tạo hai suất **Mùa Hoa Đá** 2D cho ngày kế tiếp theo giờ Việt Nam. Chạy lại seed vào ngày khác sẽ bổ sung suất cho ngày mai ở khung giờ còn trống nếu rạp, phòng, phim hoạt động và còn ghế khả dụng. Giá mặc định của rạp Nguyễn Trãi được tạo một lần. Seed giữ các chỉnh sửa, không mở lại suất đã hủy hoặc kết thúc. UUID 705 và 706 bên dưới dành cho lần tạo phòng đầu tiên. Với lần chạy sau, tra UUID theo ngày ở `GET /api/v1/admin/showtimes?cinemaId=00000000-0000-4000-8000-000000000401&date=YYYY-MM-DD` và chọn phòng OPS-01.
 
 | Dữ liệu                             | UUID                                   |
