@@ -13,3 +13,5 @@
 
 - [Sản phẩm, vị trí mã nguồn và hướng dẫn demo](week-1-chinh.md).
 - Giao diện mẫu: `/payments?bookingRef=SKY-DEMO-0001` và `/payments/result?bookingRef=SKY-DEMO-0001`; đủ chờ/thành công/thất bại/hết hạn, chưa nối Core thật.
+
+- [Nhập và bổ sung dữ liệu phim từ TMDB](tmdb-import.md).
