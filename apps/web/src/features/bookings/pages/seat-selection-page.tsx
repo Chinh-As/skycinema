@@ -196,6 +196,10 @@ export default function SeatSelectionPage() {
   }, [seatMapQuery.data]);
 
   const activeSeats = seatMapQuery.data?.seats ?? [];
+  const activeSeatsRef = useRef(activeSeats);
+  useEffect(() => {
+    activeSeatsRef.current = activeSeats;
+  }, [activeSeats]);
 
   useEffect(() => {
     if (!holdSession) {
@@ -212,7 +216,7 @@ export default function SeatSelectionPage() {
       setRemainingSeconds(nextRemaining);
 
       if (nextRemaining <= 0) {
-        const releasedCodes = activeSeats
+        const releasedCodes = activeSeatsRef.current
           .filter((seat) => holdSession.seatIds.includes(seat.id))
           .map((seat) => seat.code);
 
@@ -234,7 +238,7 @@ export default function SeatSelectionPage() {
     updateTimer();
     const intervalId = window.setInterval(updateTimer, 1000);
     return () => window.clearInterval(intervalId);
-  }, [holdSession, activeSeats, queryClient, showtimeId]);
+  }, [holdSession, queryClient, showtimeId, accessToken]);
 
   const proceedToCheckout = (
     data: ShowtimeSeatMapData,
@@ -585,7 +589,22 @@ export default function SeatSelectionPage() {
                 type="button"
                 variant={ticketCount === count ? 'default' : 'outline'}
                 aria-pressed={ticketCount === count}
+                disabled={
+                  Boolean(holdSession) ||
+                  isSubmitting ||
+                  salesClosed ||
+                  availabilityStale
+                }
                 onClick={() => {
+                  if (
+                    ticketCount === count ||
+                    holdSession ||
+                    isSubmitting ||
+                    salesClosed ||
+                    availabilityStale
+                  ) {
+                    return;
+                  }
                   setTicketCount(count);
                   setSelectedIds([]);
                   setSelectionError(null);
@@ -596,6 +615,11 @@ export default function SeatSelectionPage() {
               </Button>
             ))}
           </div>
+          {holdSession && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Đang giữ ghế — hãy hủy giữ ghế nếu muốn đổi số lượng vé.
+            </p>
+          )}
           {ticketCount !== null && (
             <p className="mt-3 text-sm font-medium text-muted-foreground">
               Đã chọn {countSelectedSeatUnits(activeSeats, selectedIds)}/

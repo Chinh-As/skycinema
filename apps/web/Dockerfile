@@ -9,6 +9,8 @@ COPY services/payment/package.json services/payment/package.json
 COPY services/notification/package.json services/notification/package.json
 RUN npm ci
 COPY . .
+ARG VITE_ENABLE_PREVIEW=false
+ENV VITE_ENABLE_PREVIEW=$VITE_ENABLE_PREVIEW
 RUN npm run build -w @skycinema/web
 
 FROM nginxinc/nginx-unprivileged:alpine

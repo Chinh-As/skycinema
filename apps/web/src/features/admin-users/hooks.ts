@@ -12,9 +12,9 @@ import {
 } from './api';
 
 export function useAdminUsers(params: ListAdminUsersParams) {
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
   return useQuery({
-    queryKey: ['admin-users', params],
+    queryKey: ['admin-users', user?.id ?? null, params],
     queryFn: () => listAdminUsers(params, accessToken),
     enabled: Boolean(accessToken),
   });

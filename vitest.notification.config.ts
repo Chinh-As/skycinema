@@ -3,6 +3,7 @@ export default defineConfig({
   test: {
     include: [
       'tests/integration/notification-email.test.ts',
+      'tests/integration/notification-emails.integration.test.ts',
       'tests/integration/notification-ticket-email.integration.test.ts',
     ],
     fileParallelism: false,

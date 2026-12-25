@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { Knex } from 'knex';
 import {
   paidBookingFixture,
   staffCinemaScopeFixture,
@@ -13,8 +14,12 @@ import {
   isBookingContextOwner,
   type BookingRequestContext,
 } from '../services/core/src/modules/bookings/guest-session';
+import { BookingsError } from '../services/core/src/modules/bookings/bookings.errors';
 import { resolveStaffShowtime } from '../services/core/src/modules/bookings/booking-helpers';
-import { SeededSeatLayoutProvider } from '../services/core/src/modules/bookings/seat-layout-provider';
+import {
+  SeededSeatLayoutProvider,
+  type SeatLayoutProvider,
+} from '../services/core/src/modules/bookings/seat-layout-provider';
 
 describe('booking lifecycle shared fixtures', () => {
   it('creates three separately identifiable admissions and preserves the legacy first ticket', () => {
@@ -117,5 +122,117 @@ describe('booking lifecycle ownership and cinema scope', () => {
       resolveStaffShowtime('demo-showtime-01', null, provider),
     ).rejects.toMatchObject({ code: 'UNAUTHORIZED', status: 401 });
     expect(getLayout).not.toHaveBeenCalled();
+  });
+
+  function fakeShowtimeDatabase(
+    row: { showtimeId: string; cinemaId: string } | null,
+  ) {
+    const whereInCalls: Array<[string, unknown[]]> = [];
+    const builder = {
+      join: vi.fn(function (this: unknown) {
+        return this;
+      }),
+      where: vi.fn(function (this: unknown) {
+        return this;
+      }),
+      whereIn: vi.fn(function (
+        this: unknown,
+        column: string,
+        values: unknown[],
+      ) {
+        whereInCalls.push([column, values]);
+        return this;
+      }),
+      first: vi.fn(async () => row),
+    };
+    const databaseMock = vi.fn(() => builder);
+    return {
+      database: databaseMock as unknown as Knex,
+      databaseMock,
+      whereInCalls,
+    };
+  }
+
+  it('falls back to the Core DB when staff layout lookup returns null', async () => {
+    const showtimeId = '11111111-1111-4111-8111-111111111111';
+    const { database, whereInCalls } = fakeShowtimeDatabase({
+      showtimeId,
+      cinemaId: 'cinema-1',
+    });
+    const provider: SeatLayoutProvider = {
+      getShowtimeLayout: vi.fn(async () => null),
+    };
+    const staff = staffCinemaScopeFixture(['cinema-1']);
+
+    await expect(
+      resolveStaffShowtime(showtimeId, staff, provider, database),
+    ).resolves.toEqual({ showtimeId, cinemaId: 'cinema-1' });
+    expect(whereInCalls).toEqual([
+      ['s.status', ['on_sale', 'started', 'completed']],
+    ]);
+  });
+
+  it('enforces staff cinema scope on the DB fallback', async () => {
+    const showtimeId = '22222222-2222-4222-8222-222222222222';
+    const { database } = fakeShowtimeDatabase({
+      showtimeId,
+      cinemaId: 'cinema-2',
+    });
+    const provider: SeatLayoutProvider = {
+      getShowtimeLayout: vi.fn(async () => null),
+    };
+    await expect(
+      resolveStaffShowtime(
+        showtimeId,
+        staffCinemaScopeFixture(['cinema-1']),
+        provider,
+        database,
+      ),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
+  });
+
+  it('rejects missing or non-billable showtimes with 404 and guards non-UUID ids', async () => {
+    const showtimeId = '33333333-3333-4333-8333-333333333333';
+    const { database } = fakeShowtimeDatabase(null);
+    const provider: SeatLayoutProvider = {
+      getShowtimeLayout: vi.fn(async () => null),
+    };
+    const staff = staffCinemaScopeFixture(['cinema-1']);
+
+    await expect(
+      resolveStaffShowtime(showtimeId, staff, provider, database),
+    ).rejects.toMatchObject({ code: 'SHOWTIME_NOT_FOUND', status: 404 });
+
+    const { database: skippedDatabase, databaseMock } =
+      fakeShowtimeDatabase(null);
+    await expect(
+      resolveStaffShowtime('not-a-uuid', staff, provider, skippedDatabase),
+    ).rejects.toMatchObject({ code: 'SHOWTIME_NOT_FOUND', status: 404 });
+    expect(databaseMock).not.toHaveBeenCalled();
+  });
+
+  it('recovers from upstream cinemas outage through the Core DB fallback', async () => {
+    const showtimeId = '44444444-4444-4444-8444-444444444444';
+    const { database } = fakeShowtimeDatabase({
+      showtimeId,
+      cinemaId: 'cinema-1',
+    });
+    const provider: SeatLayoutProvider = {
+      getShowtimeLayout: vi.fn(async () => {
+        throw new BookingsError(
+          503,
+          'UPSTREAM_CINEMAS_UNAVAILABLE',
+          'Cinemas service unavailable',
+        );
+      }),
+    };
+    await expect(
+      resolveStaffShowtime(
+        showtimeId,
+        staffCinemaScopeFixture(['cinema-1']),
+        provider,
+        database,
+      ),
+    ).resolves.toEqual({ showtimeId, cinemaId: 'cinema-1' });
   });
 });

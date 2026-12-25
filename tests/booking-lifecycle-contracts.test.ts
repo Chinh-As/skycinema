@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { renderNotificationEmail } from '../services/notification/src/modules/emails/templates';
 import {
+  REFUND_REASONS,
   audienceTicketSchema,
   bookingTicketPayloadSchema,
   confirmCheckInRequestSchema,
+  paymentCallbackEventResponseSchema,
   refundCallbackPayloadSchema,
   ticketAdmissionSchema,
   ticketValidationReasonSchema,
@@ -160,6 +162,58 @@ describe('booking lifecycle contracts', () => {
     },
   );
 
+  it.each(REFUND_REASONS)('accepts refund callback reason %s', (reason) => {
+    expect(
+      refundCallbackPayloadSchema.parse({ ...callback, reason }).reason,
+    ).toBe(reason);
+  });
+
+  it('accepts both payment and refund ACK payloads in payment callback event responses', () => {
+    const baseEvent = {
+      id: '00000000-0000-4000-8000-000000000010',
+      paymentTransactionId: '00000000-0000-4000-8000-000000000001',
+      deliveryStatus: 'delivered' as const,
+      attemptCount: 1,
+      maxAttempts: 5,
+      refundRequired: false,
+      lastErrorCode: null,
+      nextAttemptAtIso: null,
+      deliveredAtIso: '2026-12-22T00:00:00Z',
+      attempts: [
+        { attemptNo: 1, status: 'delivered', httpStatus: 200, errorCode: null },
+      ],
+    };
+    const paymentAck = {
+      data: {
+        accepted: true,
+        alreadyProcessed: false,
+        bookingRef: 'SKY-BOOKING',
+        bookingStatus: 'confirmed' as const,
+        outcome: 'confirmed' as const,
+        refundRequired: false,
+      },
+    };
+    const refundAck = {
+      data: {
+        accepted: true as const,
+        alreadyProcessed: false,
+        bookingRef: 'SKY-BOOKING',
+        refundId: '00000000-0000-4000-8000-000000000002',
+        refundStatus: 'refunded' as const,
+      },
+    };
+    expect(
+      paymentCallbackEventResponseSchema.parse({
+        data: { ...baseEvent, ack: paymentAck },
+      }).data.ack,
+    ).toEqual(paymentAck);
+    expect(
+      paymentCallbackEventResponseSchema.parse({
+        data: { ...baseEvent, ack: refundAck },
+      }).data.ack,
+    ).toEqual(refundAck);
+  });
+
   it('rejects incomplete, forged or nonterminal refund callbacks', () => {
     for (const change of [
       { refundId: undefined },
@@ -168,7 +222,7 @@ describe('booking lifecycle contracts', () => {
       { amountVnd: 1.5 },
       { status: 'pending' },
       { eventType: 'payment.completed' },
-      { reason: 'amount_mismatch' },
+      { reason: 'unknown_reason' },
       { extra: true },
     ]) {
       expect(

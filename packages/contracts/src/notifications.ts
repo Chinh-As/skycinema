@@ -16,16 +16,25 @@ export type NotificationTemplateKey = z.infer<
 const isoSchema = z.string().datetime({ offset: true });
 const vndSchema = z.number().int().nonnegative();
 const referenceIdSchema = z.string().trim().min(1).max(64);
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .max(2048)
+  .refine(
+    (url) => /^https?:\/\//i.test(url),
+    'Liên kết phải dùng giao thức http hoặc https',
+  );
 
 export const verifyEmailPayloadSchema = z.strictObject({
   fullName: z.string().trim().min(1).max(120),
-  verificationUrl: z.string().url(),
+  verificationUrl: httpUrlSchema,
   expiresAtIso: isoSchema,
 });
 
 export const resetPasswordPayloadSchema = z.strictObject({
   fullName: z.string().trim().min(1).max(120),
-  resetUrl: z.string().url(),
+  resetUrl: httpUrlSchema,
   expiresAtIso: isoSchema,
 });
 

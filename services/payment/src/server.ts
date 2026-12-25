@@ -36,7 +36,13 @@ const worker =
       )
     : null;
 
-const { app, setDraining } = createAppWithLifecycle();
+const { app, setDraining, closeRateLimitStore } = createAppWithLifecycle({
+  onRedisError: (err) =>
+    logger.error(
+      { err, code: 'REDIS_RATE_LIMIT_ERROR' },
+      'Redis rate-limit store error',
+    ),
+});
 
 startGracefulServer({
   app,
@@ -48,6 +54,7 @@ startGracefulServer({
   onShutdown: async () => {
     const telemetry = await telemetryPromise;
     await worker?.stop();
+    await closeRateLimitStore();
     await telemetry.shutdown();
     await db.destroy();
   },

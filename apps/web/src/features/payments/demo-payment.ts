@@ -1,7 +1,12 @@
 import { z } from 'zod';
 
-export const IS_PREVIEW_ENABLED =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_PREVIEW === 'true';
+export function isPaymentPreviewEnabled(
+  env: { DEV?: boolean; VITE_ENABLE_PREVIEW?: string } = import.meta.env,
+): boolean {
+  return Boolean(env.DEV) || env.VITE_ENABLE_PREVIEW === 'true';
+}
+
+export const IS_PREVIEW_ENABLED = isPaymentPreviewEnabled();
 
 export async function loadDemoPaymentPreview() {
   if (!IS_PREVIEW_ENABLED) return null;

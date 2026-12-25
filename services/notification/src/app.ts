@@ -1,7 +1,8 @@
 import {
   createBaseApp,
-  createRedisRateLimitStore,
+  createManagedRedisRateLimit,
 } from '@skycinema/service-kit';
+import type { Knex } from 'knex';
 import { env } from './config';
 import { db } from './db';
 import { openapi } from './openapi';
@@ -17,7 +18,32 @@ import {
   createNotificationMailer,
 } from './modules/emails/service';
 
-export function createAppWithLifecycle() {
+export async function collectNotificationJobQueueDepth(database: Knex) {
+  const row = await database('notification_jobs')
+    .where('dispatch_mode', 'async')
+    .whereIn('status', ['pending', 'retry_wait'])
+    .count<{ count: string }[]>('* as count')
+    .first();
+  return [
+    {
+      name: 'notification_job_queue_depth',
+      value: Number(row?.count ?? 0),
+    },
+  ];
+}
+
+export function createAppWithLifecycle(
+  options: {
+    onRedisError?: (err: unknown) => void;
+    enableRedisRateLimit?: boolean;
+  } = {},
+) {
+  const redisRateLimit =
+    (options.enableRedisRateLimit ?? true) && env.REDIS_URL
+      ? createManagedRedisRateLimit(env.REDIS_URL, {
+          onError: options.onRedisError,
+        })
+      : null;
   const base = createBaseApp({
     service: 'notification',
     database: db,
@@ -26,8 +52,8 @@ export function createAppWithLifecycle() {
     trustProxyHops: env.TRUST_PROXY_HOPS,
     rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
     rateLimitMax: env.RATE_LIMIT_MAX,
-    ...(env.REDIS_URL
-      ? { rateLimitStore: createRedisRateLimitStore(env.REDIS_URL) }
+    ...(redisRateLimit
+      ? { rateLimitStore: redisRateLimit.createStore('rl:notification:api:') }
       : {}),
     metricsToken: env.METRICS_TOKEN || undefined,
     enableApiDocs: env.ENABLE_API_DOCS,
@@ -37,23 +63,14 @@ export function createAppWithLifecycle() {
       'req.headers.cookie',
       'req.headers["x-api-key"]',
       'req.headers["x-service-secret"]',
+      'req.headers["x-service-token"]',
+      'req.headers["x-metrics-token"]',
       'res.headers["set-cookie"]',
     ],
   });
   const { app, metrics } = base;
 
-  metrics.registerGaugeCollector(async () => {
-    const row = await db('notification_jobs')
-      .whereIn('status', ['pending', 'retry_scheduled'])
-      .count<{ count: string }[]>('* as count')
-      .first();
-    return [
-      {
-        name: 'notification_job_queue_depth',
-        value: Number(row?.count ?? 0),
-      },
-    ];
-  });
+  metrics.registerGaugeCollector(() => collectNotificationJobQueueDepth(db));
 
   if (env.DEMO_EMAIL_ENABLED === 'true')
     app.use(
@@ -72,26 +89,27 @@ export function createAppWithLifecycle() {
         }),
       }),
     );
-  if (
-    env.NOTIFICATION_SERVICE_SECRET.length >= 32 &&
-    /^[a-f0-9]{64}$/i.test(env.DEMO_PAYLOAD_KEY)
-  ) {
-    app.use(
-      '/api/v1/notifications/emails',
-      createNotificationEmailsRouter({
-        serviceSecret: env.NOTIFICATION_SERVICE_SECRET,
-        service: createNotificationEmailService({
-          database: db,
-          encryptionKey: env.DEMO_PAYLOAD_KEY,
-          mailer: createNotificationMailer({
-            host: env.SMTP_HOST,
-            port: env.SMTP_PORT,
-            from: env.SMTP_FROM,
-          }),
-        }),
-      }),
-    );
-  }
+  const notificationPayloadKey =
+    env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY;
+  app.use(
+    '/api/v1/notifications/emails',
+    createNotificationEmailsRouter({
+      serviceSecret: env.NOTIFICATION_SERVICE_SECRET,
+      service:
+        env.NOTIFICATION_SERVICE_SECRET.length >= 32 &&
+        /^[a-f0-9]{64}$/i.test(notificationPayloadKey)
+          ? createNotificationEmailService({
+              database: db,
+              encryptionKey: notificationPayloadKey,
+              mailer: createNotificationMailer({
+                host: env.SMTP_HOST,
+                port: env.SMTP_PORT,
+                from: env.SMTP_FROM,
+              }),
+            })
+          : null,
+    }),
+  );
   app.use(
     '/api/v1/internal/auth-emails',
     createAuthEmailRouter({
@@ -115,9 +133,18 @@ export function createAppWithLifecycle() {
     }),
   );
   base.finish();
-  return base;
+  return {
+    ...base,
+    closeRateLimitStore: () => redisRateLimit?.close() ?? Promise.resolve(),
+  };
 }
 
-export function createApp() {
-  return createAppWithLifecycle().app;
+export function createApp(
+  options: {
+    onRedisError?: (err: unknown) => void;
+    enableRedisRateLimit?: boolean;
+  } = {},
+) {
+  return createAppWithLifecycle({ enableRedisRateLimit: false, ...options })
+    .app;
 }

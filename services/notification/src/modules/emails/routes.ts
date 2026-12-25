@@ -11,12 +11,12 @@ import {
 
 export function createNotificationEmailsRouter(options: {
   serviceSecret: string;
-  service: NotificationEmailService;
+  service: NotificationEmailService | null;
 }) {
   const router = Router();
 
   router.use((req, res, next) => {
-    if (options.serviceSecret.length < 32) {
+    if (options.serviceSecret.length < 32 || !options.service) {
       res.status(503).json({
         error: {
           code: 'NOTIFICATION_NOT_CONFIGURED',
@@ -68,7 +68,7 @@ export function createNotificationEmailsRouter(options: {
     }
 
     try {
-      const result = await options.service.enqueue({
+      const result = await options.service!.enqueue({
         callerService: req.get('X-Caller-Service')?.trim() || 'core',
         idempotencyKey: headers.data['idempotency-key'],
         request: body.data,

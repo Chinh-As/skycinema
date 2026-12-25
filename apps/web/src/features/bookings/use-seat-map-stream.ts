@@ -22,6 +22,7 @@ export function useSeatMapStream(
       websocketBase.protocol === 'https:' ? 'wss:' : 'ws:';
     let stopped = false;
     let attempt = 0;
+    let hasConnectedOnce = false;
     let socket: WebSocket | null = null;
 
     const invalidateSeatMap = () => {
@@ -37,9 +38,13 @@ export function useSeatMapStream(
       );
       socket.addEventListener('open', () => {
         if (stopped) return;
+        const isReconnect = hasConnectedOnce || attempt > 0;
+        hasConnectedOnce = true;
         attempt = 0;
         setIsConnected(true);
-        invalidateSeatMap();
+        if (isReconnect) {
+          invalidateSeatMap();
+        }
       });
       socket.addEventListener('message', (event) => {
         if (stopped) return;
@@ -68,8 +73,10 @@ export function useSeatMapStream(
     connect();
     return () => {
       stopped = true;
-      if (reconnectTimer.current !== null)
+      if (reconnectTimer.current !== null) {
         window.clearTimeout(reconnectTimer.current);
+        reconnectTimer.current = null;
+      }
       socket?.close();
       setIsConnected(false);
     };

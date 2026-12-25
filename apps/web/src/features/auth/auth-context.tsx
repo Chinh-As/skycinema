@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import type { AuthSessionResponse, AuthUser } from '@skycinema/contracts';
 import {
   ApiError,
@@ -71,16 +72,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSessionState] = useState<AuthSession | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const sessionRef = useRef<AuthSession | null>(null);
+  const authGenerationRef = useRef(0);
+  const queryClient = useContext(QueryClientContext);
 
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
 
-  const setSession = useCallback((data: AuthSessionResponse['data']) => {
-    const next = { user: data.user, accessToken: data.accessToken };
-    sessionRef.current = next;
-    setSessionState(next);
-  }, []);
+  const setSession = useCallback(
+    (data: AuthSessionResponse['data']) => {
+      authGenerationRef.current += 1;
+      const previousUserId = sessionRef.current?.user.id ?? null;
+      const next = { user: data.user, accessToken: data.accessToken };
+      sessionRef.current = next;
+      setSessionState(next);
+      if (previousUserId !== data.user.id) {
+        queryClient?.clear();
+      }
+    },
+    [queryClient],
+  );
 
   const updateUser = useCallback((user: AuthUser) => {
     setSessionState((current) => {
@@ -94,7 +105,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshAccessToken = useCallback(async (): Promise<string | null> => {
+    const gen = authGenerationRef.current;
     const nextData = await runSingleRefresh();
+    if (gen !== authGenerationRef.current) {
+      return sessionRef.current?.accessToken ?? null;
+    }
     if (!nextData) {
       sessionRef.current = null;
       setSessionState(null);
@@ -117,11 +132,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const gen = authGenerationRef.current;
     void runSingleRefresh().then((data) => {
       if (!active) {
         return;
       }
-      if (data) {
+      if (gen === authGenerationRef.current && data) {
         const next = { user: data.user, accessToken: data.accessToken };
         sessionRef.current = next;
         setSessionState(next);
@@ -147,25 +163,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      try {
-        return await apiRequest(path, { ...options, accessToken: token });
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) {
-          const refreshedToken = await refreshAccessToken();
-          if (refreshedToken) {
-            return apiRequest(path, {
-              ...options,
-              accessToken: refreshedToken,
-            });
-          }
-        }
-        throw error;
-      }
+      return apiRequest(path, { ...options, accessToken: token });
     },
     [refreshAccessToken],
   );
 
   const logout = useCallback(async () => {
+    authGenerationRef.current += 1;
     try {
       await logoutSession();
     } catch {
@@ -173,8 +177,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       sessionRef.current = null;
       setSessionState(null);
+      queryClient?.clear();
     }
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

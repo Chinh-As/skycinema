@@ -1,5 +1,5 @@
-import { Router, type Request } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { Router, type Request, type RequestHandler } from 'express';
+import { rateLimit, type Store } from 'express-rate-limit';
 import { z } from 'zod';
 import {
   adminBookingRefundRequestSchema,
@@ -10,6 +10,7 @@ import {
   lookupBookingRequestSchema,
   confirmCheckInRequestSchema,
   staffBookingListQuerySchema,
+  userBookingListQuerySchema,
 } from '@skycinema/contracts';
 import { optionalAuth, requireAuth, requireRole } from '../auth/middleware';
 import { BookingsError } from './bookings.errors';
@@ -39,6 +40,9 @@ const paymentTxParamsSchema = z.object({
 
 export interface BookingsRouterOptions {
   lookupRateLimitMax?: number;
+  lookupRateLimitStore?: Store;
+  requireLiveStaffAccess?: RequestHandler;
+  optionalLiveAccess?: RequestHandler;
 }
 
 export function createBookingsRouter(
@@ -46,11 +50,19 @@ export function createBookingsRouter(
   options?: BookingsRouterOptions,
 ): Router {
   const router = Router();
+  const requireLiveAccess: RequestHandler =
+    options?.requireLiveStaffAccess ?? ((_req, _res, next) => next());
+  const optionalLiveAccess: RequestHandler =
+    options?.optionalLiveAccess ?? ((_req, _res, next) => next());
   const lookupLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: options?.lookupRateLimitMax ?? 15,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
+    passOnStoreError: true,
+    ...(options?.lookupRateLimitStore
+      ? { store: options.lookupRateLimitStore }
+      : {}),
     handler: (req, res) => {
       res.status(429).json({
         error: {
@@ -66,6 +78,7 @@ export function createBookingsRouter(
   router.get(
     '/showtimes/:showtimeId/seats',
     optionalAuth,
+    optionalLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -93,6 +106,7 @@ export function createBookingsRouter(
   router.post(
     '/showtimes/:showtimeId/holds',
     optionalAuth,
+    optionalLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -137,47 +151,60 @@ export function createBookingsRouter(
     },
   );
 
-  router.get('/holds/:holdId', optionalAuth, async (req, res, next) => {
-    try {
-      const params = holdIdParamsSchema.safeParse(req.params);
-      if (!params.success) {
-        throw new BookingsError(
-          400,
-          'VALIDATION_ERROR',
-          params.error.issues[0]?.message ?? 'Mã phiên giữ ghế không hợp lệ.',
-          params.error.flatten(),
+  router.get(
+    '/holds/:holdId',
+    optionalAuth,
+    optionalLiveAccess,
+    async (req, res, next) => {
+      try {
+        const params = holdIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            params.error.issues[0]?.message ?? 'Mã phiên giữ ghế không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
+
+        const context = resolveBookingRequestContext(req, res, {
+          issueIfMissing: false,
+        });
+        const data = await service.getSeatHoldDetail(
+          params.data.holdId,
+          context,
         );
+        res.json({ data });
+      } catch (err) {
+        next(err);
       }
+    },
+  );
 
-      const context = resolveBookingRequestContext(req, res, {
-        issueIfMissing: false,
-      });
-      const data = await service.getSeatHoldDetail(params.data.holdId, context);
-      res.json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+  router.delete(
+    '/holds/:holdId',
+    optionalAuth,
+    optionalLiveAccess,
+    async (req, res, next) => {
+      try {
+        const params = holdIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            params.error.issues[0]?.message ?? 'Mã phiên giữ ghế không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
 
-  router.delete('/holds/:holdId', optionalAuth, async (req, res, next) => {
-    try {
-      const params = holdIdParamsSchema.safeParse(req.params);
-      if (!params.success) {
-        throw new BookingsError(
-          400,
-          'VALIDATION_ERROR',
-          params.error.issues[0]?.message ?? 'Mã phiên giữ ghế không hợp lệ.',
-          params.error.flatten(),
-        );
+        const actor = resolveBookingActor(req, res, { issueIfMissing: false });
+        const data = await service.releaseHold(params.data.holdId, actor);
+        res.json({ data });
+      } catch (err) {
+        next(err);
       }
-
-      const actor = resolveBookingActor(req, res, { issueIfMissing: false });
-      const data = await service.releaseHold(params.data.holdId, actor);
-      res.json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+    },
+  );
 
   router.get('/bookings/combos', async (req, res, next) => {
     try {
@@ -197,27 +224,59 @@ export function createBookingsRouter(
     }
   });
 
-  router.post('/bookings', optionalAuth, async (req, res, next) => {
-    try {
-      const body = createBookingRequestSchema.safeParse(req.body);
-      if (!body.success) {
-        throw new BookingsError(
-          400,
-          'VALIDATION_ERROR',
-          body.error.issues[0]?.message ?? 'Dữ liệu đặt chỗ không hợp lệ.',
-          body.error.flatten(),
-        );
-      }
+  router.get(
+    '/bookings',
+    requireAuth,
+    requireLiveAccess,
+    async (req, res, next) => {
+      try {
+        const query = userBookingListQuerySchema.safeParse(req.query);
+        if (!query.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Tham số phân trang hoặc phân loại danh sách vé không hợp lệ.',
+            query.error.flatten(),
+          );
+        }
 
-      const context = resolveBookingRequestContext(req, res, {
-        issueIfMissing: false,
-      });
-      const data = await service.createBooking(body.data, context);
-      res.status(201).json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+        const data = await service.listUserBookings(
+          req.auth!.userId,
+          query.data,
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/bookings',
+    optionalAuth,
+    optionalLiveAccess,
+    async (req, res, next) => {
+      try {
+        const body = createBookingRequestSchema.safeParse(req.body);
+        if (!body.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            body.error.issues[0]?.message ?? 'Dữ liệu đặt chỗ không hợp lệ.',
+            body.error.flatten(),
+          );
+        }
+
+        const context = resolveBookingRequestContext(req, res, {
+          issueIfMissing: false,
+        });
+        const data = await service.createBooking(body.data, context);
+        res.status(201).json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   router.post('/bookings/lookup', lookupLimiter, async (req, res, next) => {
     try {
@@ -242,34 +301,40 @@ export function createBookingsRouter(
     }
   });
 
-  router.get('/bookings/:bookingId', optionalAuth, async (req, res, next) => {
-    try {
-      const params = bookingIdParamsSchema.safeParse(req.params);
-      if (!params.success) {
-        throw new BookingsError(
-          400,
-          'VALIDATION_ERROR',
-          params.error.issues[0]?.message ?? 'Mã đặt chỗ không hợp lệ.',
-          params.error.flatten(),
-        );
-      }
+  router.get(
+    '/bookings/:bookingId',
+    optionalAuth,
+    optionalLiveAccess,
+    async (req, res, next) => {
+      try {
+        const params = bookingIdParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            params.error.issues[0]?.message ?? 'Mã đặt chỗ không hợp lệ.',
+            params.error.flatten(),
+          );
+        }
 
-      const context = resolveBookingRequestContext(req, res, {
-        issueIfMissing: false,
-      });
-      const data = await service.getBookingDetail(
-        params.data.bookingId,
-        context,
-      );
-      res.json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+        const context = resolveBookingRequestContext(req, res, {
+          issueIfMissing: false,
+        });
+        const data = await service.getBookingDetail(
+          params.data.bookingId,
+          context,
+        );
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   router.post(
     '/bookings/:bookingId/payments',
     optionalAuth,
+    optionalLiveAccess,
     async (req, res, next) => {
       try {
         const params = bookingIdParamsSchema.safeParse(req.params);
@@ -299,6 +364,7 @@ export function createBookingsRouter(
   router.get(
     '/bookings/:bookingId/payments/:paymentTransactionId',
     optionalAuth,
+    optionalLiveAccess,
     async (req, res, next) => {
       try {
         const params = paymentTxParamsSchema.safeParse(req.params);
@@ -329,6 +395,7 @@ export function createBookingsRouter(
   router.post(
     '/bookings/:bookingId/payments/:paymentTransactionId/simulate',
     optionalAuth,
+    optionalLiveAccess,
     async (req, res, next) => {
       try {
         const params = paymentTxParamsSchema.safeParse(req.params);
@@ -355,6 +422,7 @@ export function createBookingsRouter(
   router.post(
     '/bookings/:bookingId/cancel',
     optionalAuth,
+    optionalLiveAccess,
     async (req, res, next) => {
       try {
         const params = bookingIdParamsSchema.safeParse(req.params);
@@ -380,6 +448,7 @@ export function createBookingsRouter(
   router.post(
     '/admin/bookings/:bookingId/cancel',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         if (!req.auth || !['admin', 'manager'].includes(req.auth.role)) {
@@ -412,6 +481,7 @@ export function createBookingsRouter(
   router.post(
     '/bookings/:bookingId/refund-retry',
     optionalAuth,
+    optionalLiveAccess,
     async (req, res, next) => {
       try {
         const params = bookingIdParamsSchema.safeParse(req.params);
@@ -437,6 +507,7 @@ export function createBookingsRouter(
   router.post(
     '/admin/bookings/:bookingId/refund-retry',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         if (!req.auth || !['admin', 'manager'].includes(req.auth.role)) {
@@ -497,36 +568,50 @@ export function createBookingsRouter(
     }
   });
 
-  router.get('/staff/bookings', requireAuth, async (req, res, next) => {
-    try {
-      const query = staffBookingListQuerySchema.safeParse(req.query);
-      if (!query.success) {
-        throw new BookingsError(
-          400,
-          'VALIDATION_ERROR',
-          'Bộ lọc danh sách đặt chỗ không hợp lệ.',
-          query.error.flatten(),
+  router.get(
+    '/staff/bookings',
+    requireAuth,
+    requireLiveAccess,
+    async (req, res, next) => {
+      try {
+        const query = staffBookingListQuerySchema.safeParse(req.query);
+        if (!query.success) {
+          throw new BookingsError(
+            400,
+            'VALIDATION_ERROR',
+            'Bộ lọc danh sách đặt chỗ không hợp lệ.',
+            query.error.flatten(),
+          );
+        }
+        const data = await service.getStaffBookings(
+          query.data,
+          req.auth ?? null,
         );
+        res.json({ data });
+      } catch (err) {
+        next(err);
       }
-      const data = await service.getStaffBookings(query.data, req.auth ?? null);
-      res.json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+    },
+  );
 
-  router.get('/staff/showtimes', requireAuth, async (req, res, next) => {
-    try {
-      const data = await service.getStaffShowtimes(req.auth ?? null);
-      res.json({ data });
-    } catch (err) {
-      next(err);
-    }
-  });
+  router.get(
+    '/staff/showtimes',
+    requireAuth,
+    requireLiveAccess,
+    async (req, res, next) => {
+      try {
+        const data = await service.getStaffShowtimes(req.auth ?? null);
+        res.json({ data });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   router.get(
     '/staff/showtimes/:showtimeId/audience',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -552,6 +637,7 @@ export function createBookingsRouter(
   router.post(
     '/staff/showtimes/:showtimeId/tickets/validate',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -578,6 +664,7 @@ export function createBookingsRouter(
   router.post(
     '/staff/showtimes/:showtimeId/check-ins',
     requireAuth,
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = showtimeIdParamsSchema.safeParse(req.params);
@@ -605,6 +692,7 @@ export function createBookingsRouter(
     '/admin/bookings/:bookingId/refund',
     requireAuth,
     requireRole('admin', 'manager'),
+    requireLiveAccess,
     async (req, res, next) => {
       try {
         const params = bookingIdParamsSchema.safeParse(req.params);

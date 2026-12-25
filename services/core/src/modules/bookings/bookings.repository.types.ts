@@ -168,6 +168,30 @@ export interface ConfirmedCheckInRecord {
   checkedInAtIso: string;
 }
 
+export interface UserBookingSummaryRecord {
+  id: string;
+  bookingCode: string;
+  showtimeId: string;
+  showtimeSnapshot: BookingShowtimeSnapshot | null;
+  status: BookingStatusDto;
+  totalVnd: number;
+  holdExpiresAt: Date;
+  createdAt: Date;
+  refundStatus: 'none' | 'required' | 'pending' | 'failed' | 'refunded';
+  refundAmountVnd: number;
+  seats: Array<{
+    seatCode: string;
+    seatType: 'standard' | 'vip' | 'couple';
+    seatCount: 1 | 2;
+    unitPriceVnd: number;
+  }>;
+}
+
+export interface UserBookingsListResult {
+  bookings: UserBookingSummaryRecord[];
+  serverNow: Date;
+}
+
 export interface BookingsRepository {
   getActiveOccupanciesForShowtime(
     showtimeId: string,
@@ -197,6 +221,11 @@ export interface BookingsRepository {
     email: string,
   ): Promise<BookingDetailRecord | null>;
 
+  listBookingsByUserId(
+    userId: string,
+    options?: { limit?: number },
+  ): Promise<UserBookingsListResult>;
+
   findHistoricalShowtimeSnapshot?(
     showtimeId: string,
   ): Promise<BookingShowtimeSnapshot | null>;
@@ -213,6 +242,12 @@ export interface BookingsRepository {
   handlePaymentCallbackAtomic(
     payload: PaymentCallbackPayload,
   ): Promise<PaymentCallbackAck['data']>;
+
+  updateBookingRefundProjection(input: {
+    bookingId: string;
+    refundId: string | null;
+    refundStatus: 'pending' | 'failed' | 'refunded';
+  }): Promise<void>;
 }
 
 const BOOKING_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';

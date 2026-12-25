@@ -8,6 +8,9 @@ import type { AudienceTicketRecord } from './bookings.repository.types';
 import { BookingsError } from './bookings.errors';
 import { maskFullName } from './pii-masking';
 
+const DEFAULT_STAFF_SHOWTIMES_LIMIT = 200;
+const MAX_STAFF_SHOWTIMES_LIMIT = 500;
+
 export async function listStaffBookings(
   database: Knex,
   auth: AuthenticatedUser,
@@ -45,7 +48,8 @@ export async function listStaffBookings(
       'c.name as cinemaName',
       'r.name as roomName',
     )
-    .orderBy('b.created_at', 'desc');
+    .orderBy('b.created_at', 'desc')
+    .limit(200);
   if (auth.role !== 'admin') {
     bookingQuery.whereIn('c.id', auth.cinemaIds);
   }
@@ -164,6 +168,7 @@ export async function listStaffBookings(
 export async function listStaffShowtimes(
   database: Knex,
   auth: AuthenticatedUser | null,
+  limit = DEFAULT_STAFF_SHOWTIMES_LIMIT,
 ) {
   if (!auth || !['admin', 'manager', 'staff'].includes(auth.role)) {
     throw new BookingsError(
@@ -172,6 +177,10 @@ export async function listStaffShowtimes(
       'Bạn không có quyền xem suất chiếu dành cho nhân viên.',
     );
   }
+  const safeLimit = Math.max(
+    1,
+    Math.min(MAX_STAFF_SHOWTIMES_LIMIT, Math.trunc(limit)),
+  );
   const query = database('showtimes as s')
     .join('rooms as r', 'r.id', 's.room_id')
     .join('cinemas as c', 'c.id', 'r.cinema_id')
@@ -185,7 +194,8 @@ export async function listStaffShowtimes(
       'm.title as movieTitle',
       's.starts_at as startsAt',
     )
-    .orderBy('s.starts_at', 'desc');
+    .orderBy('s.starts_at', 'desc')
+    .limit(safeLimit);
   if (auth.role !== 'admin') {
     if (auth.cinemaIds.length === 0) return [];
     query.whereIn('c.id', auth.cinemaIds);
@@ -201,6 +211,31 @@ export async function listStaffShowtimes(
   }));
 }
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function findStaffShowtimeScope(
+  database: Knex,
+  showtimeId: string,
+): Promise<{ showtimeId: string; cinemaId: string } | null> {
+  if (!UUID_REGEX.test(showtimeId)) {
+    return null;
+  }
+  const row = await database('showtimes as s')
+    .join('rooms as r', 'r.id', 's.room_id')
+    .where('s.id', showtimeId)
+    .whereIn('s.status', ['on_sale', 'started', 'completed'])
+    .first<{ showtimeId: string; cinemaId: string }>(
+      's.id as showtimeId',
+      'r.cinema_id as cinemaId',
+    );
+  if (!row) return null;
+  return {
+    showtimeId: String(row.showtimeId),
+    cinemaId: String(row.cinemaId),
+  };
+}
+
 export async function listAudienceTickets(
   database: Knex,
   showtimeId: string,
@@ -210,6 +245,8 @@ export async function listAudienceTickets(
     .join('booking_seats as bs', 'bs.id', 't.booking_seat_id')
     .leftJoin('check_ins as ci', 'ci.ticket_id', 't.id')
     .where('b.showtime_id', showtimeId)
+    .whereNot('t.status', 'voided')
+    .andWhere('b.status', 'confirmed')
     .select(
       't.ticket_code as ticketCode',
       'b.booking_code as bookingCode',
@@ -246,6 +283,7 @@ export async function getTicketForValidation(
     .whereRaw('UPPER(t.ticket_code) = UPPER(?)', [ticketCode])
     .first(
       't.id as ticketId',
+      't.ticket_code as ticketCode',
       't.status as ticketStatus',
       'b.id as bookingId',
       'b.booking_code as bookingCode',
@@ -259,7 +297,7 @@ export async function getTicketForValidation(
   if (!row) return null;
   return {
     ticketId: String(row.ticketId),
-    ticketCode,
+    ticketCode: String(row.ticketCode),
     ticketStatus: String(row.ticketStatus),
     bookingId: String(row.bookingId),
     bookingCode: String(row.bookingCode),

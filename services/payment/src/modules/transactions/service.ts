@@ -259,6 +259,14 @@ export function createPaymentService(options: {
       }
 
       const gatewayResult = await options.database.transaction(async (trx) => {
+        // Match transaction 1's lock order (payment_transactions -> payment_refunds)
+        // so the FK FOR KEY SHARE check on payment_webhook_events cannot deadlock
+        // with a concurrent retry locking payment_transactions FOR UPDATE.
+        await trx('payment_transactions')
+          .where({ id: payment.id })
+          .select('id')
+          .forKeyShare()
+          .first();
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [
           `refund:${stableRefund.id}`,
         ]);
@@ -286,6 +294,12 @@ export function createPaymentService(options: {
             reason: stableRefund.reason,
           });
         } catch {
+          await trx('payment_refunds').where({ id: stableRefund.id }).update({
+            status: 'pending',
+            failure_code: null,
+            completed_at: null,
+            updated_at: now(),
+          });
           return {
             status: 'pending' as const,
             failureCode: null,
@@ -314,35 +328,24 @@ export function createPaymentService(options: {
           reason: stableRefund.reason,
           confirmedAtIso: completedAt.toISOString(),
         };
-        await trx('payment_webhook_events')
-          .insert({
-            id: webhookEventId,
-            payment_id: payment.id,
-            refund_id: stableRefund.id,
-            event_type: 'payment.refunded',
-            payload: webhookPayload,
-            raw_body: JSON.stringify(webhookPayload),
-            delivery_status: 'pending',
-            attempt_count: 0,
-            max_attempts: maxWebhookAttempts,
-            next_attempt_at: completedAt,
-            request_id:
-              params.requestId && /^[0-9a-f-]{36}$/i.test(params.requestId)
-                ? params.requestId
-                : randomUUID(),
-            created_at: completedAt,
-            updated_at: completedAt,
-          })
-          .onConflict(['payment_id', 'event_type'])
-          .merge({
-            payload: webhookPayload,
-            raw_body: JSON.stringify(webhookPayload),
-            delivery_status: 'pending',
-            attempt_count: 0,
-            next_attempt_at: completedAt,
-            delivered_at: null,
-            updated_at: completedAt,
-          });
+        await trx('payment_webhook_events').insert({
+          id: webhookEventId,
+          payment_id: payment.id,
+          refund_id: stableRefund.id,
+          event_type: 'payment.refunded',
+          payload: webhookPayload,
+          raw_body: JSON.stringify(webhookPayload),
+          delivery_status: 'pending',
+          attempt_count: 0,
+          max_attempts: maxWebhookAttempts,
+          next_attempt_at: completedAt,
+          request_id:
+            params.requestId && /^[0-9a-f-]{36}$/i.test(params.requestId)
+              ? params.requestId
+              : randomUUID(),
+          created_at: completedAt,
+          updated_at: completedAt,
+        });
         return {
           status: result.status,
           failureCode: result.failureCode ?? null,

@@ -43,3 +43,24 @@ it('waits for Core even when Payment succeeded and the URL claims success', asyn
   ).toBeTruthy();
   expect(screen.queryByText('Đặt vé thành công')).toBeNull();
 });
+it('renders live payment for a live booking ref even when preview mode is disabled', async () => {
+  const client = new QueryClient();
+  render(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(
+        MemoryRouter,
+        {
+          initialEntries: [
+            '/payments/result?bookingRef=SKC-20261220-TEST&status=succeeded',
+          ],
+        },
+        createElement(PaymentPreviewLayout, { previewEnabled: false }),
+      ),
+    ),
+  );
+  expect(
+    await screen.findByText(/SKC-20261220-TEST · Đang xác nhận đặt vé/),
+  ).toBeTruthy();
+});

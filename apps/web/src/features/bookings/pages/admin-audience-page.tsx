@@ -23,9 +23,9 @@ import { useAuth } from '@/features/auth/auth-context';
 import { fetchStaffShowtimes, fetchShowtimeAudience } from '../bookings-api';
 
 export default function AdminAudiencePage() {
-  const { showtimeId = 'demo-showtime-01' } = useParams();
+  const { showtimeId = '' } = useParams();
   const navigate = useNavigate();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
@@ -33,12 +33,14 @@ export default function AdminAudiencePage() {
   >('ALL');
 
   const audienceQuery = useQuery({
-    queryKey: ['admin-showtime-audience', showtimeId],
+    queryKey: ['admin-showtime-audience', user?.id ?? null, showtimeId],
     queryFn: () => fetchShowtimeAudience(showtimeId, { accessToken }),
+    enabled: Boolean(accessToken) && Boolean(showtimeId),
   });
   const showtimeOptionsQuery = useQuery({
-    queryKey: ['staff-showtimes', Boolean(accessToken)],
+    queryKey: ['staff-showtimes', user?.id ?? null],
     queryFn: () => fetchStaffShowtimes({ accessToken }),
+    enabled: Boolean(accessToken),
   });
   const showtimeOptions = showtimeOptionsQuery.data ?? [];
 
@@ -95,29 +97,16 @@ export default function AdminAudiencePage() {
     });
   }, [searchQuery, statusFilter, summary]);
 
-  if (audienceQuery.isPending) {
-    return (
-      <div className="grid gap-6">
-        <title>Khán giả của suất · SkyCinema</title>
-        <AdminPageHeader title="Khán giả của suất" />
-        <SkeletonGroup
-          label="Đang tải danh sách khán giả"
-          className="grid gap-4"
-        >
-          <Skeleton className="h-28 w-full rounded-panel" />
-          <Skeleton className="h-64 w-full rounded-panel" />
-        </SkeletonGroup>
-      </div>
-    );
-  }
-
   const isAudienceNotFound =
     audienceQuery.error !== null &&
     typeof audienceQuery.error === 'object' &&
     'status' in audienceQuery.error &&
     audienceQuery.error.status === 404;
 
-  if (audienceQuery.isError && !isAudienceNotFound) {
+  if (
+    (audienceQuery.isError && !isAudienceNotFound) ||
+    showtimeOptionsQuery.isError
+  ) {
     return (
       <div className="grid gap-6">
         <title>Khán giả của suất · SkyCinema</title>
@@ -131,13 +120,33 @@ export default function AdminAudiencePage() {
             action={
               <Button
                 type="button"
-                onClick={() => void audienceQuery.refetch()}
+                onClick={() => {
+                  if (audienceQuery.isError) void audienceQuery.refetch();
+                  if (showtimeOptionsQuery.isError)
+                    void showtimeOptionsQuery.refetch();
+                }}
               >
                 Thử lại
               </Button>
             }
           />
         </div>
+      </div>
+    );
+  }
+
+  if (audienceQuery.isPending || showtimeOptionsQuery.isPending) {
+    return (
+      <div className="grid gap-6">
+        <title>Khán giả của suất · SkyCinema</title>
+        <AdminPageHeader title="Khán giả của suất" />
+        <SkeletonGroup
+          label="Đang tải danh sách khán giả"
+          className="grid gap-4"
+        >
+          <Skeleton className="h-28 w-full rounded-panel" />
+          <Skeleton className="h-64 w-full rounded-panel" />
+        </SkeletonGroup>
       </div>
     );
   }
@@ -378,7 +387,7 @@ export default function AdminAudiencePage() {
                     <th scope="col" className="whitespace-nowrap">
                       Mã đơn
                     </th>
-                    <th scope="col">Khách hàng (đã che)</th>
+                    <th scope="col">Khách hàng</th>
                     <th scope="col" className="whitespace-nowrap">
                       Trạng thái check-in
                     </th>
