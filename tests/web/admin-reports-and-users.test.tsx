@@ -81,6 +81,18 @@ vi.mock('recharts', () => ({
 }));
 
 vi.mock('../../apps/web/src/features/reports/hooks', () => ({
+  useReportFilters: () => ({
+    data: {
+      cinemas: summaryData.topCinemas,
+      movies: [
+        {
+          movieId: '00000000-0000-4000-8000-000000000301',
+          title: 'Mùa Hoa Đá',
+        },
+      ],
+    },
+    isError: false,
+  }),
   useReportsSummary: (...args: unknown[]) =>
     reportMocks.useReportsSummary(...args),
 }));
@@ -207,6 +219,45 @@ describe('AdminReportsPage', () => {
     expect(
       screen.getByRole('option', { name: 'SkyCinema Cầu Giấy' }),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the full movie list and passes the chosen ID to the summary and export', () => {
+    const movieId = '00000000-0000-4000-8000-000000000301';
+    reportMocks.useReportsSummary.mockReturnValue({
+      data: {
+        ...summaryData,
+        kpis: {
+          ...summaryData.kpis,
+          occupiedSeats: 3,
+          totalCapacity: 9,
+          occupancyRatePct: 33.3,
+        },
+      },
+      isError: false,
+      isPending: false,
+    });
+    reportMocks.downloadReportsCsv.mockResolvedValue(undefined);
+    render(<AdminReportsPage />);
+    expect(screen.getByText('3 / 9 chỗ')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Cụm rạp'), {
+      target: { value: cinemaA },
+    });
+    fireEvent.change(screen.getByLabelText('Phim'), {
+      target: { value: movieId },
+    });
+    expect(reportMocks.useReportsSummary.mock.calls.at(-1)?.[0]).toMatchObject({
+      movieId,
+      cinemaId: cinemaA,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất CSV' }));
+    expect(reportMocks.downloadReportsCsv).toHaveBeenCalledWith(
+      expect.objectContaining({ movieId, cinemaId: cinemaA }),
+      'admin-token',
+    );
+    fireEvent.change(screen.getByLabelText('Phim'), { target: { value: '' } });
+    expect(
+      reportMocks.useReportsSummary.mock.calls.at(-1)?.[0].movieId,
+    ).toBeUndefined();
   });
 
   it('exports CSV and shows an error alert when exporting fails', async () => {
