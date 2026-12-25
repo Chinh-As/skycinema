@@ -37,6 +37,35 @@ export function SiteFooter() {
           </ul>
         </nav>
       </div>
+      <section
+        aria-labelledby="tmdb-credits"
+        className="page-container pb-6 text-sm text-muted-foreground"
+      >
+        <h2 id="tmdb-credits" className="mb-2 font-semibold text-foreground">
+          Nguồn dữ liệu phim
+        </h2>
+        <a
+          href="https://www.themoviedb.org"
+          className="inline-flex min-h-11 items-center rounded-control"
+          aria-label="TMDB — nguồn thông tin và hình ảnh phim"
+        >
+          <img
+            src="/tmdb-logo.svg"
+            alt="TMDB"
+            width="70"
+            height="50"
+            loading="lazy"
+          />
+        </a>
+        <p>
+          This product uses the TMDB API but is not endorsed or certified by
+          TMDB.
+        </p>
+        <p>
+          Thông tin và hình ảnh một số phim được cung cấp bởi TMDB. Lịch chiếu
+          và giá vé do SkyCinema quản lý.
+        </p>
+      </section>
       <div className="page-container pb-6">
         <p className="text-sm text-muted-foreground">
           © 2026 SkyCinema · Đồ án môn Phát triển ứng dụng web

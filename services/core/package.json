@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "db:migrate": "knex --knexfile knexfile.cjs migrate:latest",
     "db:seed": "knex --knexfile knexfile.cjs seed:run",
-    "db:reset-demo": "node scripts/reset-auth-demo.cjs"
+    "db:reset-demo": "node scripts/reset-auth-demo.cjs",
+    "movies:import-tmdb": "node scripts/import-tmdb.cjs"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^8.0.0",
