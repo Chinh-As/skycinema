@@ -28,7 +28,7 @@ API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, t�
 
 ## Giá mặc định của rạp
 
-Chạy migration `202612240001_cinema_default_prices.cjs` trước khi cập nhật Core. Admin dùng `PUT /api/v1/cinemas/{cinemaId}/default-prices` với `{"standard":75000,"vip":95000,"couple":190000}`. Mỗi giá là số nguyên VND dương, giá đôi tính cả cặp. Admin và Manager được gán rạp có thể GET cùng đường dẫn. Rạp chưa cấu hình trả `{"data":null}`.
+Chạy migration `202612250001_cinema_default_prices.cjs` trước khi cập nhật Core. Admin dùng `PUT /api/v1/cinemas/{cinemaId}/default-prices` với `{"standard":75000,"vip":95000,"couple":190000}`. Mỗi giá là số nguyên VND dương, giá đôi tính cả cặp. Admin và Manager được gán rạp có thể GET cùng đường dẫn. Rạp chưa cấu hình trả `{"data":null}`.
 
 Khi tạo suất, Core sao chép bảng giá theo rạp của phòng trong cùng transaction. Giá mặc định thay đổi chỉ ảnh hưởng suất tạo sau đó. Nếu chưa có bảng giá, Admin đặt giá riêng cho suất nháp trước khi Manager mở bán. Khi sửa suất chỉ đổi phòng trong cùng rạp.
 
