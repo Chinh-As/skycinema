@@ -20,6 +20,9 @@ export const priceSheetSchema = z.strictObject({
   vip: ticketPrice,
   couple: ticketPrice,
 });
+export const defaultPricesResponseSchema = z.object({
+  data: priceSheetSchema.nullable(),
+});
 export const showtimeInputSchema = z.strictObject({
   movieId: id,
   roomId: id,

@@ -289,7 +289,7 @@ export default function AdminCinemasPage() {
 
   return (
     <div className="grid min-w-0 gap-6">
-      <title>{heading} · SkyCinema</title>
+      <title>{heading + ' · SkyCinema'}</title>
       {roomMode && (
         <div className="flex flex-wrap gap-2">
           {roomsBack}

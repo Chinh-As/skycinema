@@ -6,6 +6,7 @@ import type { Knex } from 'knex';
 import { ZodError } from 'zod';
 import {
   cinemaParamsSchema,
+  priceSheetSchema,
   saveRoomSeatsSchema,
   cinemaRoomParamsSchema,
   cinemaShowtimeLayoutParamsSchema,
@@ -169,6 +170,24 @@ export function createCinemasRouter(db: Knex) {
     res.json({
       data: requireFound(await cinemas.updateCinema(cinemaId, input), 'CINEMA'),
     });
+  });
+  router.get('/:cinemaId/default-prices', async (req, res) => {
+    const { cinemaId } = cinemaParamsSchema.parse(req.params);
+    requireFound(await cinemas.getCinema(cinemaId), 'CINEMA');
+    const prices = await db('cinema_default_prices')
+      .where({ cinema_id: cinemaId })
+      .first('standard', 'vip', 'couple');
+    res.json({ data: prices ?? null });
+  });
+  router.put('/:cinemaId/default-prices', async (req, res) => {
+    const { cinemaId } = cinemaParamsSchema.parse(req.params);
+    const prices = priceSheetSchema.parse(req.body);
+    requireFound(await cinemas.getCinema(cinemaId), 'CINEMA');
+    await db('cinema_default_prices')
+      .insert({ cinema_id: cinemaId, ...prices })
+      .onConflict('cinema_id')
+      .merge(prices);
+    res.json({ data: prices });
   });
   router.get('/:cinemaId/rooms', async (req, res) => {
     const { cinemaId } = cinemaParamsSchema.parse(req.params);

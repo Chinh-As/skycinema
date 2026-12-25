@@ -157,15 +157,34 @@ async function roomLayout(
         trx('bookings as b')
           .select('b.id')
           .whereRaw('b.showtime_id = s.id::text')
-          .whereIn('b.status', ['pending_payment', 'confirmed']),
+          .where(function () {
+            this.where('b.status', 'pending_payment').orWhere(function () {
+              this.where('b.status', 'confirmed').whereNot(
+                's.status',
+                'completed',
+              );
+            });
+          }),
       );
     })
     .first('s.id');
+  // A historical admission protects seat identity, but need not freeze availability.
+  const historical =
+    !locked &&
+    (await trx('showtimes as s')
+      .joinRaw('join bookings as b on b.showtime_id = s.id::text')
+      .where({
+        's.room_id': roomId,
+        's.status': 'completed',
+        'b.status': 'confirmed',
+      })
+      .first('s.id'));
   const seats = (await roomSeats(trx, roomId)).map(seatDto);
   return {
     cinemaId,
     roomId,
     locked: !!locked,
+    maintenanceOnly: !!historical,
     version: room.layout_version,
     seats,
     capacity: seats.reduce((sum, seat) => sum + seat.seatCount, 0),
@@ -295,7 +314,11 @@ export function createCinemasRepository(db: Knex) {
           const prior = removed.get(key);
           // Older editors omit isAvailable. Keep the flag at the same physical position.
           const available = seat.isAvailable ?? prior?.isAvailable ?? true;
-          if (prior?.code === seat.code && prior.type === seat.type) {
+          if (
+            prior &&
+            (current.maintenanceOnly || prior.code === seat.code) &&
+            prior.type === seat.type
+          ) {
             removed.delete(key);
             if (available !== prior.isAvailable) {
               const ids = availabilityChanges.get(available) ?? [];
@@ -312,6 +335,11 @@ export function createCinemasRepository(db: Knex) {
               is_available: available,
             });
         }
+        if (current.maintenanceOnly && (removed.size || additions.length))
+          throw new LayoutConflict(
+            'LAYOUT_LOCKED',
+            'Phòng có vé lịch sử. Chỉ được thay đổi trạng thái bảo trì.',
+          );
         // Only replace changed positions. Keep UUIDs for unaffected seats.
         if (removed.size)
           await trx('seats')

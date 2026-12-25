@@ -562,6 +562,49 @@ describe.skipIf(!databaseUrl)('Cinemas scheduling with PostgreSQL', () => {
         .get(publicPath + '?date=2040-02-31')
         .expect(400);
     });
+    it('copies admin defaults into new manager drafts without repricing existing sales', async () => {
+      const api = (
+        method: 'get' | 'put' | 'post' | 'patch',
+        endpoint: string,
+        auth = manager,
+      ) => request(env.app)[method](endpoint).set('Authorization', auth);
+      const url = root + '/' + demoCinemaId + '/default-prices';
+      const elsewhere = await env.createCinema('PRICE-SCOPE');
+      const room = await createRoom(elsewhere.id, 'ROOM');
+      await api('get', root + '/' + elsewhere.id + '/default-prices').expect(
+        404,
+      );
+      await api('get', url).expect(200, { data: null });
+      await api('put', url).send(prices).expect(403);
+      await api('put', url, adminToken)
+        .send({ ...prices, standard: 0 })
+        .expect(400);
+      await api('put', url, adminToken).send(prices).expect(200);
+      await api('get', url).expect(200, { data: prices });
+      const draft = await api('post', path)
+        .send({ ...input, startsAtIso: '2047-05-01T10:00:00Z' })
+        .expect(201);
+      const target = path + '/' + draft.body.data.id;
+      expect(draft.body.data.prices).toEqual(prices);
+      await api('patch', target, adminToken)
+        .send({ roomId: room.id })
+        .expect(400);
+      const changed = { ...prices, standard: 81000 };
+      await api('put', url, adminToken).send(changed).expect(200);
+      const opened = await api('patch', target)
+        .send({ status: 'on_sale' })
+        .expect(200);
+      expect(opened.body.data.prices).toEqual(prices);
+      const second = await api('post', path)
+        .send({ ...input, startsAtIso: '2047-05-02T10:00:00Z' })
+        .expect(201);
+      expect(second.body.data.prices).toEqual(changed);
+      const separate = await api('post', path, adminToken)
+        .send({ ...input, roomId: room.id })
+        .expect(201);
+      expect(separate.body.data.prices).toEqual({});
+    });
+
     it('seeds combos once, prevents duplicates and hides inactive items', async () => {
       const data = {
         cinemaId: demoCinemaId,

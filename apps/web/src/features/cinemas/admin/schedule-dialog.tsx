@@ -243,7 +243,7 @@ export function ScheduleDialog({
                   ' ngày ' +
                   formatDate(endTime) +
                   '.'
-                : 'Suất mới được lưu dưới dạng nháp. Đặt giá vé trước khi mở bán.'}
+                : 'Suất mới sẽ dùng giá mặc định của rạp nếu đã thiết lập.'}
             </p>
           </>
         ) : action.kind === 'prices' ? (

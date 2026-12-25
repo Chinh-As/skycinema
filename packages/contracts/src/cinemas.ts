@@ -140,6 +140,7 @@ export const cinemaRoomSeatsResponseSchema = z.object({
     roomId: id,
     version: z.int().nonnegative(),
     locked: z.boolean(),
+    maintenanceOnly: z.boolean(),
     capacity: z.number().int().nonnegative(),
     sellableCapacity: z.number().int().nonnegative(),
     rows: z.array(seatLocation.row),

@@ -2,23 +2,73 @@
 
 - Phụ trách: **Phan Văn Việt**.
 - Database: **Core**.
-- Tuần 1 triển khai `cinemas`, `rooms` và `seats`.
-- Đã bổ sung `showtimes` và nguồn dữ liệu cho báo cáo lấp đầy.
-- Đã bổ sung API đọc sơ đồ ghế theo suất và quy tắc giá theo loại ghế để tích hợp đặt chỗ. Tuần 2 bổ sung API quản lý suất, giá, combo và lịch chiếu công khai. [Hướng dẫn](../../services/core/src/modules/cinemas/README.md).
+- Bảy bảng của mô-đun lưu rạp, phòng, ghế, suất, giá mặc định, giá theo suất và combo. `movies` thuộc mô-đun phim. View `cinema_report_showtimes` cung cấp sức chứa cho báo cáo.
+- [Hướng dẫn API](../../services/core/src/modules/cinemas/README.md) · [Nghiệm thu và số đo truy vấn](../cinemas-acceptance.md).
 
 ## ERD
 
 ```mermaid
 erDiagram
+    CINEMAS ||--o| CINEMA_DEFAULT_PRICES : configures
     CINEMAS ||--o{ ROOMS : contains
     ROOMS ||--o{ SEATS : has
     ROOMS ||--o{ SHOWTIMES : hosts
     MOVIES ||--o{ SHOWTIMES : screens
     SHOWTIMES ||--o{ PRICE_RULES : prices
     CINEMAS ||--o{ COMBOS : offers
+
+    CINEMAS {
+        uuid id PK
+        varchar code UK
+        boolean is_active
+    }
+    ROOMS {
+        uuid id PK
+        uuid cinema_id FK
+        varchar code
+        integer layout_version
+    }
+    SEATS {
+        uuid id PK
+        uuid room_id FK
+        varchar code
+        varchar seat_type
+        boolean is_available
+    }
+    MOVIES {
+        uuid id PK
+        integer duration_minutes
+    }
+    SHOWTIMES {
+        uuid id PK
+        uuid movie_id FK
+        uuid room_id FK
+        timestamptz starts_at
+        timestamptz ends_at
+        varchar status
+        integer capacity_at_sale
+    }
+    CINEMA_DEFAULT_PRICES {
+        uuid cinema_id PK, FK
+        integer standard
+        integer vip
+        integer couple
+    }
+    PRICE_RULES {
+        uuid showtime_id PK, FK
+        varchar seat_type PK
+        integer price_vnd
+    }
+    COMBOS {
+        uuid id PK
+        uuid cinema_id FK
+        varchar code
+        integer price_vnd
+        boolean is_active
+    }
 ```
 
-## Bảng tuần 1
+## Rạp, phòng và ghế
 
 Các bảng dùng `id uuid` làm PK với mặc định `gen_random_uuid()`, và `created_at`, `updated_at` kiểu `timestamptz`, mặc định `now()`. Các cột bên dưới đều bắt buộc. API cập nhật `updated_at` khi sửa.
 
@@ -30,11 +80,11 @@ Các bảng dùng `id uuid` làm PK với mặc định `gen_random_uuid()`, và
 
 Mã rạp/phòng dùng chữ in hoa, số và dấu gạch ngang giữa các nhóm ký tự. Mã ghế và vị trí duy nhất trong một phòng. Cột là thứ tự của mục chọn trong hàng. Một mục `couple` đại diện cả cặp, có một UUID ổn định và tính hai chỗ. Sức chứa là tổng số chỗ từ sơ đồ, gồm hai chỗ cho mỗi ghế đôi.
 
-Quản lý tuần 1 hỗ trợ ngừng sử dụng bằng `is_active`. Việc sửa sơ đồ, xóa rạp/phòng và thay đổi bố trí của phòng đã mở bán cần quy tắc riêng với mô-đun đặt chỗ. Giữ ghế, trạng thái ghế theo suất và lịch sử vé thuộc mô-đun đặt chỗ.
+Cờ `is_active` cho phép ngừng sử dụng rạp hoặc phòng. Giữ ghế, trạng thái ghế theo suất và lịch sử vé thuộc mô-đun đặt chỗ.
 
-## Chỉnh sơ đồ sau tuần 2
+## Chỉnh sơ đồ và bảo trì
 
-Mỗi lần sửa sơ đồ, Core khóa bản ghi phòng, đối chiếu `layout_version` và kiểm tra trạng thái suất cùng đặt chỗ. Các suất `on_sale`, `started` hoặc đơn `pending_payment`, `confirmed` của bất kỳ suất nào trong phòng đều ngăn chỉnh sửa. Phòng chỉ có suất nháp hoặc suất hoàn tất không có các đơn trên vẫn sửa được. Sức chứa lịch sử nằm trong `capacity_at_sale`.
+Mỗi lần sửa sơ đồ, Core khóa bản ghi phòng, đối chiếu `layout_version` và kiểm tra trạng thái suất cùng đặt chỗ. Suất `on_sale`, `started`, đơn `pending_payment` hoặc đơn `confirmed` của suất chưa hoàn tất khóa toàn bộ sơ đồ. Nếu chỉ có đơn `confirmed` của suất `completed`, Admin được cập nhật `is_available` tại chỗ. Core giữ nguyên hàng, cột, loại, mã và UUID ghế. Phòng không có các ràng buộc này cho phép sửa cấu trúc. Sức chứa lịch sử nằm trong `capacity_at_sale`.
 
 Khi thay đổi sơ đồ, phiên bản tăng một lần. Vị trí giữ nguyên hàng, cột, mã và loại ghế giữ nguyên UUID. Các vị trí đổi mã hoặc loại được thay thế trong cùng transaction. Mã ghế được đánh lại theo hàng, bỏ qua khoảng trống. Xem [hợp đồng API](../../services/core/src/modules/cinemas/README.md#lưu-sơ-đồ-ghế).
 
@@ -59,7 +109,7 @@ WHERE showtime_id = '00000000-0000-4000-8000-000000000705';
 
 Mẫu số là **9 chỗ** tại thời điểm mở bán. Giữ ghế tạm thời không làm thay đổi mẫu số hoặc tăng số chỗ đã bán. Ví dụ một đơn đã xác nhận gồm A1 và C1–C2 chiếm 3 chỗ, tỷ lệ lấp đầy của riêng suất này là **33,33%**.
 
-Dùng UUID `cinema_id` để áp dụng phạm vi rạp của manager và dùng `starts_at` để lọc kỳ báo cáo. Mốc lọc chuyển từ ngày theo `Asia/Ho_Chi_Minh` sang hai thời điểm có múi giờ, lấy đầu mút bắt đầu và loại đầu mút kết thúc.
+Dùng UUID `cinema_id` để áp dụng phạm vi rạp của Manager. Truy vấn dưới đây lọc theo ngày chiếu `starts_at`. Dashboard dùng ngày xác nhận `confirmed_at` cho doanh thu và số vé, ngày chiếu cho sức chứa. Nếu khách mua trước ngày chiếu, xem [cách chọn khoảng ngày và đối chiếu hai tỷ lệ](../cinemas-acceptance.md). Mốc lọc chuyển từ ngày theo `Asia/Ho_Chi_Minh` sang hai thời điểm có múi giờ, lấy đầu mút bắt đầu và loại đầu mút kết thúc.
 
 Ví dụ truy vấn Knex raw sau khi ghép bảng đặt chỗ của Thái. Hai tham số `from_at` và `to_at` là các mốc đã đổi sang thời điểm có múi giờ. Truy vấn quản lý rạp cần thêm điều kiện `cinema_id` theo quyền ở CTE đầu.
 
@@ -95,11 +145,12 @@ Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi su�
 
 ## Giá và combo
 
-| Bảng          | Cột và quan hệ đề xuất                                                                                                                                                                                            | Ràng buộc và chỉ mục                                                                                                                                                     |
+| Bảng          | Cột và quan hệ                                                                                                                                                                                                    | Ràng buộc và chỉ mục                                                                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `price_rules` | `showtime_id uuid` FK đến `showtimes`, `seat_type varchar(8)`, `price_vnd integer`, timestamps                                                                                                                    | Đã triển khai để đọc sơ đồ theo suất. FK `ON DELETE CASCADE`, PK `(showtime_id, seat_type)`. Giá là số nguyên VND không âm cho một mục chọn. Giá ghế đôi trả cho cả cặp. |
 | `combos`      | `id uuid` PK, `cinema_id uuid` FK đến `cinemas`, `code varchar(32)`, `name varchar(120)`, `description text DEFAULT ''`, `image_url text NULL`, `price_vnd integer`, `is_active boolean DEFAULT true`, timestamps | Đã triển khai. FK `ON DELETE RESTRICT`. Unique `(cinema_id, code)`. Giá là số nguyên VND không âm.                                                                       |
 
+- `cinema_default_prices` có `cinema_id` vừa là khóa chính vừa là khóa ngoại đến `cinemas.id`. Ba cột `standard`, `vip`, `couple` là số nguyên VND dương theo giới hạn đơn giá của Payment. Core sao chép ba mức giá vào `price_rules` khi tạo suất, không cập nhật ngược các suất đã tồn tại.
 - Luồng chính là `draft → on_sale → started → completed`. Chỉ hủy từ `draft`. Mở bán chốt lịch, giá và sức chứa khi có ít nhất một chỗ bán được và đủ giá cho các loại ghế trong phòng. `ends_at` bằng giờ bắt đầu cộng thời lượng phim, chưa cộng thời gian dọn phòng.
 - Khi bắt đầu chiếu, Core khóa bản ghi phòng trong transaction và kiểm tra phòng chưa có suất `started`. Chỉ bắt đầu trong khoảng `[starts_at, ends_at)`. Từ `ends_at`, quản lý có thể kết thúc suất hoặc xác nhận `on_sale → completed` nếu đã chiếu nhưng bỏ lỡ thao tác bắt đầu. Thay đổi trạng thái giữ nguyên sức chứa đã chốt.
 - Mô-đun rạp cung cấp giá áp dụng phía server. Mô-đun đặt chỗ lưu bản chụp giá ghế/combo lúc tạo đơn để thay đổi giá sau đó không làm đổi đơn cũ.

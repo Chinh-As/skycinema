@@ -168,7 +168,9 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
   if (scope) rooms.whereIn('c.id', scope);
   // Serialize changes within a room before PostgreSQL checks the exclusion index.
   // Two simultaneous inserts holding only SHARE locks can deadlock in GiST.
-  found(await rooms.first('r.id').forNoKeyUpdate('r'));
+  const room = found(
+    await rooms.first<{ cinema_id: string }>('r.cinema_id').forNoKeyUpdate('r'),
+  );
   const movie = found(
     await db('movies')
       .where({ id: input.movieId, status: 'active' })
@@ -195,11 +197,14 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
       400,
     );
   return {
-    movie_id: input.movieId,
-    room_id: input.roomId,
-    starts_at: start,
-    ends_at: new Date(start.getTime() + movie.duration_minutes * 60000),
-    format: input.format,
+    cinemaId: room.cinema_id,
+    screening: {
+      movie_id: input.movieId,
+      room_id: input.roomId,
+      starts_at: start,
+      ends_at: new Date(start.getTime() + movie.duration_minutes * 60000),
+      format: input.format,
+    },
   };
 }
 export function createScreening(
@@ -208,9 +213,12 @@ export function createScreening(
   scope?: string[],
 ) {
   return db.transaction(async (trx) => {
-    const [row] = await trx('showtimes')
-      .insert(await fields(trx, input, scope))
-      .returning('id');
+    const { cinemaId, screening } = await fields(trx, input, scope);
+    const [row] = await trx('showtimes').insert(screening).returning('id');
+    const defaults = await trx('cinema_default_prices')
+      .where({ cinema_id: cinemaId })
+      .first<PriceSheet>('standard', 'vip', 'couple');
+    if (defaults) await writePrices(trx, row.id, defaults);
     return read(trx, row.id);
   });
 }
@@ -296,20 +304,29 @@ export function editScreening(
       current === 'draft' &&
       !('status' in input && input.status === 'cancelled')
     ) {
-      Object.assign(
-        changes,
-        await fields(
-          trx,
-          {
-            movieId: old.movie_id,
-            roomId: old.room_id,
-            startsAtIso: old.starts_at.toISOString(),
-            format: old.format,
-            ...input,
-          },
-          scope,
-        ),
+      const { cinemaId, screening } = await fields(
+        trx,
+        {
+          movieId: old.movie_id,
+          roomId: old.room_id,
+          startsAtIso: old.starts_at.toISOString(),
+          format: old.format,
+          ...input,
+        },
+        scope,
       );
+      if (
+        old.room_id !== screening.room_id &&
+        !(await trx('rooms')
+          .where({ id: old.room_id, cinema_id: cinemaId })
+          .first('id'))
+      )
+        throw new ScheduleError(
+          'CINEMA_MISMATCH',
+          'Chỉ đổi phòng trong cùng cụm rạp.',
+          400,
+        );
+      Object.assign(changes, screening);
     }
     await trx('showtimes').where({ id }).update(changes);
     return read(trx, id);
@@ -320,19 +337,22 @@ export function savePrices(db: Knex, id: string, prices: PriceSheet) {
     const row = await lockScreening(trx, id);
     if (row.status !== 'draft')
       throw new ScheduleError('FROZEN', 'Chỉ được sửa giá trước khi mở bán');
-    await trx('price_rules')
-      .insert(
-        Object.entries(prices).map(([seat_type, price_vnd]) => ({
-          showtime_id: id,
-          seat_type,
-          price_vnd,
-          updated_at: trx.fn.now(),
-        })),
-      )
-      .onConflict(['showtime_id', 'seat_type'])
-      .merge(['price_vnd', 'updated_at']);
+    await writePrices(trx, id, prices);
     return read(trx, id);
   });
+}
+async function writePrices(trx: Knex, id: string, prices: PriceSheet) {
+  await trx('price_rules')
+    .insert(
+      Object.entries(prices).map(([seat_type, price_vnd]) => ({
+        showtime_id: id,
+        seat_type,
+        price_vnd,
+        updated_at: trx.fn.now(),
+      })),
+    )
+    .onConflict(['showtime_id', 'seat_type'])
+    .merge(['price_vnd', 'updated_at']);
 }
 export const comboColumns = {
   id: 'id',
