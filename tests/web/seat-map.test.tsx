@@ -68,6 +68,39 @@ describe('SeatMap component (T059)', () => {
     },
   );
 
+  it('shows only seat types in this room and prices each pair once at the current showtime rate', () => {
+    const props = {
+      rows: ['A'],
+      selectedIds: [],
+      heldIds: [],
+      conflictMessage: null,
+      onToggleSeat: vi.fn(),
+      onRefreshMap: vi.fn(),
+    };
+    const regular = { ...seats[0]!, priceVnd: 80_000 };
+    const couple = {
+      ...seats[1]!,
+      type: 'couple' as const,
+      seatCount: 2 as const,
+      priceVnd: 190_000,
+    };
+    const { rerender } = render(
+      <SeatMap {...props} seats={[regular, couple]} />,
+    );
+    expect(screen.getByText('Thường (80.000 đ)')).toBeVisible();
+    expect(screen.getByText('Ghế đôi = 2 chỗ (190.000 đ/cặp)')).toBeVisible();
+    expect(screen.queryByText(/^VIP \(/)).toBeNull();
+    rerender(
+      <SeatMap
+        {...props}
+        seats={[{ ...regular, type: 'vip', priceVnd: 115_000 }]}
+      />,
+    );
+    expect(screen.getByText('VIP (115.000 đ)')).toBeVisible();
+    expect(screen.queryByText(/^Ghế đôi =/)).toBeNull();
+    expect(screen.queryByText(/^Thường \(/)).toBeNull();
+  });
+
   it('allows toggling available seats and disables sold seats', () => {
     const onToggle = vi.fn();
     render(

@@ -40,6 +40,10 @@ export function SeatMap({
 }: SeatMapProps) {
   const selectedSet = new Set(selectedIds);
   const heldSet = new Set(heldIds);
+  // Core applies a single price per seat type for each showtime.
+  const standard = seats.find((seat) => seat.type === 'standard');
+  const vip = seats.find((seat) => seat.type === 'vip');
+  const couple = seats.find((seat) => seat.type === 'couple');
 
   return (
     <section
@@ -277,31 +281,37 @@ export function SeatMap({
           <span className="min-w-[90px] font-semibold text-foreground">
             Loại ghế:
           </span>
-          <span className="inline-flex items-center gap-2 text-muted-foreground">
-            <span
-              aria-hidden="true"
-              className="inline-block size-6 rounded-t-lg rounded-b-sm border border-field bg-card"
-            />
-            <span>Thường ({formatPrice(75_000)})</span>
-          </span>
-          <span className="inline-flex items-center gap-2 text-muted-foreground">
-            <span
-              aria-hidden="true"
-              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-field border-t-4 border-t-highlight bg-card text-highlight"
-            >
-              <Star className="size-3" />
+          {standard && (
+            <span className="inline-flex items-center gap-2 text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="inline-block size-6 rounded-t-lg rounded-b-sm border border-field bg-card"
+              />
+              <span>Thường ({formatPrice(standard.priceVnd)})</span>
             </span>
-            <span>VIP ({formatPrice(95_000)})</span>
-          </span>
-          <span className="inline-flex items-center gap-2 text-muted-foreground">
-            <span
-              aria-hidden="true"
-              className="inline-flex h-6 w-11 items-center justify-center rounded-t-lg rounded-b-sm border border-field bg-card text-highlight"
-            >
-              <Users className="size-3.5" />
+          )}
+          {vip && (
+            <span className="inline-flex items-center gap-2 text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-field border-t-4 border-t-highlight bg-card text-highlight"
+              >
+                <Star className="size-3" />
+              </span>
+              <span>VIP ({formatPrice(vip.priceVnd)})</span>
             </span>
-            <span>Ghế đôi = 2 chỗ ({formatPrice(210_000)}/cặp)</span>
-          </span>
+          )}
+          {couple && (
+            <span className="inline-flex items-center gap-2 text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-6 w-11 items-center justify-center rounded-t-lg rounded-b-sm border border-field bg-card text-highlight"
+              >
+                <Users className="size-3.5" />
+              </span>
+              <span>Ghế đôi = 2 chỗ ({formatPrice(couple.priceVnd)}/cặp)</span>
+            </span>
+          )}
         </div>
       </div>
 
