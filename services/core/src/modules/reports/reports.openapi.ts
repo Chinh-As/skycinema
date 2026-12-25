@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import {
   errorSchema,
+  reportFiltersResponseSchema,
   reportsExportQuerySchema,
   reportsSummaryQuerySchema,
   reportsSummaryResponseSchema,
@@ -12,9 +13,27 @@ const errorContent = { 'application/json': { schema: errorSchema } };
 export function registerReportsOpenApi(registry: OpenAPIRegistry): void {
   registry.registerPath({
     method: 'get',
+    path: '/api/v1/admin/reports/filters',
+    tags: ['Reports'],
+    summary: 'Danh sách rạp và phim từng mở bán trong phạm vi được phép',
+    security: [{ bearerAuth: [] }],
+    responses: {
+      200: {
+        description: 'Bộ lọc báo cáo',
+        content: {
+          'application/json': { schema: reportFiltersResponseSchema },
+        },
+      },
+      403: { description: 'Không có quyền truy cập', content: errorContent },
+    },
+  });
+  registry.registerPath({
+    method: 'get',
     path: '/api/v1/admin/reports/summary',
     tags: ['Reports'],
-    summary: 'Tổng hợp KPI doanh thu, lấp đầy và combo theo phạm vi rạp',
+    summary: 'Tổng hợp theo rạp, phim và thời gian',
+    description:
+      'Doanh thu, số vé và combo tính theo ngày xác nhận đơn. Tỷ lệ lấp đầy dùng số chỗ đã bán và sức chứa chốt của các suất bắt đầu trong kỳ theo giờ Việt Nam.',
     security: [{ bearerAuth: [] }],
     request: { query: reportsSummaryQuerySchema },
     responses: {

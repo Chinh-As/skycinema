@@ -18,6 +18,7 @@ const reportRangeFields = {
   from: reportDateSchema,
   to: reportDateSchema,
   cinemaId: z.string().uuid('Mã rạp không hợp lệ.').optional(),
+  movieId: z.string().uuid('Mã phim không hợp lệ.').optional(),
 };
 
 function hasOrderedRange(value: { from: string; to: string }): boolean {
@@ -49,6 +50,8 @@ export const reportKpisSchema = z.object({
   revenueVnd: vndSchema,
   ticketsSold: countSchema,
   occupancyRatePct: percentSchema,
+  occupiedSeats: countSchema.optional(),
+  totalCapacity: countSchema.optional(),
   comboRevenueVnd: vndSchema,
   comboAttachRatePct: percentSchema,
 });
@@ -78,6 +81,18 @@ export const reportTopCinemaSchema = z.object({
   ticketsSold: countSchema,
 });
 export type ReportTopCinema = z.infer<typeof reportTopCinemaSchema>;
+
+export const reportFiltersResponseSchema = z.object({
+  data: z.object({
+    cinemas: z.array(
+      reportTopCinemaSchema.pick({ cinemaId: true, name: true }),
+    ),
+    movies: z.array(
+      z.object({ movieId: z.string().uuid(), title: z.string().min(1) }),
+    ),
+  }),
+});
+export type ReportFiltersResponse = z.infer<typeof reportFiltersResponseSchema>;
 
 export const reportsSummaryResponseSchema = z.object({
   data: z.object({

@@ -40,6 +40,21 @@ describe('reports contracts', () => {
     ).toThrow();
   });
 
+  it('uses the same optional film UUID for dashboard and CSV', () => {
+    const range = { from: '2026-12-01', to: '2026-12-20', cinemaId };
+    for (const schema of [
+      reportsSummaryQuerySchema,
+      reportsExportQuerySchema,
+    ]) {
+      expect(schema.parse({ ...range, movieId: cinemaId }).movieId).toBe(
+        cinemaId,
+      );
+      expect(
+        schema.safeParse({ ...range, movieId: 'not-a-uuid' }).success,
+      ).toBe(false);
+    }
+  });
+
   it('validates the export query without granularity', () => {
     expect(
       reportsExportQuerySchema.parse({ from: '2026-12-01', to: '2026-12-01' }),

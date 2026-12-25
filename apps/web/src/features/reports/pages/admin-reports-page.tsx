@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -18,7 +18,7 @@ import { Select } from '../../../components/ui/select';
 import { formatPrice } from '../../../lib/format';
 import { useAuth } from '../../auth/auth-context';
 import { downloadReportsCsv } from '../api';
-import { useReportsSummary } from '../hooks';
+import { useReportFilters, useReportsSummary } from '../hooks';
 
 function todayKey() {
   return new Intl.DateTimeFormat('en-CA', {
@@ -33,18 +33,18 @@ function thirtyDaysAgoKey() {
 }
 
 export default function AdminReportsPage() {
-  const { accessToken, user } = useAuth();
+  const { accessToken } = useAuth();
   const [from, setFrom] = useState(thirtyDaysAgoKey);
   const [to, setTo] = useState(todayKey);
   const [granularity, setGranularity] = useState<ReportGranularity>('day');
   const [cinemaId, setCinemaId] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [knownCinemas, setKnownCinemas] = useState<
-    Array<{ cinemaId: string; name: string }>
-  >([]);
-  const userId = user?.id ?? null;
-  const isDateRangeInvalid = Boolean(from && to && from > to);
+  const [movieId, setMovieId] = useState('');
+  const filters = useReportFilters();
+  const cinemaOptions = filters.data?.cinemas ?? [];
+  const movieOptions = filters.data?.movies ?? [];
+  const isDateRangeInvalid = !from || !to || from > to;
 
   const summary = useReportsSummary(
     {
@@ -52,51 +52,22 @@ export default function AdminReportsPage() {
       to,
       granularity,
       cinemaId: cinemaId || undefined,
+      movieId: movieId || undefined,
     },
     { enabled: !isDateRangeInvalid },
   );
   const data = summary.data;
-  const allowedCinemaIds = new Set(
-    user?.role === 'manager' ? (user.cinemaIds ?? []) : [],
-  );
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setKnownCinemas([]);
-  }, [userId]);
-  useEffect(() => {
-    const topCinemas = data?.topCinemas;
-    if (!topCinemas || topCinemas.length === 0) return;
-    // Keep previously seen cinemas so filtering to one cinema doesn't drop the rest.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setKnownCinemas((previous) => {
-      const merged = new Map(
-        previous.map((cinema) => [cinema.cinemaId, cinema]),
-      );
-      let changed = false;
-      for (const cinema of topCinemas) {
-        if (!merged.has(cinema.cinemaId)) {
-          merged.set(cinema.cinemaId, {
-            cinemaId: cinema.cinemaId,
-            name: cinema.name,
-          });
-          changed = true;
-        }
-      }
-      return changed ? Array.from(merged.values()) : previous;
-    });
-  }, [data?.topCinemas]);
-  const cinemaSource =
-    knownCinemas.length > 0 ? knownCinemas : (data?.topCinemas ?? []);
-  const cinemaOptions = cinemaSource.filter(
-    (cinema) =>
-      allowedCinemaIds.size === 0 || allowedCinemaIds.has(cinema.cinemaId),
-  );
 
   const handleExport = () => {
     setExportError(null);
     setExporting(true);
     void downloadReportsCsv(
-      { from, to, cinemaId: cinemaId || undefined },
+      {
+        from,
+        to,
+        cinemaId: cinemaId || undefined,
+        movieId: movieId || undefined,
+      },
       accessToken,
     )
       .catch((err: unknown) => {
@@ -128,8 +99,8 @@ export default function AdminReportsPage() {
         }
       />
       <p className="-mt-4 text-sm text-muted-foreground">
-        Số liệu được tính trực tiếp từ PostgreSQL bằng VND nguyên theo múi giờ
-        Asia/Ho_Chi_Minh.
+        Doanh thu, vé bán và combo tính theo ngày xác nhận đơn. Tỷ lệ lấp đầy
+        tính theo ngày chiếu. Các ngày đều theo giờ Việt Nam.
       </p>
 
       {isDateRangeInvalid && (
@@ -137,7 +108,9 @@ export default function AdminReportsPage() {
           role="alert"
           className="rounded-panel border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive"
         >
-          Ngày bắt đầu không được lớn hơn ngày kết thúc.
+          {!from || !to
+            ? 'Chọn đủ ngày bắt đầu và ngày kết thúc.'
+            : 'Ngày bắt đầu không được lớn hơn ngày kết thúc.'}
         </div>
       )}
 
@@ -150,7 +123,7 @@ export default function AdminReportsPage() {
         </div>
       )}
 
-      <section className="flex flex-col gap-4 rounded-panel border border-border bg-card p-5 shadow-panel md:flex-row md:items-end">
+      <section className="grid min-w-0 grid-cols-1 items-end gap-4 rounded-panel border border-border bg-card p-5 shadow-panel sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 [&>*]:min-w-0">
         <Field label="Từ ngày">
           {(control) => (
             <Input
@@ -201,7 +174,28 @@ export default function AdminReportsPage() {
             </Select>
           )}
         </Field>
+        <Field label="Phim">
+          {(control) => (
+            <Select
+              {...control}
+              value={movieId}
+              onChange={(e) => setMovieId(e.target.value)}
+            >
+              <option value="">Tất cả phim</option>
+              {movieOptions.map((movie) => (
+                <option key={movie.movieId} value={movie.movieId}>
+                  {movie.title}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
       </section>
+      {filters.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          Không tải được danh sách rạp và phim. Vui lòng tải lại trang.
+        </p>
+      )}
 
       {!isDateRangeInvalid && summary.isError ? (
         <div
@@ -228,8 +222,18 @@ export default function AdminReportsPage() {
         <div className="rounded-panel border border-border bg-card p-4 shadow-panel">
           <p className="text-xs text-muted-foreground">Tỷ lệ lấp đầy</p>
           <p className="mt-1 font-display text-2xl font-semibold tabular-nums">
-            {data ? `${data.kpis.occupancyRatePct}%` : '—'}
+            {data && data.kpis.totalCapacity !== 0
+              ? `${data.kpis.occupancyRatePct}%`
+              : '—'}
           </p>
+          {data?.kpis.totalCapacity !== undefined &&
+            data.kpis.occupiedSeats !== undefined && (
+              <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                {data.kpis.totalCapacity === 0
+                  ? 'Không có suất trong kỳ'
+                  : `${data.kpis.occupiedSeats} / ${data.kpis.totalCapacity} chỗ`}
+              </p>
+            )}
         </div>
         <div className="rounded-panel border border-border bg-card p-4 shadow-panel">
           <p className="text-xs text-muted-foreground">Doanh thu combo</p>

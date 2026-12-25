@@ -147,6 +147,17 @@ test('lọc suất chiếu, chọn suất và mở đúng sơ đồ ghế', asyn
     expected.length,
   );
 
+  // The HTTP seat map also works during polling, so check a real frame from Core.
+  let receivedHeartbeat = false;
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).pathname !== `/api/v1${seatsPath}/stream`) return;
+    socket.on('framereceived', ({ payload }) => {
+      const frame = JSON.parse(payload.toString());
+      if (frame.type === 'heartbeat' && frame.showtimeId === target.id) {
+        receivedHeartbeat = true;
+      }
+    });
+  });
   const seatMapResponse = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === `/api/v1${seatsPath}` &&
@@ -170,6 +181,12 @@ test('lọc suất chiếu, chọn suất và mở đúng sơ đồ ghế', asyn
   const seats = map.getByRole('button', { name: /^Ghế / });
   expect(seatMap.seats.length).toBeGreaterThan(0);
   await expect(seats).toHaveCount(seatMap.seats.length);
+  await expect
+    .poll(() => receivedHeartbeat, {
+      message: 'Nhận heartbeat WebSocket của đúng suất đã chọn',
+      timeout: 10_000,
+    })
+    .toBe(true);
   await page.getByRole('button', { name: '1', exact: true }).click();
   await seats.and(page.locator(':enabled')).first().click();
   await expect(map.getByRole('button', { pressed: true })).toHaveCount(1);

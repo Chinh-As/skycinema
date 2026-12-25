@@ -1,4 +1,5 @@
 import {
+  reportFiltersResponseSchema,
   reportsSummaryResponseSchema,
   type ReportsExportQuery,
   type ReportsSummaryQuery,
@@ -14,6 +15,14 @@ function toQueryString(params: Record<string, string | undefined>): string {
   return search.toString();
 }
 
+export async function fetchReportFilters(accessToken?: string | null) {
+  const res = await apiClient.get('/admin/reports/filters', {
+    schema: reportFiltersResponseSchema,
+    accessToken: accessToken ?? undefined,
+  });
+  return res.data;
+}
+
 export async function fetchReportsSummary(
   query: ReportsSummaryQuery,
   accessToken?: string | null,
@@ -22,6 +31,7 @@ export async function fetchReportsSummary(
     from: query.from,
     to: query.to,
     cinemaId: query.cinemaId,
+    movieId: query.movieId,
     granularity: query.granularity,
   });
   const res = await apiClient.get(`/admin/reports/summary?${qs}`, {
@@ -40,6 +50,7 @@ export async function downloadReportsCsv(
     from: query.from,
     to: query.to,
     cinemaId: query.cinemaId,
+    movieId: query.movieId,
   });
   const headers: Record<string, string> = {};
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;

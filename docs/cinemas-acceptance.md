@@ -2,23 +2,47 @@
 
 **Phan Văn Việt · SkyCinema**
 
-Đã kiểm tra trên Docker Compose cục bộ sau khi ghép `main` tại `0ee1ca6` vào PR #41. Chưa xác nhận trên Vercel và Render. Các UUID, ảnh và số liệu bên dưới thuộc CSDL demo cục bộ.
+Đã kiểm tra dữ liệu công khai trên Vercel và Render. Các thao tác quản trị, giữ ghế, thanh toán và kiểm tra báo cáo được thực hiện trên Docker Compose.
 
-## Suất bàn giao cho Thái và Chính
+## Đối chiếu trên cloud
 
-| Dữ liệu       | Giá trị đã kiểm tra                                                                                              |
-| ------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Phim          | Mùa Hoa Đá, 2D, 98 phút, UUID `00000000-0000-4000-8000-000000000301`                                             |
-| Rạp và phòng  | SkyCinema Nguyễn Trãi · DEMO-CINEMA · OPS-01 (Phòng vận hành)                                                    |
-| Suất mở bán   | 19:00–20:38 ngày 26/12/2026 giờ Việt Nam, UUID `00000000-0000-4000-8000-000000000705`                            |
-| Sơ đồ         | A1–A3 thường, B1–B3 VIP, C1–C2 và C3–C4 là hai cặp. 8 mục chọn, 10 chỗ vật lý, A2 bảo trì, 9 chỗ chốt khi mở bán |
-| Giá vé        | Thường 75.000 đ, VIP 95.000 đ, đôi 190.000 đ cho cả cặp                                                          |
-| Combo         | SOLO 65.000 đ, DUO 95.000 đ                                                                                      |
-| Sau giao dịch | A1 và C1–C2 đã bán, A2 không bán, 6 chỗ trống và 0 chỗ đang giữ                                                  |
+Lúc 21:10–21:18 ngày 25/12/2026 giờ Việt Nam, [trang chọn ghế OPS-01](https://skycinema-ecru.vercel.app/showtimes/00000000-0000-4000-8000-000000000705/seats) và [Core trên Render](https://skycinema.onrender.com/api/v1/showtimes/00000000-0000-4000-8000-000000000705/seats) trả cùng suất Mùa Hoa Đá lúc 19:00 ngày 26/12. [Ảnh chụp trên Vercel](cinemas-evidence/vercel-ops.png).
+
+- **An** · Danh sách phim buổi tối khớp với lịch của từng rạp trong khung 17:00–22:00 gồm 10 suất. Hai bài Playwright kiểm tra bộ lọc và đường dẫn chọn ghế đều qua trên bản công khai trước khi bổ sung điều kiện WebSocket.
+- **Thái** · Đã so sánh lịch, sơ đồ và dữ liệu đặt vé cho 29 suất của 3 rạp ngày 26/12. Mã ghế, số chỗ, giá và trạng thái bảo trì khớp. Tổng cộng 1.202 chỗ vật lý qua các suất, 1.201 chỗ mở bán. Giá của 6 combo trùng nhau giữa API rạp và đặt vé. Tất cả dùng nguồn `cinemas_api`.
+- **Chính** · Riêng OPS-01 có 9 chỗ trống, 0 đang giữ, 0 đã bán, A2 bảo trì. Giá API và combo khớp bảng dưới. Dữ liệu cloud có thể thay đổi sau lần kiểm tra. Cần lấy lại số đầu kỳ trước khi đối chiếu doanh thu.
+- **Nhật và Chính** · Chưa dùng tài khoản quản trị trên cloud để tạo, mở bán, bắt đầu hoặc kết thúc suất. Chưa tạo đơn hay kiểm tra CSV trên cloud.
+
+### Giá hiển thị khi chọn ghế
+
+Trên bản Vercel lúc kiểm tra, chú thích ghi 210.000 đ/cặp trong khi API và nút C1–C2 trả 190.000 đ. Bản sửa lấy giá từng loại từ sơ đồ của suất. [Ảnh bản dựng cục bộ dùng API cloud](cinemas-evidence/price-preview.png) cho thấy chọn C1–C2 tính 2 chỗ, chú thích và tạm tính đều là 190.000 đ. A2 vẫn bị khóa sau khi chọn số lượng vé. Không gửi yêu cầu giữ ghế.
+
+### Đồng bộ ghế sau khi triển khai
+
+Bản web công khai trả HTTP 404 khi mở WebSocket qua tên miền Vercel. Cùng trình duyệt nhận `heartbeat` khi nối trực tiếp tới Render. Bản sửa đã được dựng cục bộ với `VERCEL=1` và kiểm tra bằng Playwright với API thật. Khi `VITE_API_URL` là đường dẫn tương đối, Vite lấy tên miền Core từ quy tắc `/api/:path*` trong [vercel.json](../apps/web/vercel.json). HTTP vẫn đi qua Vercel. Docker và Vite cục bộ tiếp tục dùng proxy cùng nguồn.
+
+Sau khi triển khai lại web, kiểm tra `VERCEL=1` ở bước build và `CORS_ORIGIN` của Core có đúng tên miền web. Chạy lại lệnh sau từ gốc repo bằng PowerShell. Bài kiểm tra chờ tín hiệu của đúng suất đã chọn để tránh bỏ sót lỗi khi trình duyệt vẫn lấy được sơ đồ qua HTTP.
+
+```powershell
+$env:E2E_BASE_URL = 'https://skycinema-ecru.vercel.app'
+npx playwright test tests/e2e/movies-showtimes-smoke.spec.ts --workers=1
+```
+
+## Suất bàn giao cho Thái và Chính trên Docker
+
+| Dữ liệu             | Giá trị đã kiểm tra                                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Phim                | Mùa Hoa Đá, 2D, 98 phút, UUID `00000000-0000-4000-8000-000000000301`                                             |
+| Rạp và phòng        | SkyCinema Nguyễn Trãi · DEMO-CINEMA · OPS-01 (Phòng vận hành)                                                    |
+| Suất mở bán         | 19:00–20:38 ngày 26/12/2026 giờ Việt Nam, UUID `00000000-0000-4000-8000-000000000705`                            |
+| Sơ đồ               | A1–A3 thường, B1–B3 VIP, C1–C2 và C3–C4 là hai cặp. 8 mục chọn, 10 chỗ vật lý, A2 bảo trì, 9 chỗ chốt khi mở bán |
+| Giá vé              | Thường 75.000 đ, VIP 95.000 đ, đôi 190.000 đ cho cả cặp                                                          |
+| Combo               | SOLO 65.000 đ, DUO 95.000 đ                                                                                      |
+| Sau giao dịch local | A1 và C1–C2 đã bán, A2 không bán, 6 chỗ trống và 0 chỗ đang giữ                                                  |
 
 [Seed và UUID liên quan](../services/core/src/modules/cinemas/README.md#demo-vận-hành-và-đối-chiếu-lấp-đầy) · [ERD và mô tả bảng](database/cinemas.md) · [Lịch sử công việc](cinemas-handover-viet.md)
 
-## Kết quả theo vai trò
+## Kết quả theo vai trò trên Docker
 
 | Thao tác                                             | Kết quả quan sát                                                                                    |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -35,9 +59,24 @@
 
 **Riêng OPS-01 lúc 19:00** có 3/9 chỗ đã bán, đạt **33,33%**. [SQL đối chiếu từng suất](../scripts/reconcile-cinema-show.sql) cộng số chỗ từ `booking_seats.seat_count`, đếm vé độc lập và kiểm tra tiền ghế, combo, tổng đơn. Với ghế đôi, cộng giá một lần và tính hai lượt vào rạp. Kết quả `reconciled = true`.
 
-**Toàn rạp trong hai ngày** có 20 chỗ của 2 suất ngày 25/12 và 49 chỗ của 5 suất ngày 26/12. Dashboard hiển thị 3/69 = **4,3%**. Suất nháp 10:00 chưa nằm trong mẫu số. [Core](../services/core/src/modules/reports/reports.repository.ts) lọc đơn theo ngày xác nhận và sức chứa theo ngày bắt đầu chiếu. Đơn mua ngày 25 cho suất ngày 26 cần khoảng lọc bao gồm cả hai ngày. Khi có thêm suất mở bán, mẫu số của rạp sẽ thay đổi.
+**Toàn rạp trong hai ngày** có 20 chỗ của 2 suất ngày 25/12 và 49 chỗ của 5 suất ngày 26/12. Dashboard hiển thị 3/69 = **4,3%**. Suất nháp 10:00 chưa nằm trong mẫu số. [Core](../services/core/src/modules/reports/reports.repository.ts) lọc đơn theo ngày xác nhận và sức chứa theo ngày bắt đầu chiếu. Chọn cả hai ngày nếu muốn xem doanh thu ngày 25 và tỷ lệ lấp đầy của suất ngày 26 cùng lúc. Khi có thêm suất mở bán, mẫu số của rạp sẽ thay đổi.
 
 [Ảnh sơ đồ OPS-01 trên tablet 768 px](cinemas-evidence/ops-768.png) · [Ảnh báo cáo Manager trên desktop 1280 px](cinemas-evidence/report-1280.png)
+
+### Báo cáo sau khi tách ngày mua và ngày chiếu
+
+Đơn xác nhận ngày 25/12/2026 cho suất ngày 26/12. Kiểm tra lại trên Docker với cùng tài khoản Manager và Admin tại SkyCinema Nguyễn Trãi.
+
+| Lọc báo cáo            | Doanh thu | Vé bán trong kỳ | Chỗ của suất trong kỳ | Lấp đầy |
+| ---------------------- | --------: | --------------: | --------------------: | ------: |
+| 25/12 · tất cả phim    | 330.000 đ |               3 |                  0/20 |      0% |
+| 26/12 · tất cả phim    |       0 đ |               0 |                  3/49 |    6,1% |
+| 25–26/12 · tất cả phim | 330.000 đ |               3 |                  3/69 |    4,3% |
+| 25–26/12 · Mùa Hoa Đá  | 330.000 đ |               3 |                  3/19 |   15,8% |
+
+Bộ lọc phim gồm cả hai suất của Mùa Hoa Đá tại rạp trong kỳ, tổng 19 chỗ. Suất OPS-01 riêng lẻ có 9 chỗ. File CSV cho Mùa Hoa Đá ghi một đơn, 3 vé, 65.000 đ combo, 330.000 đ tổng thu. Staff và Customer nhận 403 khi đọc bộ lọc và CSV. Manager nhận 403 khi truy cập báo cáo rạp khác.
+
+[Ảnh báo cáo 768 px](cinemas-evidence/report-filter-768.png) · [Ảnh báo cáo 1280 px](cinemas-evidence/report-filter-1280.png)
 
 ## Kiểm tra tích hợp và giao diện
 
@@ -63,6 +102,15 @@ Dùng `node --import tsx scripts/measure-cinemas.ts` với Core trên Node.js 26
 | Ghế đã bán      | Nested Loop |           0 |             0,240 |         0,080 |           1 |
 
 Phép đo truy vấn ghế đã bán dùng suất chưa có giao dịch. [Phương pháp đo](cinemas-performance.md) chưa đánh giá tải đồng thời hoặc độ trễ cloud.
+
+## Chuẩn bị Core trên Render
+
+Chỉ thực hiện trên dịch vụ và PostgreSQL dành riêng cho demo. Dùng lệnh khởi động `node services/core/start-cloud.cjs` từ gốc repo, hoặc `node start-cloud.cjs` từ `services/core`. Mặc định chỉ chạy migration.
+
+- Để nạp danh mục, đặt `CINEMA_DEMO_SEED=true` trên Core cho một lần khởi động. Script dùng một transaction cho phim, thể loại, rạp, phòng, ghế, bảng giá, combo và suất. Script bỏ qua các đơn, vé mẫu lịch sử và không tạo tài khoản khi thiếu mật khẩu riêng.
+- Khi cần tạo tài khoản demo mới, đặt thêm secret `CINEMA_DEMO_PASSWORD` riêng cho môi trường demo, tối thiểu 16 ký tự và tối đa 72 byte. Không dùng mật khẩu local. Tài khoản đã có giữ nguyên mật khẩu, quyền và trạng thái. Kiểm tra phân công rạp nếu Manager hoặc Staff đã tồn tại.
+- Kiểm tra log `Cinema demo seed completed`, `/api/v1/ready`, lịch, giá và sơ đồ bằng công cụ bên dưới. Sau khi nạp thành công, bỏ hai biến để lần khởi động tiếp theo chỉ chạy migration. Có thể bật lại khi cần bổ sung suất cho ngày mới.
+- Trước khi thử giao dịch, xác nhận Core và Payment đang dùng chế độ giả lập cùng callback và email đi vào hộp thư thử nghiệm của nhóm.
 
 ## Chạy lại trên môi trường demo của nhóm
 
