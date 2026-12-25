@@ -11,7 +11,10 @@ const {
  * Existing accounts (including modified passwords, roles, or locked status) are preserved.
  * Use `npm run db:reset-demo -w @skycinema/core` to explicitly reset demo accounts.
  */
-exports.seed = async function (knex) {
+exports.seed = (knex) => seedDemoUsers(knex, DEMO_PLAIN_PASSWORD);
+exports.seedDemoUsers = seedDemoUsers;
+
+async function seedDemoUsers(knex, password) {
   await knex('roles').insert(DEMO_ROLES).onConflict('code').ignore();
 
   const demoIds = DEMO_USERS.map((user) => user.id);
@@ -36,7 +39,7 @@ exports.seed = async function (knex) {
   }
 
   const now = new Date();
-  const demoPasswordHash = await bcrypt.hash(DEMO_PLAIN_PASSWORD, 10);
+  const demoPasswordHash = await bcrypt.hash(password, 10);
 
   await knex('users')
     .insert(
@@ -71,4 +74,4 @@ exports.seed = async function (knex) {
         .ignore();
     }
   }
-};
+}
