@@ -2,7 +2,7 @@
 
 **Phan Văn Việt · SkyCinema**
 
-Đã kiểm tra trên Docker Compose cục bộ sau khi ghép `main` tại `0ee1ca6` vào PR #41. Chưa xác nhận trên Vercel và Render. Các UUID, ảnh và số liệu bên dưới thuộc CSDL demo cục bộ.
+Đã kiểm tra bằng Docker Compose, gồm lần kiểm tra lại sau khi PR #41 được ghép và bộ lọc phim được bổ sung. Chưa nghiệm thu trên Vercel và Render. Các UUID, ảnh và số liệu bên dưới thuộc CSDL demo cục bộ.
 
 ## Suất bàn giao cho Thái và Chính
 
@@ -39,6 +39,21 @@
 
 [Ảnh sơ đồ OPS-01 trên tablet 768 px](cinemas-evidence/ops-768.png) · [Ảnh báo cáo Manager trên desktop 1280 px](cinemas-evidence/report-1280.png)
 
+### Báo cáo sau khi tách ngày mua và ngày chiếu
+
+Đơn xác nhận ngày 25/12/2026 cho suất ngày 26/12. Kiểm tra lại trên Docker với cùng tài khoản Manager và Admin tại SkyCinema Nguyễn Trãi.
+
+| Lọc báo cáo            | Doanh thu | Vé bán trong kỳ | Chỗ của suất trong kỳ | Lấp đầy |
+| ---------------------- | --------: | --------------: | --------------------: | ------: |
+| 25/12 · tất cả phim    | 330.000 đ |               3 |                  0/20 |      0% |
+| 26/12 · tất cả phim    |       0 đ |               0 |                  3/49 |    6,1% |
+| 25–26/12 · tất cả phim | 330.000 đ |               3 |                  3/69 |    4,3% |
+| 25–26/12 · Mùa Hoa Đá  | 330.000 đ |               3 |                  3/19 |   15,8% |
+
+Bộ lọc phim gồm cả hai suất của Mùa Hoa Đá tại rạp trong kỳ, tổng 19 chỗ. Suất OPS-01 riêng lẻ có 9 chỗ. File CSV cho Mùa Hoa Đá ghi một đơn, 3 vé, 65.000 đ combo, 330.000 đ tổng thu. Staff và Customer nhận 403 khi đọc bộ lọc và CSV. Manager nhận 403 khi truy cập báo cáo rạp khác.
+
+[Ảnh báo cáo 768 px](cinemas-evidence/report-filter-768.png) · [Ảnh báo cáo 1280 px](cinemas-evidence/report-filter-1280.png)
+
 ## Kiểm tra tích hợp và giao diện
 
 - 88/88 bài Vitest cho rạp và lịch dùng chung, chạy với PostgreSQL. Các bài kiểm tra dùng schema riêng.
@@ -63,6 +78,15 @@ Dùng `node --import tsx scripts/measure-cinemas.ts` với Core trên Node.js 26
 | Ghế đã bán      | Nested Loop |           0 |             0,240 |         0,080 |           1 |
 
 Phép đo truy vấn ghế đã bán dùng suất chưa có giao dịch. [Phương pháp đo](cinemas-performance.md) chưa đánh giá tải đồng thời hoặc độ trễ cloud.
+
+## Chuẩn bị Core trên Render
+
+Chỉ thực hiện trên dịch vụ và PostgreSQL dành riêng cho demo. Dùng lệnh khởi động `node services/core/start-cloud.cjs` từ gốc repo, hoặc `node start-cloud.cjs` từ `services/core`. Mặc định chỉ chạy migration.
+
+- Để nạp danh mục, đặt `CINEMA_DEMO_SEED=true` trên Core cho một lần khởi động. Script dùng một transaction cho phim, thể loại, rạp, phòng, ghế, bảng giá, combo và suất. Script bỏ qua các đơn, vé mẫu lịch sử và không tạo tài khoản khi thiếu mật khẩu riêng.
+- Khi cần tạo tài khoản demo mới, đặt thêm secret `CINEMA_DEMO_PASSWORD` riêng cho môi trường demo, tối thiểu 16 ký tự và tối đa 72 byte. Không dùng mật khẩu local. Tài khoản đã có giữ nguyên mật khẩu, quyền và trạng thái. Kiểm tra phân công rạp nếu Manager hoặc Staff đã tồn tại.
+- Kiểm tra log `Cinema demo seed completed`, `/api/v1/ready`, lịch, giá và sơ đồ bằng công cụ bên dưới. Sau khi nạp thành công, bỏ hai biến để lần khởi động tiếp theo chỉ chạy migration. Có thể bật lại khi cần bổ sung suất cho ngày mới.
+- Trước khi thử giao dịch, xác nhận Core và Payment đang dùng chế độ giả lập cùng callback và email đi vào hộp thư thử nghiệm của nhóm.
 
 ## Chạy lại trên môi trường demo của nhóm
 
