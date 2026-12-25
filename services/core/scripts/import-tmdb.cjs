@@ -12,6 +12,28 @@ const movieSchema = z.object({
   release_date: z.iso.date(),
   poster_path: z.string().nullable(),
   backdrop_path: z.string().nullable(),
+  credits: z
+    .object({
+      crew: z
+        .array(z.object({ name: z.string(), job: z.string() }))
+        .default([]),
+      cast: z
+        .array(z.object({ name: z.string(), order: z.number().optional() }))
+        .default([]),
+    })
+    .optional(),
+  videos: z
+    .object({
+      results: z.array(
+        z.object({
+          site: z.string(),
+          type: z.string(),
+          key: z.string(),
+          official: z.boolean().optional(),
+        }),
+      ),
+    })
+    .optional(),
   genres: z.array(
     z.object({
       id: z.number().int().positive(),
@@ -31,13 +53,53 @@ function slugify(name) {
     .slice(0, 60);
 }
 
-async function importMovie(database, input) {
+function extraFields(movie) {
+  const joinNames = (names, max) => {
+    let result = '';
+    for (const name of [
+      ...new Set(names.map((name) => name.trim()).filter(Boolean)),
+    ]) {
+      const next = result ? result + ', ' + name : name;
+      if (next.length > max) break;
+      result = next;
+    }
+    return result || null;
+  };
+  const trailers = (movie.videos?.results || []).filter(
+    (video) =>
+      video.site === 'YouTube' &&
+      video.type === 'Trailer' &&
+      /^[A-Za-z0-9_-]{11}$/.test(video.key),
+  );
+  const trailer = trailers.find((video) => video.official) || trailers[0];
+  return {
+    director: joinNames(
+      (movie.credits?.crew || [])
+        .filter((person) => person.job === 'Director')
+        .map((person) => person.name),
+      200,
+    ),
+    cast_members: joinNames(
+      [...(movie.credits?.cast || [])]
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+        .slice(0, 10)
+        .map((person) => person.name),
+      500,
+    ),
+    trailer_url: trailer
+      ? 'https://www.youtube.com/watch?v=' + trailer.key
+      : null,
+  };
+}
+
+async function importMovie(database, input, fillMissing = false) {
   const movie = movieSchema.parse(input);
   return database.transaction(async (trx) => {
     const [inserted] = await trx('movies')
       .insert({
         id: randomUUID(),
         tmdb_id: movie.id,
+        ...extraFields(movie),
         title: movie.title,
         original_title: movie.original_title,
         description: movie.overview,
@@ -55,7 +117,19 @@ async function importMovie(database, input) {
       .onConflict('tmdb_id')
       .ignore()
       .returning('id');
-    if (!inserted) return 'skipped';
+    if (!inserted) {
+      if (!fillMissing) return 'skipped';
+      let changed = false;
+      for (const [column, value] of Object.entries(extraFields(movie))) {
+        if (!value) continue;
+        const count = await trx('movies')
+          .where({ tmdb_id: movie.id })
+          .where((query) => query.whereNull(column).orWhere(column, ''))
+          .update({ [column]: value, updated_at: trx.fn.now() });
+        changed = changed || count > 0;
+      }
+      return changed ? 'enriched' : 'skipped';
+    }
     for (const genre of movie.genres) {
       const slug = slugify(genre.name) || 'tmdb-' + genre.id;
       await trx('genres')
@@ -76,52 +150,174 @@ async function importMovie(database, input) {
   });
 }
 
-async function run() {
-  const args = process.argv.slice(2);
-  const apply = args.includes('--apply');
-  const ids = [...new Set(args.filter((arg) => arg !== '--apply'))];
+function parseArgs(args) {
+  const options = {
+    apply: false,
+    fillMissing: false,
+    existing: false,
+    ids: [],
+    list: null,
+    limit: 20,
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--apply') options.apply = true;
+    else if (arg === '--fill-missing') options.fillMissing = true;
+    else if (arg === '--existing') options.existing = true;
+    else if (arg === '--list') options.list = args[++i];
+    else if (arg === '--limit') {
+      const value = args[++i];
+      if (!/^[1-9][0-9]?$/.test(value || ''))
+        throw Error('Limit phải từ 1 đến 50');
+      options.limit = Number(value);
+    } else if (/^[1-9][0-9]{0,8}$/.test(arg)) options.ids.push(arg);
+    else throw Error('Tham số không hợp lệ');
+  }
+  options.ids = [...new Set(options.ids)];
   if (
-    !ids.length ||
-    ids.length > 50 ||
-    ids.some((id) => !/^[1-9]d{0,8}$/.test(id))
+    (options.existing &&
+      (options.list || options.ids.length || !options.fillMissing)) ||
+    options.limit > 50 ||
+    options.ids.length > 50 ||
+    (options.list !== null &&
+      !['now_playing', 'upcoming'].includes(options.list)) ||
+    (options.list && options.ids.length) ||
+    (!options.list && !options.ids.length && !options.existing)
   ) {
     throw Error(
-      'Dùng: npm run movies:import-tmdb -w @skycinema/core -- ID_PHIM [ID_KHAC] [--apply]',
+      'Dùng ID_PHIM hoặc --list now_playing|upcoming [--limit 20] [--apply]',
     );
   }
+  return options;
+}
+
+async function fetchTmdb(path, token, params = {}, fetcher = fetch) {
+  const url = new URL('https://api.themoviedb.org/3/movie/' + path);
+  url.search = new URLSearchParams({ language: 'vi-VN', ...params });
+  const response = await fetcher(url.toString(), {
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+    signal: AbortSignal.timeout(15000),
+    redirect: 'error',
+  });
+  if (!response.ok) throw Error('TMDB trả HTTP ' + response.status);
+  return response.json();
+}
+
+async function getListIds(list, limit, token, fetcher = fetch) {
+  const ids = new Set();
+  for (let page = 1; page <= 10 && ids.size < limit; page++) {
+    const data = z
+      .object({
+        total_pages: z.number().int().nonnegative(),
+        results: z.array(
+          z.object({
+            id: z.number().int().positive(),
+            adult: z.boolean().optional(),
+          }),
+        ),
+      })
+      .parse(
+        await fetchTmdb(
+          list,
+          token,
+          { region: 'VN', page: String(page) },
+          fetcher,
+        ),
+      );
+    for (const movie of data.results) {
+      if (!movie.adult && ids.size < limit) ids.add(String(movie.id));
+    }
+    if (!data.results.length || page >= data.total_pages) break;
+  }
+  return [...ids];
+}
+
+async function run() {
+  const options = parseArgs(process.argv.slice(2));
   const token = process.env.TMDB_READ_ACCESS_TOKEN?.trim();
   if (!token) throw Error('Cần TMDB_READ_ACCESS_TOKEN trong môi trường Core');
-  if (apply && !process.env.DATABASE_URL)
+  if ((options.apply || options.existing) && !process.env.DATABASE_URL)
     throw Error('Cần DATABASE_URL khi ghi dữ liệu');
-  const database = apply ? knex(require('../knexfile.cjs')) : null;
+  const database =
+    options.apply || options.existing ? knex(require('../knexfile.cjs')) : null;
+  const counts = {
+    preview: 0,
+    imported: 0,
+    enriched: 0,
+    skipped: 0,
+    invalid: 0,
+  };
   try {
+    const ids = options.existing
+      ? (
+          await database('movies')
+            .whereNotNull('tmdb_id')
+            .orderBy('tmdb_id')
+            .limit(options.limit)
+            .pluck('tmdb_id')
+        ).map(String)
+      : options.list
+        ? await getListIds(options.list, options.limit, token)
+        : options.ids;
     for (const id of ids) {
-      const response = await fetch(
-        'https://api.themoviedb.org/3/movie/' + id + '?language=vi-VN',
-        {
-          headers: {
-            Authorization: 'Bearer ' + token,
-            Accept: 'application/json',
-          },
-          signal: AbortSignal.timeout(15000),
-          redirect: 'error',
-        },
-      );
-      if (!response.ok)
-        throw Error('TMDB trả HTTP ' + response.status + ' cho phim ' + id);
-      const movie = movieSchema.parse(await response.json());
+      const raw = await fetchTmdb(id, token, {
+        append_to_response: 'credits,videos',
+      });
+      const parsed = movieSchema.safeParse(raw);
+      if (!parsed.success) {
+        if (!options.list && !options.existing) throw parsed.error;
+        counts.invalid++;
+        console.log(
+          JSON.stringify({
+            tmdbId: Number(id),
+            status: 'invalid',
+            reason: 'Thiếu ngày phát hành, thời lượng hoặc metadata hợp lệ',
+          }),
+        );
+        continue;
+      }
+      const movie = parsed.data;
+      if (!extraFields(movie).trailer_url) {
+        movie.videos = movieSchema.shape.videos.parse(
+          await fetchTmdb(id + '/videos', token, { language: 'en-US' }),
+        );
+      }
       if (movie.id !== Number(id)) throw Error('Mã phim trả về không khớp');
-      const status = database ? await importMovie(database, movie) : 'preview';
+      const status = options.apply
+        ? await importMovie(database, movie, options.fillMissing)
+        : 'preview';
+      counts[status]++;
       console.log(
-        JSON.stringify({ tmdbId: movie.id, title: movie.title, status }),
+        JSON.stringify({
+          tmdbId: movie.id,
+          title: movie.title,
+          releaseDate: movie.release_date,
+          ...extraFields(movie),
+          status,
+        }),
       );
     }
+    console.log(
+      JSON.stringify({
+        summary: counts,
+        requested: ids.length,
+        region: options.list ? 'VN' : undefined,
+      }),
+    );
   } finally {
     if (database) await database.destroy();
   }
 }
 
-module.exports = { importMovie, movieSchema, slugify };
+module.exports = {
+  importMovie,
+  extraFields,
+  movieSchema,
+  slugify,
+  parseArgs,
+  fetchTmdb,
+  getListIds,
+};
 if (require.main === module) {
   run().catch((error) => {
     console.error(
