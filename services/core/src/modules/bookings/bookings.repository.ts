@@ -7,6 +7,7 @@ import type { BookingActor, BookingRequestContext } from './guest-session';
 import * as holdsRepo from './bookings-holds.repository';
 import * as checkoutRepo from './bookings-checkout.repository';
 import * as paymentsRepo from './bookings-payments.repository';
+import { updateBookingRefundProjection as persistRefundProjection } from './booking-cancellation.repository';
 import type {
   BookingDetailRecord,
   BookingShowtimeSnapshot,
@@ -17,6 +18,7 @@ import type {
   HoldDetailRecord,
   ReleaseHoldResult,
   ShowtimeOccupancySnapshot,
+  UserBookingsListResult,
 } from './bookings.repository.types';
 
 export * from './bookings.repository.types';
@@ -78,6 +80,13 @@ export class PgBookingsRepository implements BookingsRepository {
     );
   }
 
+  listBookingsByUserId(
+    userId: string,
+    options?: { limit?: number },
+  ): Promise<UserBookingsListResult> {
+    return checkoutRepo.listBookingsByUserId(this.db, userId, options);
+  }
+
   findHistoricalShowtimeSnapshot(
     showtimeId: string,
   ): Promise<BookingShowtimeSnapshot | null> {
@@ -107,5 +116,13 @@ export class PgBookingsRepository implements BookingsRepository {
     payload: PaymentCallbackPayload,
   ): Promise<PaymentCallbackAck['data']> {
     return paymentsRepo.handlePaymentCallbackAtomic(this.db, payload);
+  }
+
+  updateBookingRefundProjection(input: {
+    bookingId: string;
+    refundId: string | null;
+    refundStatus: 'pending' | 'failed' | 'refunded';
+  }): Promise<void> {
+    return persistRefundProjection(this.db, input);
   }
 }

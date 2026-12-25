@@ -178,6 +178,17 @@ export function grantBookingLookupAccess(
   });
 }
 
+export function clearBookingSessionCookies(res: Response): void {
+  const options = {
+    httpOnly: true,
+    sameSite: 'strict' as const,
+    path: '/',
+    secure: env.NODE_ENV === 'production',
+  };
+  res.clearCookie(GUEST_SESSION_COOKIE_NAME, options);
+  res.clearCookie(LOOKUP_SESSION_COOKIE_NAME, options);
+}
+
 export function resolveBookingRequestContext(
   req: Request,
   res: Response,

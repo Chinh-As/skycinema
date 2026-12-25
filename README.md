@@ -2,7 +2,7 @@
 
 SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi rạp tại Việt Nam. Hệ thống hỗ trợ tìm phim và suất chiếu, chọn ghế, thanh toán giả lập, nhận vé QR qua email, vận hành rạp và báo cáo. Nhóm chọn bổ sung đăng nhập Google, cập nhật ghế bằng WebSocket và trợ lý tra cứu dùng LLM.
 
-**Trạng thái hiện tại:** đã triển khai và kiểm chứng cục bộ toàn bộ các luồng chính gồm `auth` (refresh cookie xoay vòng, thu hồi tức thì 0 giây, xác thực email, quên/đổi mật khẩu, hồ sơ, quản trị người dùng `/admin/users`), `movies`, `cinemas`, `bookings` (giữ ghế nguyên tử, SSE real-time `LISTEN/NOTIFY`, reaper tự hết hạn, combo theo rạp, thanh toán thật & hoàn tiền trễ), `payment` (giao dịch, simulator, callback HMAC & refund API), `notification` (outbox từ Core → email giao dịch + QR qua Mailpit), `reports` (dashboard `/admin` và phân tích Recharts/CSV `/admin/reports`), trợ lý công khai `/assistant`, cùng gói dùng chung `@skycinema/service-kit` (Pino, graceful shutdown 503 drain, W3C `traceparent`, Prometheus `/metrics`). Chưa triển khai cloud (Vercel/Render).
+**Trạng thái hiện tại (2026-12-24):** đã triển khai và kiểm chứng cục bộ toàn bộ các luồng chính gồm `auth` (refresh cookie xoay vòng, thu hồi tức thì 0 giây, xác thực email, quên/đổi mật khẩu, hồ sơ, quản trị người dùng `/admin/users`, Google OAuth 2.0 + PKCE), `movies`, `cinemas`, `bookings` (giữ ghế nguyên tử, đồng bộ ghế real-time qua WebSocket `/api/v1/showtimes/:showtimeId/seats/stream` & SSE `LISTEN/NOTIFY`, reaper tự hết hạn, combo theo rạp, thanh toán thật qua Core BFF, hủy/hoàn tiền, soát vé `/admin/check-in` và khán giả `/admin/showtimes/:showtimeId/audience`), `payment` (giao dịch, simulator, callback HMAC & refund API), `notification` (email xác thực tài khoản + outbox từ Core → email giao dịch & vé QR qua Mailpit), `reports` (dashboard `/admin` và phân tích Recharts/CSV `/admin/reports`), widget trợ lý công khai trong `CustomerLayout` (chưa nối LLM server), cùng gói dùng chung `@skycinema/service-kit` (Pino, graceful shutdown 503 drain, W3C `traceparent`, Prometheus `/metrics`). Chưa triển khai cloud (Vercel/Render).
 
 ### Migration sản xuất (Production)
 
@@ -115,20 +115,20 @@ suất chiếu, đặt chỗ, vé và báo cáo.
 
 ### Chức năng bắt buộc cần triển khai
 
-- [ ] Đăng ký, đăng nhập, `/me` và middleware phân quyền đã chạy; còn xác thực email, hồ sơ, refresh token, quên/đặt lại mật khẩu và quản trị người dùng.
+- [x] Đăng ký, xác thực email, đăng nhập, hồ sơ, JWT/refresh token xoay vòng, quên/đặt lại mật khẩu, quản trị người dùng và phân quyền 5 vai trò.
 - [x] Tìm phim/suất với autocomplete; lọc rạp, ngày, định dạng và khung giờ.
 - [x] Quản lý phim/thể loại, cụm rạp, phòng, ghế, suất, bảng giá và combo.
-- [x] Chọn/giữ ghế, chống đặt trùng và tính giá phía server (còn WebSocket đồng bộ thời gian thực).
-- [ ] Guest/customer checkout, tạo giao dịch Payment qua Core proxy và nhận callback HMAC đã chạy; còn nối UI thanh toán thật qua Core BFF.
-- [ ] Vé QR qua email, lịch sử, tra cứu và hủy theo chính sách (đã có tra cứu `POST /api/v1/bookings/lookup` và trang chi tiết/lịch sử; còn API hủy đơn và gửi email vé QR).
-- [ ] Danh sách khán giả, check-in và vận hành trạng thái suất (đã có vận hành trạng thái suất và UI soát vé/khán giả; còn nối API check-in/khán giả).
-- [ ] Thống kê doanh thu, vé bán và tỉ lệ lấp đầy theo phim/rạp/thời gian.
-- [ ] Hoàn thiện bảo mật, kiểm thử, responsive, hiệu năng và cloud theo đề.
+- [x] Chọn/giữ ghế, đồng bộ trạng thái thời gian thực (WebSocket + SSE), chống đặt trùng và tính giá phía server.
+- [x] Guest/customer checkout, thanh toán giả lập qua Core BFF, callback HMAC và xác nhận đặt chỗ.
+- [x] Vé QR qua email (outbox + Notification), lịch sử, tra cứu và hủy/hoàn tiền theo chính sách.
+- [x] Danh sách khán giả, check-in hai bước và vận hành trạng thái suất.
+- [x] Thống kê doanh thu, vé bán và tỉ lệ lấp đầy theo phim/rạp/thời gian (dashboard `/admin`, báo cáo Recharts & xuất CSV `/admin/reports`).
+- [ ] Hoàn thiện nghiệm thu bảo mật, hiệu năng và triển khai cloud (Vercel/Render) theo đề.
 
 ### Phần mở rộng đã chọn
 
-- [ ] Google Login, sau đó dùng phiên JWT/refresh token của hệ thống.
-- [ ] WebSocket cập nhật giữ/giải phóng/bán ghế theo từng suất.
+- [x] Google Login (OAuth 2.0 + PKCE + liên kết/hủy liên kết), sau đó dùng phiên JWT/refresh token của hệ thống.
+- [x] WebSocket (`/api/v1/showtimes/:showtimeId/seats/stream`) cập nhật giữ/giải phóng/bán ghế theo từng suất.
 - [x] Trợ lý LLM tra cứu dữ liệu công khai và hướng dẫn; không tự đặt/hủy/thanh toán hoặc đọc dữ liệu riêng của khách.
 
 ### Chính sách nhóm đã thống nhất
@@ -162,13 +162,18 @@ skycinema/
 │   ├── payment/                   # Dịch vụ thanh toán
 │   └── notification/              # Dịch vụ thông báo
 │       # Mỗi service có src/, migrations/, seeds/ và README.md
-├── packages/contracts/            # Schema zod và kiểu dữ liệu chung
+├── packages/
+│   ├── contracts/                 # Schema zod và kiểu dữ liệu chung
+│   └── service-kit/               # Runtime Express/Knex/metrics/telemetry chung
 ├── docs/
 │   ├── design.md                  # Quy tắc giao diện chung
 │   └── database/                  # Thiết kế bảng và nơi nộp ERD
 ├── tests/
 │   ├── scaffold.test.ts           # API contract mẫu
-│   └── e2e/scaffold.spec.ts        # Kiểm thử giao diện khung
+│   ├── cinemas/                   # Bộ test mô-đun rạp & suất chiếu
+│   ├── integration/               # Integration test Payment & Notification
+│   ├── web/                       # Unit/component test frontend
+│   └── e2e/                       # Kiểm thử Playwright E2E
 ├── .github/workflows/ci.yml
 ├── compose.yaml
 ├── Dockerfile                     # Build backend theo WORKSPACE
@@ -178,7 +183,7 @@ skycinema/
 └── README.md
 ```
 
-Không sửa trực tiếp `dist/` hoặc `node_modules/`. Các mô-đun `auth`, `movies`, `cinemas`, `bookings`, `payments` và `assistant` đã có mã nguồn triển khai và README riêng; `reports` và `notification/src/modules/integration` hiện vẫn là điểm chờ triển khai.
+Không sửa trực tiếp `dist/` hoặc `node_modules/`. Các mô-đun `auth`, `movies`, `cinemas`, `bookings`, `reports`, `payments`, `notification` và `assistant` đều đã có mã nguồn triển khai thực tế.
 
 ## 7. Bắt đầu làm việc với repository
 
@@ -236,7 +241,7 @@ copy .env.example .env
 docker compose up --build -d --wait
 ```
 
-Chỉ copy `.env` ở lần thiết lập đầu; không ghi đè cấu hình đã có. Compose có giá trị mặc định cho local. Khi khởi động, backend tự chạy migration và seed mẫu trước khi phục vụ API.
+Chỉ copy `.env` ở lần thiết lập đầu; không ghi đè cấu hình đã có. Compose có giá trị mặc định cho local. Container backend không tự chạy `db:migrate` hay `db:seed` lúc khởi động (`Dockerfile` chỉ chạy `npm run start`); sau khi dựng DB lần đầu cần chạy migration và seed bằng các lệnh `npm run db:migrate`/`db:seed` bên dưới.
 
 | Thành phần              | Địa chỉ local              |
 | ----------------------- | -------------------------- |
@@ -310,7 +315,7 @@ Frontend phát triển chạy tại http://localhost:5173; Vite proxy `/api` đ�
 
 ### Hiện tại
 
-Core đã có seed cho 4 tài khoản demo (`admin`, `manager`, `staff`, `customer` — xem [tài khoản demo Auth](services/core/src/modules/auth/README.md) và lệnh `npm run db:reset-demo -w @skycinema/core`), cùng dữ liệu mẫu phim/thể loại, cụm rạp/phòng/ghế, suất chiếu và combo. Payment và Notification cũng đã có seed mẫu cho giao dịch và email thử nghiệm. Trang quản trị hiện yêu cầu đăng nhập qua `AuthContext`; một số route (`/admin`, `/admin/users`, `/admin/reports`, `/profile`, `/verify-email`, `/forgot-password`, `/reset-password`) vẫn đang là placeholder.
+Core đã có seed cho 4 tài khoản demo (`admin`, `manager`, `staff`, `customer` — xem [tài khoản demo Auth](services/core/src/modules/auth/README.md) và lệnh `npm run db:reset-demo -w @skycinema/core`), cùng dữ liệu mẫu phim/thể loại, cụm rạp/phòng/ghế, suất chiếu và combo. Payment và Notification cũng đã có seed mẫu cho giao dịch và email thử nghiệm. Các route quản trị (`/admin`, `/admin/users`, `/admin/reports`, `/admin/movies`, `/admin/cinemas`, `/admin/bookings`, `/admin/check-in`, ...) và tài khoản (`/profile`, `/verify-email`, `/forgot-password`, `/reset-password`) đều đã kết nối màn hình thực tế và bảo vệ theo vai trò qua `AuthContext` / `RequireRole`.
 
 ### Dữ liệu cần chuẩn bị
 
@@ -413,7 +418,7 @@ Chưa có ngày cụ thể để quy đổi lịch tuần. Ưu tiên yêu cầu 
 
 Khi nộp cần repo cấp quyền giảng viên và lịch sử commit/PR; README cài đặt/biến môi trường/tài khoản demo; URL cloud SPA/Swagger; báo cáo PDF về yêu cầu, kiến trúc, CSDL/API/frontend, bảo mật, kiểm thử/hiệu năng và quy trình; video tối đa 15 phút trình bày 5 luồng trên bản triển khai. Không đưa token hoặc khóa truy cập vào repository.
 
-## Bàn giao tuần 1 — Chính
+## Bàn giao tuần 1 — Chính (lịch sử)
 
 - [Sản phẩm, vị trí mã nguồn và hướng dẫn demo](docs/week-1-chinh.md).
-- Giao diện mẫu: `/payments?bookingRef=SKY-DEMO-0001` và `/payments/result?bookingRef=SKY-DEMO-0001`; đủ chờ/thành công/thất bại/hết hạn, chưa nối Core thật.
+- Giao diện preview tuần 1 (`/payments?bookingRef=SKY-DEMO-0001` và `/payments/result?bookingRef=SKY-DEMO-0001`) hiện chỉ bật khi `DEV` hoặc `VITE_ENABLE_PREVIEW=true`; luồng thanh toán thật đã kết nối qua Core BFF.

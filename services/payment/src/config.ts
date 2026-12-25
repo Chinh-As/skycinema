@@ -71,6 +71,7 @@ const envSchema = z
       for (const key of [
         'PAYMENT_SERVICE_SECRET',
         'PAYMENT_CALLBACK_SECRET',
+        'METRICS_TOKEN',
       ] as const) {
         if (value[key].length < 32)
           ctx.addIssue({

@@ -19,6 +19,8 @@ import {
   type HoldDetailRecord,
   type ReleaseHoldResult,
   type ShowtimeOccupancySnapshot,
+  type UserBookingSummaryRecord,
+  type UserBookingsListResult,
 } from '../../services/core/src/modules/bookings/bookings.repository';
 import {
   isSameActor,
@@ -62,6 +64,7 @@ export class InMemoryBookingsRepository implements BookingsRepository {
     BookingShowtimeSnapshot
   >();
   private readonly bookingTxIds = new Map<string, Set<string>>();
+  private readonly bookingRefundIds = new Map<string, string>();
   private readonly paymentEvents = new Map<
     string,
     {
@@ -650,8 +653,9 @@ export class InMemoryBookingsRepository implements BookingsRepository {
       const totalVnd = seatsSubtotalVnd + combosSubtotalVnd;
 
       const finalUserId = input.context.auth?.userId ?? hold.userId;
-      const finalGuestSessionHash =
-        input.context.guestSessionHash ?? hold.guestSessionHash;
+      const finalGuestSessionHash = finalUserId
+        ? null
+        : (input.context.guestSessionHash ?? hold.guestSessionHash);
 
       hold.status = 'converted';
       for (const item of hold.items) {
@@ -821,6 +825,82 @@ export class InMemoryBookingsRepository implements BookingsRepository {
         }
       }
       return null;
+    });
+  }
+
+  async listBookingsByUserId(
+    userId: string,
+    options?: { limit?: number },
+  ): Promise<UserBookingsListResult> {
+    return this.runSerialized(async () => {
+      const serverNow = this.nowProvider();
+      const safeLimit = Math.max(
+        1,
+        Math.min(200, Math.trunc(options?.limit ?? 200)),
+      );
+      const owned = Array.from(this.bookings.values()).filter(
+        (booking) => booking.userId === userId,
+      );
+
+      for (const found of owned) {
+        if (
+          found.status === 'pending_payment' &&
+          found.holdExpiresAt.getTime() <= serverNow.getTime()
+        ) {
+          found.status = 'expired';
+          found.expiredAt = serverNow;
+          found.statusHistory.push({
+            fromStatus: 'pending_payment',
+            toStatus: 'expired',
+            reason: 'Hết hạn giữ ghế trước khi thanh toán hoàn tất',
+            actorType: 'system',
+            createdAtIso: serverNow.toISOString(),
+          });
+          for (const bs of this.bookedSeats) {
+            if (
+              bs.showtimeId === found.showtimeId &&
+              found.seats.some((s) => s.seatId === bs.seatId)
+            ) {
+              bs.isActive = false;
+            }
+          }
+        }
+      }
+
+      owned.sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() ||
+          b.id.localeCompare(a.id),
+      );
+
+      const bookings: UserBookingSummaryRecord[] = owned
+        .slice(0, safeLimit)
+        .map((booking) => ({
+          id: booking.id,
+          bookingCode: booking.bookingCode,
+          showtimeId: booking.showtimeId,
+          showtimeSnapshot: booking.showtimeSnapshot
+            ? { ...booking.showtimeSnapshot }
+            : null,
+          status: booking.status,
+          totalVnd: booking.totalVnd,
+          holdExpiresAt: new Date(booking.holdExpiresAt.getTime()),
+          createdAt: new Date(booking.createdAt.getTime()),
+          refundStatus: booking.refundStatus ?? 'none',
+          refundAmountVnd:
+            booking.refundAmountVnd ??
+            (booking.refundStatus && booking.refundStatus !== 'none'
+              ? booking.totalVnd
+              : 0),
+          seats: booking.seats.map((seat) => ({
+            seatCode: seat.seatCode,
+            seatType: seat.seatType,
+            seatCount: seat.seatCount,
+            unitPriceVnd: seat.unitPriceVnd,
+          })),
+        }));
+
+      return { bookings, serverNow };
     });
   }
 
@@ -1035,6 +1115,46 @@ export class InMemoryBookingsRepository implements BookingsRepository {
         outcome: 'confirmed',
         refundRequired: false,
       };
+    });
+  }
+
+  async updateBookingRefundProjection(input: {
+    bookingId: string;
+    refundId: string | null;
+    refundStatus: 'pending' | 'failed' | 'refunded';
+  }): Promise<void> {
+    return this.runSerialized(async () => {
+      const booking = this.bookings.get(input.bookingId);
+      if (!booking) {
+        throw new BookingsError(
+          404,
+          'BOOKING_NOT_FOUND',
+          'Không tìm thấy đơn đặt chỗ.',
+        );
+      }
+      const existingRefundId = this.bookingRefundIds.get(input.bookingId);
+      if (
+        existingRefundId &&
+        input.refundId &&
+        existingRefundId !== input.refundId
+      ) {
+        throw new BookingsError(
+          409,
+          'REFUND_CONFLICT',
+          'Mã hoàn tiền không khớp đơn đặt chỗ.',
+        );
+      }
+      if (
+        booking.refundStatus === 'refunded' &&
+        input.refundStatus !== 'refunded'
+      ) {
+        return;
+      }
+      if (input.refundId) {
+        this.bookingRefundIds.set(input.bookingId, input.refundId);
+      }
+      booking.refundStatus = input.refundStatus;
+      booking.refundAmountVnd = booking.totalVnd;
     });
   }
 }

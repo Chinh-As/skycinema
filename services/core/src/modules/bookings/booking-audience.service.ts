@@ -57,7 +57,12 @@ export class BookingAudienceService {
     showtimeId: string,
     auth: AuthenticatedUser | null,
   ): Promise<AudienceTicketDto[]> {
-    await resolveStaffShowtime(showtimeId, auth, this.layoutProvider);
+    await resolveStaffShowtime(
+      showtimeId,
+      auth,
+      this.layoutProvider,
+      this.database,
+    );
     return listAudienceTickets(this.database, showtimeId);
   }
 
@@ -70,6 +75,7 @@ export class BookingAudienceService {
       showtimeId,
       auth,
       this.layoutProvider,
+      this.database,
     );
     const ticket = await getTicketForValidation(
       this.database,
@@ -77,6 +83,10 @@ export class BookingAudienceService {
     );
     if (!ticket)
       return { valid: false, reasonCode: 'TICKET_NOT_FOUND', ticket: null };
+
+    if (ticket.cinemaId !== showtime.cinemaId) {
+      return { valid: false, reasonCode: 'WRONG_CINEMA', ticket: null };
+    }
 
     const preview = {
       ticketCode: ticket.ticketCode,
@@ -103,9 +113,6 @@ export class BookingAudienceService {
     }
     if (ticket.showtimeId !== showtimeId) {
       return { valid: false, reasonCode: 'WRONG_SHOWTIME', ticket: preview };
-    }
-    if (ticket.cinemaId !== showtime.cinemaId) {
-      return { valid: false, reasonCode: 'WRONG_CINEMA', ticket: preview };
     }
     return { valid: true, reasonCode: null, ticket: preview };
   }

@@ -56,11 +56,20 @@ export function createNotificationMailer(options: {
   port: number;
   from: string;
 }): NotificationMailer {
+  const LOCAL_SMTP_HOSTS = new Set([
+    'localhost',
+    '127.0.0.1',
+    'mailpit',
+    '::1',
+  ]);
+  const isLocalHost = LOCAL_SMTP_HOSTS.has(options.host);
+  const secure = !isLocalHost && options.port === 465;
   const transporter = nodemailer.createTransport({
     host: options.host,
     port: options.port,
-    secure: false,
-    ignoreTLS: true,
+    secure,
+    ignoreTLS: isLocalHost,
+    requireTLS: !isLocalHost && !secure,
     connectionTimeout: 5000,
     greetingTimeout: 5000,
     socketTimeout: 8000,
@@ -166,6 +175,7 @@ export function createNotificationEmailService(options: {
           template_data_encrypted: encrypted,
           payload_key_version: 1,
           payload_expires_at: new Date(at.getTime() + payloadTtlMs),
+          dispatch_mode: 'async',
           status: 'pending',
           attempt_count: 0,
           max_attempts: 3,
@@ -220,6 +230,13 @@ export function createNotificationEmailService(options: {
         const res = await trx.raw<{
           rows: Array<{
             id: string;
+            status:
+              | 'pending'
+              | 'sending'
+              | 'retry_wait'
+              | 'sent'
+              | 'failed'
+              | 'cancelled';
             recipient_email: string;
             template_data_encrypted: string | null;
             attempt_count: number;
@@ -227,14 +244,14 @@ export function createNotificationEmailService(options: {
           }>;
         }>(
           `
-          SELECT id, recipient_email, template_data_encrypted, attempt_count, max_attempts
+          SELECT id, status, recipient_email, template_data_encrypted, attempt_count, max_attempts
           FROM notification_jobs
-          WHERE (
-            status IN ('pending', 'retry_wait') AND next_attempt_at <= ?
-          ) OR (
-            status = 'sending' AND locked_until <= ?
-          )
-          ORDER BY next_attempt_at ASC
+          WHERE dispatch_mode = 'async'
+            AND (
+              (status IN ('pending', 'retry_wait') AND next_attempt_at <= ?)
+              OR (status = 'sending' AND locked_until <= ?)
+            )
+          ORDER BY COALESCE(next_attempt_at, locked_until, created_at) ASC
           LIMIT 1
           FOR UPDATE SKIP LOCKED
           `,
@@ -243,25 +260,59 @@ export function createNotificationEmailService(options: {
         const job = res.rows[0];
         if (!job) return null;
 
+        if (job.status === 'sending') {
+          await trx('notification_attempts')
+            .where({ job_id: job.id, status: 'sending' })
+            .update({
+              status: 'unknown',
+              error_code: 'LEASE_EXPIRED',
+              finished_at: at,
+            });
+        }
+
+        if (job.attempt_count >= job.max_attempts) {
+          await trx('notification_jobs').where({ id: job.id }).update({
+            status: 'failed',
+            locked_until: null,
+            lease_token: null,
+            last_error_code: 'RETRY_EXHAUSTED',
+            template_data_encrypted: null,
+            payload_key_version: null,
+            next_attempt_at: null,
+            updated_at: at,
+          });
+          return { kind: 'exhausted' as const };
+        }
+
         const nextAttemptNo = job.attempt_count + 1;
+        const leaseToken = randomUUID();
         await trx('notification_jobs').where({ id: job.id }).update({
           status: 'sending',
           attempt_count: nextAttemptNo,
           locked_until: leaseUntil,
+          lease_token: leaseToken,
           updated_at: at,
         });
         const attemptId = randomUUID();
         await trx('notification_attempts').insert({
           id: attemptId,
           job_id: job.id,
+          lease_token: leaseToken,
           attempt_no: nextAttemptNo,
           status: 'sending',
           started_at: at,
         });
-        return { ...job, attemptId, attemptNo: nextAttemptNo };
+        return {
+          kind: 'claimed' as const,
+          ...job,
+          attemptId,
+          attemptNo: nextAttemptNo,
+          leaseToken,
+        };
       });
 
       if (!claimed) return false;
+      if (claimed.kind === 'exhausted') return true;
 
       try {
         if (!claimed.template_data_encrypted) {
@@ -280,20 +331,35 @@ export function createNotificationEmailService(options: {
         );
         const finished = now();
         await options.database.transaction(async (trx) => {
+          const changed = await trx('notification_jobs')
+            .where({
+              id: claimed.id,
+              lease_token: claimed.leaseToken,
+              status: 'sending',
+            })
+            .update({
+              status: 'sent',
+              sent_at: finished,
+              locked_until: null,
+              lease_token: null,
+              last_error_code: null,
+              template_data_encrypted: null,
+              payload_key_version: null,
+              updated_at: finished,
+            })
+            .returning('id');
+          if (!changed.length) return;
           await trx('notification_attempts')
-            .where({ id: claimed.attemptId })
+            .where({
+              id: claimed.attemptId,
+              lease_token: claimed.leaseToken,
+              status: 'sending',
+            })
             .update({
               status: 'accepted',
               smtp_message_id: smtpMessageId.slice(0, 255),
               finished_at: finished,
             });
-          await trx('notification_jobs').where({ id: claimed.id }).update({
-            status: 'sent',
-            sent_at: finished,
-            locked_until: null,
-            last_error_code: null,
-            updated_at: finished,
-          });
         });
       } catch (err) {
         const finished = now();
@@ -303,21 +369,37 @@ export function createNotificationEmailService(options: {
         const exhausted = claimed.attemptNo >= claimed.max_attempts;
         const nextDelayMs = Math.min(60_000, 1000 * 2 ** claimed.attemptNo);
         await options.database.transaction(async (trx) => {
+          const changed = await trx('notification_jobs')
+            .where({
+              id: claimed.id,
+              lease_token: claimed.leaseToken,
+              status: 'sending',
+            })
+            .update({
+              status: exhausted ? 'failed' : 'retry_wait',
+              locked_until: null,
+              lease_token: null,
+              last_error_code: errorCode,
+              next_attempt_at: exhausted
+                ? null
+                : new Date(finished.getTime() + nextDelayMs),
+              ...(exhausted
+                ? { template_data_encrypted: null, payload_key_version: null }
+                : {}),
+              updated_at: finished,
+            })
+            .returning('id');
+          if (!changed.length) return;
           await trx('notification_attempts')
-            .where({ id: claimed.attemptId })
+            .where({
+              id: claimed.attemptId,
+              lease_token: claimed.leaseToken,
+              status: 'sending',
+            })
             .update({
               status: 'rejected',
               error_code: errorCode,
               finished_at: finished,
-            });
-          await trx('notification_jobs')
-            .where({ id: claimed.id })
-            .update({
-              status: exhausted ? 'failed' : 'retry_wait',
-              locked_until: null,
-              last_error_code: errorCode,
-              next_attempt_at: new Date(finished.getTime() + nextDelayMs),
-              updated_at: finished,
             });
         });
       }

@@ -12,6 +12,8 @@ import type {
   StaffBookingListQuery,
   SeatHoldDetailResponse,
   ShowtimeSeatsResponse,
+  UserBookingListQuery,
+  UserBookingListResponse,
 } from '@skycinema/contracts';
 import type { Knex } from 'knex';
 import { env } from '../../config';
@@ -152,6 +154,13 @@ export class BookingsService {
     email: string,
   ): Promise<{ bookingId: string; summary: LookupBookingSummary }> {
     return this.lookup.lookupGuestBooking(bookingCode, email);
+  }
+
+  listUserBookings(
+    userId: string,
+    query: UserBookingListQuery,
+  ): Promise<UserBookingListResponse['data']> {
+    return this.lookup.listUserBookings(userId, query);
   }
 
   createPaymentTransaction(

@@ -16,15 +16,20 @@ const coreProd = {
   PAYMENT_SERVICE_SECRET: strong('payment-service'),
   PAYMENT_CALLBACK_SECRET: strong('payment-callback'),
   NOTIFICATION_SERVICE_SECRET: strong('notification-service'),
+  NOTIFICATION_SERVICE_TOKEN: strong('notification-token'),
+  METRICS_TOKEN: strong('metrics'),
 };
 const paymentProd = {
   ...base,
   PAYMENT_SERVICE_SECRET: strong('payment-service'),
   PAYMENT_CALLBACK_SECRET: strong('payment-callback'),
+  METRICS_TOKEN: strong('metrics'),
 };
 const notificationProd = {
   ...base,
   NOTIFICATION_SERVICE_SECRET: strong('notification-service'),
+  NOTIFICATION_SERVICE_TOKEN: strong('notification-token'),
+  METRICS_TOKEN: strong('metrics'),
   DEMO_PAYLOAD_KEY: hexKey,
 };
 
@@ -44,8 +49,14 @@ describe('Core production config', () => {
     'JWT_ACCESS_SECRET',
     'PAYMENT_SERVICE_SECRET',
     'NOTIFICATION_SERVICE_SECRET',
+    'NOTIFICATION_SERVICE_TOKEN',
+    'METRICS_TOKEN',
   ] as const)('rejects missing %s', (key) => {
     expect(() => parseCoreEnv(without(coreProd, key))).toThrow(key);
+  });
+
+  it('removes the unused EMAIL_VERIFICATION_REQUIRED flag', () => {
+    expect('EMAIL_VERIFICATION_REQUIRED' in parseCoreEnv(coreProd)).toBe(false);
   });
 
   it('rejects missing or default PAYMENT_CALLBACK_SECRET', () => {
@@ -109,15 +120,16 @@ describe('Payment production config', () => {
     expect(parsePaymentEnv(paymentProd).ENABLE_API_DOCS).toBe(false);
   });
 
-  it.each(['PAYMENT_SERVICE_SECRET', 'PAYMENT_CALLBACK_SECRET'] as const)(
-    'rejects missing and short %s',
-    (key) => {
-      expect(() => parsePaymentEnv(without(paymentProd, key))).toThrow(key);
-      expect(() =>
-        parsePaymentEnv({ ...paymentProd, [key]: 'x'.repeat(31) }),
-      ).toThrow(key);
-    },
-  );
+  it.each([
+    'PAYMENT_SERVICE_SECRET',
+    'PAYMENT_CALLBACK_SECRET',
+    'METRICS_TOKEN',
+  ] as const)('rejects missing and short %s', (key) => {
+    expect(() => parsePaymentEnv(without(paymentProd, key))).toThrow(key);
+    expect(() =>
+      parsePaymentEnv({ ...paymentProd, [key]: 'x'.repeat(31) }),
+    ).toThrow(key);
+  });
 
   it('keeps development startup unchanged', () => {
     const env = parsePaymentEnv({ ...base, NODE_ENV: 'development' });
@@ -145,16 +157,55 @@ describe('Notification production config', () => {
     ).toThrow();
   });
 
-  it('requires a 64-hex DEMO_PAYLOAD_KEY even when demo email is disabled', () => {
+  it.each(['METRICS_TOKEN', 'NOTIFICATION_SERVICE_TOKEN'] as const)(
+    'rejects missing and short %s',
+    (key) => {
+      expect(() =>
+        parseNotificationEnv(without(notificationProd, key)),
+      ).toThrow(key);
+      expect(() =>
+        parseNotificationEnv({ ...notificationProd, [key]: 'x'.repeat(31) }),
+      ).toThrow(key);
+    },
+  );
+
+  it('accepts NOTIFICATION_PAYLOAD_KEY alone when demo email is disabled', () => {
+    const env = parseNotificationEnv({
+      ...without(notificationProd, 'DEMO_PAYLOAD_KEY'),
+      NOTIFICATION_PAYLOAD_KEY: hexKey,
+      DEMO_EMAIL_ENABLED: 'false',
+    });
+    expect(env.ENABLE_API_DOCS).toBe(false);
+  });
+
+  it('accepts legacy DEMO_PAYLOAD_KEY alone', () => {
+    const env = parseNotificationEnv({
+      ...notificationProd,
+      DEMO_EMAIL_ENABLED: 'false',
+    });
+    expect(env.ENABLE_API_DOCS).toBe(false);
+  });
+
+  it('rejects missing or invalid payload keys in production', () => {
     expect(() =>
       parseNotificationEnv({
         ...without(notificationProd, 'DEMO_PAYLOAD_KEY'),
+        NOTIFICATION_PAYLOAD_KEY: '',
         DEMO_EMAIL_ENABLED: 'false',
       }),
-    ).toThrow('DEMO_PAYLOAD_KEY');
+    ).toThrow('NOTIFICATION_PAYLOAD_KEY');
     expect(() =>
-      parseNotificationEnv({ ...notificationProd, DEMO_PAYLOAD_KEY: 'abc' }),
-    ).toThrow('DEMO_PAYLOAD_KEY');
+      parseNotificationEnv({
+        ...notificationProd,
+        NOTIFICATION_PAYLOAD_KEY: 'abc',
+      }),
+    ).toThrow('NOTIFICATION_PAYLOAD_KEY');
+    expect(() =>
+      parseNotificationEnv({
+        ...notificationProd,
+        DEMO_PAYLOAD_KEY: 'abc',
+      }),
+    ).toThrow('NOTIFICATION_PAYLOAD_KEY');
   });
 
   it('keeps development startup unchanged', () => {

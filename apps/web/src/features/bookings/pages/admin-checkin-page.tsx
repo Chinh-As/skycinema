@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { Suspense, lazy, useCallback, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -27,7 +27,11 @@ import {
   validateStaffTicket,
 } from '../bookings-api';
 import type { TicketValidationResponse } from '@skycinema/contracts';
-import { TicketQrScanner } from '../components/ticket-qr-scanner';
+const LazyTicketQrScanner = lazy(() =>
+  import('../components/ticket-qr-scanner').then((mod) => ({
+    default: mod.TicketQrScanner,
+  })),
+);
 
 interface CheckInLogEntry {
   id: string;
@@ -53,11 +57,16 @@ const rejectionMessages: Record<
 export default function AdminCheckInPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
 
   const [activeShowtimeId, setActiveShowtimeId] = useState('');
 
   const [ticketCodeInput, setTicketCodeInput] = useState('');
+  const ticketCodeInputRef = useRef(ticketCodeInput);
+  const updateTicketCodeInput = useCallback((value: string) => {
+    ticketCodeInputRef.current = value;
+    setTicketCodeInput(value);
+  }, []);
   const [cameraActive, setCameraActive] = useState(false);
   const [validationResult, setValidationResult] =
     useState<ValidationResult | null>(null);
@@ -67,50 +76,54 @@ export default function AdminCheckInPage() {
   const [logs, setLogs] = useState<CheckInLogEntry[]>([]);
 
   const showtimeOptionsQuery = useQuery({
-    queryKey: ['staff-showtimes', Boolean(accessToken)],
+    queryKey: ['staff-showtimes', user?.id ?? null],
     queryFn: () => fetchStaffShowtimes({ accessToken }),
+    enabled: Boolean(accessToken),
   });
   const showtimeOptions = showtimeOptionsQuery.data ?? [];
   const selectedShowtimeId =
     activeShowtimeId || showtimeOptions[0]?.showtimeId || '';
   const audienceQuery = useQuery({
-    queryKey: ['admin-showtime-audience', selectedShowtimeId],
+    queryKey: ['admin-showtime-audience', user?.id ?? null, selectedShowtimeId],
     queryFn: () => fetchShowtimeAudience(selectedShowtimeId, { accessToken }),
-    enabled: Boolean(selectedShowtimeId),
+    enabled: Boolean(accessToken) && Boolean(selectedShowtimeId),
   });
 
-  const handleCheckTicket = async (codeOverride?: string) => {
-    const code = codeOverride ?? ticketCodeInput;
-    if (codeOverride !== undefined) setTicketCodeInput(codeOverride);
-    if (!selectedShowtimeId || !code.trim()) return;
-    setIsChecking(true);
-    setConfirmBanner(null);
-    try {
-      const res = await validateStaffTicket(selectedShowtimeId, code, {
-        accessToken,
-      });
-      setValidationResult(res);
-      if (!res.valid) {
-        setLogs((prev) => [
-          {
-            id: `${Date.now()}`,
-            tone: res.reasonCode === 'WRONG_SHOWTIME' ? 'warning' : 'danger',
-            text: `${code.trim().toUpperCase()}: ${rejectionMessages[res.reasonCode]}`,
-          },
-          ...prev.slice(0, 5),
-        ]);
+  const handleCheckTicket = useCallback(
+    async (codeOverride?: string) => {
+      const code = codeOverride ?? ticketCodeInputRef.current;
+      if (codeOverride !== undefined) updateTicketCodeInput(codeOverride);
+      if (!selectedShowtimeId || !code.trim()) return;
+      setIsChecking(true);
+      setConfirmBanner(null);
+      try {
+        const res = await validateStaffTicket(selectedShowtimeId, code, {
+          accessToken,
+        });
+        setValidationResult(res);
+        if (!res.valid) {
+          setLogs((prev) => [
+            {
+              id: `${Date.now()}`,
+              tone: res.reasonCode === 'WRONG_SHOWTIME' ? 'warning' : 'danger',
+              text: `${code.trim().toUpperCase()}: ${rejectionMessages[res.reasonCode]}`,
+            },
+            ...prev.slice(0, 5),
+          ]);
+        }
+      } catch (error) {
+        toast({
+          title: 'Không thể kiểm tra vé',
+          description:
+            error instanceof Error ? error.message : 'Vui lòng thử lại.',
+          variant: 'error',
+        });
+      } finally {
+        setIsChecking(false);
       }
-    } catch (error) {
-      toast({
-        title: 'Không thể kiểm tra vé',
-        description:
-          error instanceof Error ? error.message : 'Vui lòng thử lại.',
-        variant: 'error',
-      });
-    } finally {
-      setIsChecking(false);
-    }
-  };
+    },
+    [accessToken, selectedShowtimeId, toast, updateTicketCodeInput],
+  );
 
   const handleConfirmCheckIn = async () => {
     if (!validationResult?.valid || isConfirming) return;
@@ -138,7 +151,11 @@ export default function AdminCheckInPage() {
         ...prev.slice(0, 5),
       ]);
       await queryClient.invalidateQueries({
-        queryKey: ['admin-showtime-audience', selectedShowtimeId],
+        queryKey: [
+          'admin-showtime-audience',
+          user?.id ?? null,
+          selectedShowtimeId,
+        ],
       });
       setValidationResult(null);
     } catch (error) {
@@ -156,22 +173,12 @@ export default function AdminCheckInPage() {
   const onTicketCode = useCallback(
     (ticketCode: string) => {
       setCameraActive(false);
-      setTicketCodeInput(ticketCode);
-      void validateStaffTicket(selectedShowtimeId, ticketCode, { accessToken })
-        .then(setValidationResult)
-        .catch((error: unknown) =>
-          toast({
-            title: 'Không thể kiểm tra vé',
-            description:
-              error instanceof Error ? error.message : 'Vui lòng thử lại.',
-            variant: 'error',
-          }),
-        );
+      void handleCheckTicket(ticketCode);
     },
-    [accessToken, selectedShowtimeId, toast],
+    [handleCheckTicket],
   );
 
-  if (audienceQuery.isError) {
+  if (showtimeOptionsQuery.isError || audienceQuery.isError) {
     return (
       <div className="grid min-w-0 gap-6">
         <title>Soát vé · SkyCinema</title>
@@ -185,7 +192,14 @@ export default function AdminCheckInPage() {
             action={
               <Button
                 type="button"
-                onClick={() => void audienceQuery.refetch()}
+                onClick={() => {
+                  if (showtimeOptionsQuery.isError) {
+                    void showtimeOptionsQuery.refetch();
+                  }
+                  if (audienceQuery.isError) {
+                    void audienceQuery.refetch();
+                  }
+                }}
               >
                 Thử lại
               </Button>
@@ -217,12 +231,19 @@ export default function AdminCheckInPage() {
         title="Soát vé"
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button asChild variant="outline">
-              <Link to={`/admin/showtimes/${selectedShowtimeId}/audience`}>
+            {selectedShowtimeId ? (
+              <Button asChild variant="outline">
+                <Link to={`/admin/showtimes/${selectedShowtimeId}/audience`}>
+                  <Users className="size-4" aria-hidden="true" />
+                  <span>Xem khán giả của suất</span>
+                </Link>
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" disabled>
                 <Users className="size-4" aria-hidden="true" />
                 <span>Xem khán giả của suất</span>
-              </Link>
-            </Button>
+              </Button>
+            )}
             <Button asChild variant="ghost">
               <Link to="/admin/bookings">Đặt chỗ</Link>
             </Button>
@@ -235,7 +256,7 @@ export default function AdminCheckInPage() {
         className="flex min-w-0 flex-col justify-between gap-5 rounded-panel border border-border bg-card p-5 shadow-panel lg:flex-row lg:items-center"
       >
         <div className="min-w-0 space-y-1.5">
-          <Field label="Suất chiếu đang vận hành (SkyCinema Nguyễn Trãi)">
+          <Field label="Suất chiếu đang vận hành">
             {(control) => (
               <Select
                 {...control}
@@ -267,7 +288,8 @@ export default function AdminCheckInPage() {
           </p>
         </div>
 
-        {audienceQuery.isPending ? (
+        {showtimeOptionsQuery.isPending ||
+        (Boolean(selectedShowtimeId) && audienceQuery.isPending) ? (
           <SkeletonGroup
             label="Đang tải thống kê suất chiếu"
             className="grid grid-cols-1 gap-3 sm:grid-cols-3"
@@ -283,7 +305,7 @@ export default function AdminCheckInPage() {
                 Vé đã bán
               </span>
               <strong className="text-lg font-semibold text-foreground tabular-nums">
-                {audienceList.length} đơn ({totalSoldSeats} ghế)
+                {audienceList.length} vé ({totalSoldSeats} ghế)
               </strong>
             </div>
             <div className="py-2 sm:px-5 sm:py-0">
@@ -325,53 +347,66 @@ export default function AdminCheckInPage() {
             Kiểm tra &amp; Quét mã vé
           </h2>
 
-          <Field label="Mã vé" required>
-            {(control) => (
-              <Input
-                {...control}
-                type="text"
-                spellCheck={false}
-                autoComplete="off"
-                value={ticketCodeInput}
-                onChange={(e) => setTicketCodeInput(e.target.value)}
-                placeholder="TK-9A4F-7C2E…"
-                className="text-lg font-semibold tracking-wider uppercase tabular-nums"
-              />
-            )}
-          </Field>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleCheckTicket();
+            }}
+            className="space-y-4"
+          >
+            <Field label="Mã vé" required>
+              {(control) => (
+                <Input
+                  {...control}
+                  type="text"
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={ticketCodeInput}
+                  onChange={(e) => updateTicketCodeInput(e.target.value)}
+                  placeholder="TK-9A4F-7C2E…"
+                  className="text-lg font-semibold tracking-wider uppercase tabular-nums"
+                />
+              )}
+            </Field>
 
-          <div className="flex flex-wrap gap-2.5">
-            <Button
-              type="button"
-              loading={isChecking}
-              disabled={isChecking}
-              onClick={() => void handleCheckTicket()}
-            >
-              {!isChecking && <Search className="size-4" aria-hidden="true" />}
-              <span>{isChecking ? 'Đang kiểm tra…' : 'Kiểm tra vé'}</span>
-            </Button>
+            <div className="flex flex-wrap gap-2.5">
+              <Button type="submit" loading={isChecking} disabled={isChecking}>
+                {!isChecking && (
+                  <Search className="size-4" aria-hidden="true" />
+                )}
+                <span>{isChecking ? 'Đang kiểm tra…' : 'Kiểm tra vé'}</span>
+              </Button>
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setCameraActive((prev) => !prev)}
-            >
-              <Camera className="size-4" aria-hidden="true" />
-              <span>
-                {cameraActive ? 'Tắt camera quét QR' : 'Bật camera quét QR'}
-              </span>
-            </Button>
-          </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCameraActive((prev) => !prev)}
+              >
+                <Camera className="size-4" aria-hidden="true" />
+                <span>
+                  {cameraActive ? 'Tắt camera quét QR' : 'Bật camera quét QR'}
+                </span>
+              </Button>
+            </div>
+          </form>
 
           {!cameraActive ? (
             <p className="text-sm text-muted-foreground">
               Camera chỉ được mở sau khi nhân viên chủ động bấm nút.
             </p>
           ) : (
-            <TicketQrScanner
-              onTicketCode={onTicketCode}
-              onClose={() => setCameraActive(false)}
-            />
+            <Suspense
+              fallback={
+                <p role="status" className="text-sm text-muted-foreground">
+                  Đang tải trình quét mã QR…
+                </p>
+              }
+            >
+              <LazyTicketQrScanner
+                onTicketCode={onTicketCode}
+                onClose={() => setCameraActive(false)}
+              />
+            </Suspense>
           )}
         </section>
 
@@ -427,7 +462,7 @@ export default function AdminCheckInPage() {
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">Khách hàng (đã che)</dt>
+                  <dt className="text-muted-foreground">Khách hàng</dt>
                   <dd className="m-0 font-semibold text-foreground">
                     {validationResult.ticket.customerName}
                   </dd>
@@ -491,7 +526,7 @@ export default function AdminCheckInPage() {
                   type="button"
                   variant="ghost"
                   onClick={() => {
-                    setTicketCodeInput('');
+                    updateTicketCodeInput('');
                     setValidationResult(null);
                   }}
                 >
@@ -511,16 +546,18 @@ export default function AdminCheckInPage() {
           <h2 className="font-sans text-lg font-semibold text-foreground">
             Lịch sử soát vé gần nhất
           </h2>
-          <Button
-            asChild
-            variant="link"
-            size="sm"
-            className="min-h-11 sm:min-h-9"
-          >
-            <Link to={`/admin/showtimes/${selectedShowtimeId}/audience`}>
-              Mở toàn bộ danh sách khán giả suất này
-            </Link>
-          </Button>
+          {selectedShowtimeId && (
+            <Button
+              asChild
+              variant="link"
+              size="sm"
+              className="min-h-11 sm:min-h-9"
+            >
+              <Link to={`/admin/showtimes/${selectedShowtimeId}/audience`}>
+                Mở toàn bộ danh sách khán giả suất này
+              </Link>
+            </Button>
+          )}
         </div>
 
         <ul className="m-0 list-none divide-y divide-border p-0 text-sm">

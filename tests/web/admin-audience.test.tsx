@@ -126,4 +126,22 @@ describe('AdminAudiencePage (T046)', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
   });
+
+  it('renders error state instead of 404 when fetchStaffShowtimes rejects', async () => {
+    fetchStaffShowtimes
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(mockShowtimes);
+
+    renderAudiencePage();
+
+    expect(
+      await screen.findByText('Không thể tải danh sách khán giả'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Không tìm thấy suất chiếu')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(
+      (await screen.findAllByText('SKC-TICKET-001')).length,
+    ).toBeGreaterThan(0);
+  });
 });

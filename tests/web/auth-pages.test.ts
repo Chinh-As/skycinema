@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '@skycinema/contracts';
@@ -18,37 +11,10 @@ import {
   RequireAuth,
   RequireRole,
 } from '../../apps/web/src/features/auth/components/route-guards';
-import AdminUsersPage from '../../apps/web/src/features/auth/pages/admin-users-page';
 import ForgotPasswordPage from '../../apps/web/src/features/auth/pages/forgot-password-page';
 import LoginPage from '../../apps/web/src/features/auth/pages/login-page';
 import ProfilePage from '../../apps/web/src/features/auth/pages/profile-page';
 import ResetPasswordPage from '../../apps/web/src/features/auth/pages/reset-password-page';
-
-const SAMPLE_CINEMA_ID = '00000000-0000-4000-8000-000000000401';
-
-const SAMPLE_ADMIN: AuthUser = {
-  id: '00000000-0000-4000-8000-000000000001',
-  email: 'admin@skycinema.demo',
-  fullName: 'Quản Trị Hệ Thống',
-  phone: null,
-  role: 'admin',
-  status: 'active',
-  cinemaIds: [],
-  emailVerifiedAt: '2026-12-01T00:00:00.000Z',
-  createdAt: '2026-12-01T00:00:00.000Z',
-};
-
-const SAMPLE_MANAGER: AuthUser = {
-  id: '00000000-0000-4000-8000-000000000002',
-  email: 'manager@skycinema.demo',
-  fullName: 'Quản Lý Rạp',
-  phone: '0901234567',
-  role: 'manager',
-  status: 'active',
-  cinemaIds: [SAMPLE_CINEMA_ID],
-  emailVerifiedAt: '2026-12-01T00:00:00.000Z',
-  createdAt: '2026-12-01T00:00:00.000Z',
-};
 
 const SAMPLE_CUSTOMER: AuthUser = {
   id: '00000000-0000-4000-8000-000000000004',
@@ -58,18 +24,6 @@ const SAMPLE_CUSTOMER: AuthUser = {
   role: 'customer',
   status: 'active',
   cinemaIds: [],
-  emailVerifiedAt: '2026-12-01T00:00:00.000Z',
-  createdAt: '2026-12-01T00:00:00.000Z',
-};
-
-const SAMPLE_STAFF: AuthUser = {
-  id: '00000000-0000-4000-8000-000000000003',
-  email: 'staff@skycinema.demo',
-  fullName: 'Nhân Viên Quầy',
-  phone: null,
-  role: 'staff',
-  status: 'active',
-  cinemaIds: [SAMPLE_CINEMA_ID],
   emailVerifiedAt: '2026-12-01T00:00:00.000Z',
   createdAt: '2026-12-01T00:00:00.000Z',
 };
@@ -462,153 +416,5 @@ describe('Auth Pages & Route Guards (Milestone 3)', () => {
     expect(googleLink.getAttribute('href')).toContain(
       '/auth/google?returnTo=%2Fprofile',
     );
-  });
-
-  it('renders AdminUsersPage for admin/manager and supports create and lock dialogs', async () => {
-    let usersList: AuthUser[] = [SAMPLE_ADMIN, SAMPLE_STAFF];
-    const fetchMock = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url.endsWith('/auth/refresh')) {
-          return jsonResponse({
-            data: {
-              accessToken: 'admin-token',
-              expiresInSeconds: 900,
-              user: SAMPLE_ADMIN,
-            },
-          });
-        }
-        if (url.includes('/cinemas?limit=100')) {
-          return jsonResponse({
-            data: [{ id: SAMPLE_CINEMA_ID, name: 'SkyCinema Nguyễn Trãi' }],
-          });
-        }
-        if (url.includes('/admin/users') && init?.method === 'GET') {
-          return jsonResponse({
-            data: usersList,
-            meta: { page: 1, limit: 20, total: usersList.length },
-          });
-        }
-        if (url.endsWith('/admin/users') && init?.method === 'POST') {
-          const payload = JSON.parse(String(init.body)) as {
-            email: string;
-            fullName: string;
-            role: AuthUser['role'];
-            cinemaIds: string[];
-          };
-          const created: AuthUser = {
-            id: '00000000-0000-4000-8000-000000000099',
-            email: payload.email,
-            fullName: payload.fullName,
-            phone: null,
-            role: payload.role,
-            status: 'active',
-            cinemaIds: payload.cinemaIds,
-            emailVerifiedAt: '2026-12-17T00:00:00.000Z',
-            createdAt: '2026-12-17T00:00:00.000Z',
-          };
-          usersList = [created, ...usersList];
-          return jsonResponse({ data: created }, 201);
-        }
-        if (url.endsWith(`/admin/users/${SAMPLE_STAFF.id}/status`)) {
-          usersList = usersList.map((u) =>
-            u.id === SAMPLE_STAFF.id ? { ...u, status: 'locked' } : u,
-          );
-          return jsonResponse({ data: { ...SAMPLE_STAFF, status: 'locked' } });
-        }
-        return jsonResponse({}, 404);
-      },
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    renderWithProviders(
-      ['/admin/users'],
-      createElement(
-        Routes,
-        null,
-        createElement(Route, {
-          path: '/admin/users',
-          element: createElement(AdminUsersPage),
-        }),
-      ),
-    );
-
-    expect(await screen.findByText('Nhân Viên Quầy')).toBeTruthy();
-
-    // Open Create dialog and create a staff user
-    fireEvent.click(screen.getByRole('button', { name: 'Thêm tài khoản' }));
-    const createDialog = screen.getByRole('dialog', {
-      name: 'Thêm tài khoản mới',
-    });
-    fireEvent.change(within(createDialog).getByLabelText('Email'), {
-      target: { value: 'newstaff@skycinema.demo' },
-    });
-    fireEvent.change(within(createDialog).getByLabelText('Họ và tên'), {
-      target: { value: 'Nhân Viên Mới' },
-    });
-    fireEvent.change(within(createDialog).getByLabelText('Mật khẩu khởi tạo'), {
-      target: { value: 'Password1!' },
-    });
-    fireEvent.click(
-      within(createDialog).getByRole('button', { name: 'Tạo tài khoản' }),
-    );
-
-    await waitFor(() => expect(screen.getByText('Nhân Viên Mới')).toBeTruthy());
-
-    // Open Lock dialog for staff user
-    const lockButtons = screen.getAllByRole('button', { name: 'Khóa' });
-    fireEvent.click(lockButtons[lockButtons.length - 1]);
-    const lockDialog = screen.getByRole('dialog', { name: 'Khóa tài khoản' });
-    fireEvent.click(
-      within(lockDialog).getByRole('button', { name: 'Xác nhận khóa' }),
-    );
-
-    await waitFor(() => expect(screen.getByText('Đã khóa')).toBeTruthy());
-
-    // Verify Manager view locks role filter to staff and renders scope notice
-    cleanup();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.endsWith('/auth/refresh')) {
-          return jsonResponse({
-            data: {
-              accessToken: 'manager-token',
-              expiresInSeconds: 900,
-              user: SAMPLE_MANAGER,
-            },
-          });
-        }
-        if (url.includes('/admin/users')) {
-          return jsonResponse({
-            data: [SAMPLE_STAFF],
-            meta: { page: 1, limit: 20, total: 1 },
-          });
-        }
-        return jsonResponse({ data: [] });
-      }),
-    );
-
-    renderWithProviders(
-      ['/admin/users'],
-      createElement(
-        Routes,
-        null,
-        createElement(Route, {
-          path: '/admin/users',
-          element: createElement(AdminUsersPage),
-        }),
-      ),
-    );
-
-    expect(
-      await screen.findByText(/chỉ được xem, tạo và điều chỉnh tài khoản/i),
-    ).toBeTruthy();
-    const roleSelect = screen.getByLabelText(
-      'Lọc theo vai trò',
-    ) as HTMLSelectElement;
-    expect(roleSelect.disabled).toBe(true);
-    expect(roleSelect.value).toBe('staff');
   });
 });

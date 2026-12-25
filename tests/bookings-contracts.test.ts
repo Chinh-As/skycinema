@@ -15,6 +15,8 @@ import {
   staffBookingListQuerySchema,
   staffBookingListResponseSchema,
   showtimeSeatsResponseSchema,
+  userBookingListQuerySchema,
+  userBookingListResponseSchema,
 } from '@skycinema/contracts';
 import { fetchOnSaleShowtimes } from '../apps/web/src/features/bookings/seat-map-api';
 import {
@@ -423,6 +425,61 @@ describe('Bookings & Payment Contracts (Spec 003)', () => {
         unknown: 'x',
       }).success,
     ).toBe(false);
+  });
+
+  it('validates the user booking list query defaults, coercion, strictness and response schema', () => {
+    expect(userBookingListQuerySchema.parse({})).toEqual({
+      page: 1,
+      pageSize: 20,
+      tab: 'all',
+    });
+    expect(
+      userBookingListQuerySchema.parse({
+        page: '2',
+        pageSize: '4',
+        tab: 'upcoming',
+      }),
+    ).toEqual({ page: 2, pageSize: 4, tab: 'upcoming' });
+    expect(userBookingListQuerySchema.safeParse({ extra: '1' }).success).toBe(
+      false,
+    );
+    expect(
+      userBookingListQuerySchema.safeParse({ pageSize: '999' }).success,
+    ).toBe(false);
+    expect(userBookingListQuerySchema.safeParse({ tab: 'bogus' }).success).toBe(
+      false,
+    );
+
+    const response = userBookingListResponseSchema.parse({
+      data: {
+        bookings: [
+          {
+            bookingId: '11111111-1111-4111-8111-111111111111',
+            bookingCode: 'SKC-20261222-ABCD2345',
+            status: 'confirmed',
+            showtimeId: 'showtime-1',
+            movieTitle: 'Phim A',
+            cinemaId: '22222222-2222-4222-8222-222222222222',
+            cinemaName: 'SkyCinema',
+            roomName: 'Phòng 1',
+            startsAtIso: '2026-12-25T20:00:00.000Z',
+            seats: [
+              { code: 'A1', type: 'standard', priceVnd: 75000, seatCount: 1 },
+            ],
+            totalVnd: 75000,
+            holdExpiresAtIso: null,
+            createdAtIso: '2026-12-22T10:00:00.000Z',
+            refundStatus: 'none',
+            refundAmountVnd: 0,
+          },
+        ],
+        counts: { upcoming: 1, history: 0 },
+        pagination: { page: 1, pageSize: 4, total: 1, totalPages: 1 },
+        serverNowIso: '2026-12-24T10:00:00.000Z',
+      },
+    });
+    expect(response.data.bookings[0]?.refundStatus).toBe('none');
+    expect(openapi.paths?.['/api/v1/bookings']?.get).toBeDefined();
   });
 
   it('masks PII consistently and signs/verifies sky_booking_lookup cookie with expiry', () => {

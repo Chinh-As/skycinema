@@ -5,11 +5,20 @@ import type { Knex } from 'knex';
 import {
   AppError,
   createBaseApp,
+  createManagedRedisRateLimit,
   createTraceContext,
   parseTraceparent,
   setPublicCacheHeaders,
   validateRequest,
 } from '@skycinema/service-kit';
+
+const redisMock = vi.hoisted(() => ({
+  createClient: vi.fn(),
+}));
+
+vi.mock('redis', () => ({
+  createClient: redisMock.createClient,
+}));
 
 function createFakeDb(healthy = true): Knex {
   return {
@@ -151,6 +160,45 @@ describe('@skycinema/service-kit', () => {
     expect((await request(base.app).get('/openapi.json')).status).toBe(404);
   });
 
+  it('persists validated Express 5 query defaults and coercions', async () => {
+    const base = createBaseApp({
+      service: 'query-svc',
+      database: createFakeDb(true),
+      logLevel: 'silent',
+      corsOrigin: 'http://localhost:5173',
+      trustProxyHops: 0,
+      rateLimitWindowMs: 60_000,
+      rateLimitMax: 100,
+    });
+    base.app.get(
+      '/api/v1/search',
+      validateRequest({
+        query: z.object({
+          page: z.coerce.number().int().positive().default(1),
+          search: z.string().trim().optional(),
+        }),
+      }),
+      (req, res) => {
+        res.json({ query: req.query });
+      },
+    );
+    base.finish();
+
+    const defaults = await request(base.app).get('/api/v1/search');
+    expect(defaults.status).toBe(200);
+    expect(defaults.body.query).toEqual({ page: 1 });
+
+    const coerced = await request(base.app).get(
+      '/api/v1/search?page=3&search=%20abc%20',
+    );
+    expect(coerced.status).toBe(200);
+    expect(coerced.body.query).toEqual({ page: 3, search: 'abc' });
+
+    const invalid = await request(base.app).get('/api/v1/search?page=0');
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('exposes Prometheus /metrics including pool and custom domain gauges with optional token', async () => {
     const base = createBaseApp({
       service: 'metrics-svc',
@@ -192,5 +240,45 @@ describe('@skycinema/service-kit', () => {
     ).toBeNull();
     const ctx = createTraceContext('invalid');
     expect(parseTraceparent(ctx.traceparent)).not.toBeNull();
+  });
+
+  it('manages Redis rate-limit errors, prefixed stores, and shutdown', async () => {
+    const listeners = new Map<string, (err: unknown) => void>();
+    const client = {
+      on: vi.fn((event: string, cb: (err: unknown) => void) => {
+        listeners.set(event, cb);
+      }),
+      connect: vi.fn().mockResolvedValue(undefined),
+      sendCommand: vi.fn().mockResolvedValue('script-sha'),
+      quit: vi.fn().mockResolvedValue(undefined),
+      disconnect: vi.fn(),
+      isOpen: true,
+    };
+    redisMock.createClient.mockReturnValue(client);
+    const onError = vi.fn();
+    const managed = createManagedRedisRateLimit('redis://localhost:6379', {
+      onError,
+    });
+
+    expect(redisMock.createClient).toHaveBeenCalledWith({
+      url: 'redis://localhost:6379',
+    });
+    expect(client.on).toHaveBeenCalledWith('error', expect.any(Function));
+    listeners.get('error')?.(new Error('redis down'));
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    const storeA = managed.createStore('rl:custom:a:') as unknown as {
+      prefix: string;
+    };
+    const storeB = managed.createStore('rl:custom:b:') as unknown as {
+      prefix: string;
+    };
+    expect(storeA.prefix).toBe('rl:custom:a:');
+    expect(storeB.prefix).toBe('rl:custom:b:');
+    expect(storeA).not.toBe(storeB);
+    expect(redisMock.createClient).toHaveBeenCalledTimes(1);
+
+    await managed.close();
+    expect(client.quit).toHaveBeenCalledTimes(1);
   });
 });

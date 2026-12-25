@@ -4,14 +4,17 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   bookingDetailResponseSchema,
+  createSeatHoldResponseSchema,
   errorSchema,
   paymentCallbackAckSchema,
   paymentTransactionResponseSchema,
   showtimeSeatsResponseSchema,
+  userBookingListResponseSchema,
 } from '@skycinema/contracts';
 import { signPaymentCallback } from '@skycinema/contracts/payment-signature';
 import { createApp } from '../services/core/src/app';
 import { PgBookingsRepository } from '../services/core/src/modules/bookings/bookings.repository';
+import { signAccessToken } from '../services/core/src/modules/auth/jwt';
 import { SeededComboCatalogProvider } from '../services/core/src/modules/bookings/combo-catalog-provider';
 import {
   SeededSeatLayoutProvider,
@@ -32,6 +35,7 @@ const pgUrl = process.env.CORE_TEST_DATABASE_URL?.trim();
 
 describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
   const pgTestShowtimeId = `pg-checkout-showtime-${randomUUID()}`;
+  const insertedUserIds: string[] = [];
   let pgDb: Knex | null = null;
   let pgApp: ReturnType<typeof createApp> | null = null;
 
@@ -73,6 +77,9 @@ describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
         await pgDb('bookings').whereIn('id', bookingIds).del();
       }
       await pgDb('seat_holds').where('showtime_id', pgTestShowtimeId).del();
+      if (insertedUserIds.length > 0) {
+        await pgDb('users').whereIn('id', insertedUserIds).del();
+      }
       await pgDb.destroy();
     }
   });
@@ -198,6 +205,90 @@ describe.skipIf(!pgUrl)('Bookings Checkout & Payment (Live PostgreSQL)', () => {
     expect(ack.bookingStatus).toBe('expired');
     expect(ack.outcome).toBe('late_payment_refund_required');
     expect(ack.refundRequired).toBe(true);
+  });
+
+  it('lists user bookings from live PostgreSQL with snapshots, lazy expiry, counts and pagination', async () => {
+    if (!pgApp || !pgDb) {
+      throw new Error('PostgreSQL test app was not initialized');
+    }
+    const userId = randomUUID();
+    insertedUserIds.push(userId);
+    await pgDb('roles')
+      .insert({
+        code: 'customer',
+        name: 'Khách hàng',
+        description:
+          'Đặt vé trực tuyến, xem lịch sử đặt chỗ và quản lý hồ sơ cá nhân',
+      })
+      .onConflict('code')
+      .ignore();
+    await pgDb('users').insert({
+      id: userId,
+      email: `pg-member-${userId}@skycinema.vn`,
+      full_name: 'Thành Viên PG',
+      role: 'customer',
+      status: 'active',
+    });
+    const { accessToken } = await signAccessToken({
+      userId,
+      role: 'customer',
+      cinemaIds: [],
+    });
+
+    async function createAuthenticatedBooking(seatIds: string[]) {
+      const holdRes = await request(pgApp!)
+        .post(`/api/v1/showtimes/${pgTestShowtimeId}/holds`)
+        .send({ seatIds });
+      expect(holdRes.status).toBe(201);
+      const guestCookie = extractCookie(holdRes, 'sky_guest_session');
+      const holdData = createSeatHoldResponseSchema.parse(holdRes.body).data;
+      const bookingRes = await request(pgApp!)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Cookie', guestCookie)
+        .send({
+          holdId: holdData.holdId,
+          customerName: 'Thành Viên PG',
+          customerEmail: 'pg.member@skycinema.vn',
+          customerPhone: '0912345678',
+          combos: [],
+        });
+      expect(bookingRes.status).toBe(201);
+      return bookingDetailResponseSchema.parse(bookingRes.body).data;
+    }
+
+    const first = await createAuthenticatedBooking(['seat-A3']);
+    await pgDb('bookings')
+      .where('id', first.id)
+      .update({
+        hold_expires_at: pgDb.raw("clock_timestamp() - interval '1 second'"),
+      });
+    const second = await createAuthenticatedBooking(['seat-A4']);
+
+    const listRes = await request(pgApp)
+      .get('/api/v1/bookings?tab=all&page=1&pageSize=1')
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(listRes.status).toBe(200);
+    const list = userBookingListResponseSchema.parse(listRes.body).data;
+    expect(list.counts).toEqual({ upcoming: 1, history: 1 });
+    expect(list.pagination).toEqual({
+      page: 1,
+      pageSize: 1,
+      total: 2,
+      totalPages: 2,
+    });
+    expect(list.bookings).toHaveLength(1);
+    expect(list.bookings[0]?.bookingId).toBe(second.id);
+    expect(list.bookings[0]?.showtimeId).toBe(pgTestShowtimeId);
+    expect(list.bookings[0]?.movieTitle.length).toBeGreaterThan(0);
+
+    const historyRes = await request(pgApp)
+      .get('/api/v1/bookings?tab=history')
+      .set('Authorization', `Bearer ${accessToken}`);
+    const history = userBookingListResponseSchema.parse(historyRes.body).data;
+    expect(history.bookings.map((b) => b.bookingId)).toEqual([first.id]);
+    expect(history.bookings[0]?.status).toBe('expired');
+    expect(history.bookings[0]?.holdExpiresAtIso).toBeNull();
   });
 });
 

@@ -6,6 +6,7 @@ import {
 } from '@skycinema/contracts';
 import type { Knex } from 'knex';
 import { verifyPaymentCallbackSignature } from '@skycinema/contracts/payment-signature';
+import { hasStaffCinemaScope } from '../auth/middleware';
 import type { BookingsRepository } from './bookings.repository';
 import { BookingsError } from './bookings.errors';
 import {
@@ -60,11 +61,29 @@ export class BookingCancellationService {
       this.repository,
       this.layoutProvider,
     );
-    const actor = context.auth
-      ? { type: 'user' as const, id: context.auth.userId }
-      : context.guestSessionHash
-        ? { type: 'guest' as const, id: context.guestSessionHash }
-        : null;
+    if (
+      isStaffOverride &&
+      !hasStaffCinemaScope(context.auth!, showtime.cinemaId)
+    ) {
+      throw new BookingsError(
+        403,
+        'FORBIDDEN',
+        'Bạn không được phân công tại rạp của đơn đặt chỗ này.',
+      );
+    }
+    const actor = isStaffOverride
+      ? {
+          type:
+            context.auth!.role === 'admin'
+              ? ('admin' as const)
+              : ('staff' as const),
+          id: context.auth!.userId,
+        }
+      : context.auth
+        ? { type: 'user' as const, id: context.auth.userId }
+        : context.guestSessionHash
+          ? { type: 'guest' as const, id: context.guestSessionHash }
+          : null;
     if (!actor)
       throw new BookingsError(
         401,
@@ -76,6 +95,11 @@ export class BookingCancellationService {
       bookingId: booking.id,
       showtimeStartsAt: new Date(showtime.startsAtIso),
       actor,
+      reason: isStaffOverride
+        ? context.auth!.role === 'admin'
+          ? 'Quản trị viên hủy đơn đã thanh toán'
+          : 'Nhân viên quản lý hủy đơn đã thanh toán'
+        : undefined,
     });
     if (cancelled.releasedSeats) {
       await this.seatEventBus?.publish({
@@ -112,6 +136,20 @@ export class BookingCancellationService {
         'Bạn không có quyền thử lại hoàn tiền cho đơn này.',
       );
     }
+    if (isStaffOverride) {
+      const showtime = await resolveBookingShowtime(
+        booking,
+        this.repository,
+        this.layoutProvider,
+      );
+      if (!hasStaffCinemaScope(context.auth!, showtime.cinemaId)) {
+        throw new BookingsError(
+          403,
+          'FORBIDDEN',
+          'Bạn không được phân công tại rạp của đơn đặt chỗ này.',
+        );
+      }
+    }
     if (booking.status !== 'cancelled') {
       throw new BookingsError(
         409,
@@ -127,7 +165,10 @@ export class BookingCancellationService {
         booking.refundStatus === 'refunded' || booking.refundStatus === 'failed'
           ? booking.refundStatus
           : 'pending',
-      refundAmountVnd: booking.refundAmountVnd ?? booking.totalVnd,
+      refundAmountVnd:
+        booking.refundAmountVnd && booking.refundAmountVnd > 0
+          ? booking.refundAmountVnd
+          : booking.totalVnd,
       refundId: null,
       paymentTransactionRef: booking.paymentTransactionRef,
     });

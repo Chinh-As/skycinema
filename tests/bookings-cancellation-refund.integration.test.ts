@@ -28,6 +28,9 @@ describe.skipIf(!pgUrl && !requirePg)(
 
     afterAll(async () => {
       if (createdBookingIds.length > 0) {
+        await db('core_notification_outbox')
+          .whereIn('reference_id', createdBookingIds)
+          .del();
         await db('booking_refund_events')
           .whereIn('booking_id', createdBookingIds)
           .del();
@@ -173,6 +176,13 @@ describe.skipIf(!pgUrl && !requirePg)(
       });
       expect(history).toHaveLength(1);
       expect(history[0].to_status).toBe('cancelled');
+      const outbox = await db('core_notification_outbox').where({
+        reference_id: bookingId,
+        template_key: 'booking_cancelled',
+      });
+      expect(outbox).toHaveLength(1);
+      expect(outbox[0].idempotency_key).toBe(`booking_cancelled:${bookingId}`);
+      expect(outbox[0].recipient_email).toBe('lan@skycinema.vn');
 
       // Duplicate cancellation is idempotent
       const replayCancel = await cancelBookingAtomic(db, {
@@ -235,6 +245,184 @@ describe.skipIf(!pgUrl && !requirePg)(
         confirmedAtIso: new Date().toISOString(),
       });
       expect(latePay.bookingStatus).toBe('cancelled');
+    });
+
+    it('accepts booking_expired and amount_mismatch refund callbacks matched via booking_payment_events', async () => {
+      const now = new Date();
+      // 1) Expired booking with late payment recorded in booking_payment_events
+      const expiredBookingId = randomUUID();
+      const expiredHoldId = randomUUID();
+      const expiredShowtimeId = `st-exp-${randomUUID()}`;
+      const expiredCode = `SKC-EXP-${randomUUID().slice(0, 8).toUpperCase()}`;
+      const expiredTxId = randomUUID();
+      createdBookingIds.push(expiredBookingId);
+      createdHoldIds.push(expiredHoldId);
+      await db('seat_holds').insert({
+        id: expiredHoldId,
+        showtime_id: expiredShowtimeId,
+        holder_type: 'guest',
+        guest_session_hash: `hash-${expiredHoldId}`,
+        status: 'converted',
+        created_at: now,
+        expires_at: new Date(now.getTime() + 5 * 60_000),
+      });
+      await db('bookings').insert({
+        id: expiredBookingId,
+        seat_hold_id: expiredHoldId,
+        booking_code: expiredCode,
+        showtime_id: expiredShowtimeId,
+        customer_name: 'Lê Minh',
+        customer_email: 'minh@skycinema.vn',
+        customer_phone: '0901112222',
+        status: 'expired',
+        seats_subtotal_vnd: 120_000,
+        combos_subtotal_vnd: 0,
+        total_vnd: 120_000,
+        refund_status: 'required',
+        hold_expires_at: now,
+        expired_at: now,
+        created_at: now,
+        updated_at: now,
+      });
+      await db('booking_payment_events').insert({
+        booking_id: expiredBookingId,
+        booking_code: expiredCode,
+        payment_event_id: randomUUID(),
+        payment_transaction_id: expiredTxId,
+        callback_status: 'succeeded',
+        amount_vnd: 120_000,
+        handling_outcome: 'late_payment_refund_required',
+        confirmed_at: now,
+        received_at: now,
+      });
+
+      await expect(
+        handleRefundCallbackAtomic(db, {
+          paymentEventId: randomUUID(),
+          refundId: randomUUID(),
+          paymentTransactionId: expiredTxId,
+          bookingRef: expiredCode,
+          eventType: 'payment.refunded',
+          status: 'succeeded',
+          amountVnd: 1,
+          reason: 'booking_expired',
+          confirmedAtIso: now.toISOString(),
+        }),
+      ).rejects.toMatchObject({ code: 'REFUND_CONFLICT' });
+      await expect(
+        handleRefundCallbackAtomic(db, {
+          paymentEventId: randomUUID(),
+          refundId: randomUUID(),
+          paymentTransactionId: randomUUID(),
+          bookingRef: expiredCode,
+          eventType: 'payment.refunded',
+          status: 'succeeded',
+          amountVnd: 120_000,
+          reason: 'booking_expired',
+          confirmedAtIso: now.toISOString(),
+        }),
+      ).rejects.toMatchObject({ code: 'REFUND_CONFLICT' });
+
+      const expiredAck = await handleRefundCallbackAtomic(db, {
+        paymentEventId: randomUUID(),
+        refundId: randomUUID(),
+        paymentTransactionId: expiredTxId,
+        bookingRef: expiredCode,
+        eventType: 'payment.refunded',
+        status: 'succeeded',
+        amountVnd: 120_000,
+        reason: 'booking_expired',
+        confirmedAtIso: now.toISOString(),
+      });
+      expect(expiredAck.accepted).toBe(true);
+      expect(expiredAck.refundStatus).toBe('refunded');
+
+      // 2) Amount mismatch booking with refund_status='required' and mismatched event amount
+      const mismatchBookingId = randomUUID();
+      const mismatchHoldId = randomUUID();
+      const mismatchShowtimeId = `st-mm-${randomUUID()}`;
+      const mismatchCode = `SKC-MM-${randomUUID().slice(0, 8).toUpperCase()}`;
+      const mismatchTxId = randomUUID();
+      createdBookingIds.push(mismatchBookingId);
+      createdHoldIds.push(mismatchHoldId);
+      await db('seat_holds').insert({
+        id: mismatchHoldId,
+        showtime_id: mismatchShowtimeId,
+        holder_type: 'guest',
+        guest_session_hash: `hash-${mismatchHoldId}`,
+        status: 'converted',
+        created_at: now,
+        expires_at: new Date(now.getTime() + 5 * 60_000),
+      });
+      await db('bookings').insert({
+        id: mismatchBookingId,
+        seat_hold_id: mismatchHoldId,
+        booking_code: mismatchCode,
+        showtime_id: mismatchShowtimeId,
+        customer_name: 'Phạm Hoa',
+        customer_email: 'hoa@skycinema.vn',
+        customer_phone: '0903334444',
+        status: 'pending_payment',
+        seats_subtotal_vnd: 150_000,
+        combos_subtotal_vnd: 0,
+        total_vnd: 150_000,
+        refund_status: 'required',
+        hold_expires_at: new Date(now.getTime() + 5 * 60_000),
+        created_at: now,
+        updated_at: now,
+      });
+      await db('booking_payment_events').insert({
+        booking_id: mismatchBookingId,
+        booking_code: mismatchCode,
+        payment_event_id: randomUUID(),
+        payment_transaction_id: mismatchTxId,
+        callback_status: 'succeeded',
+        amount_vnd: 99_000,
+        handling_outcome: 'amount_mismatch',
+        confirmed_at: now,
+        received_at: now,
+      });
+
+      await expect(
+        handleRefundCallbackAtomic(db, {
+          paymentEventId: randomUUID(),
+          refundId: randomUUID(),
+          paymentTransactionId: mismatchTxId,
+          bookingRef: mismatchCode,
+          eventType: 'payment.refunded',
+          status: 'succeeded',
+          amountVnd: 1,
+          reason: 'amount_mismatch',
+          confirmedAtIso: now.toISOString(),
+        }),
+      ).rejects.toMatchObject({ code: 'REFUND_CONFLICT' });
+      await expect(
+        handleRefundCallbackAtomic(db, {
+          paymentEventId: randomUUID(),
+          refundId: randomUUID(),
+          paymentTransactionId: randomUUID(),
+          bookingRef: mismatchCode,
+          eventType: 'payment.refunded',
+          status: 'succeeded',
+          amountVnd: 99_000,
+          reason: 'amount_mismatch',
+          confirmedAtIso: now.toISOString(),
+        }),
+      ).rejects.toMatchObject({ code: 'REFUND_CONFLICT' });
+
+      const mismatchAck = await handleRefundCallbackAtomic(db, {
+        paymentEventId: randomUUID(),
+        refundId: randomUUID(),
+        paymentTransactionId: mismatchTxId,
+        bookingRef: mismatchCode,
+        eventType: 'payment.refunded',
+        status: 'succeeded',
+        amountVnd: 99_000,
+        reason: 'amount_mismatch',
+        confirmedAtIso: now.toISOString(),
+      });
+      expect(mismatchAck.accepted).toBe(true);
+      expect(mismatchAck.refundStatus).toBe('refunded');
     });
   },
 );
