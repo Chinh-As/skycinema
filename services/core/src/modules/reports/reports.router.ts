@@ -26,6 +26,14 @@ export function createReportsRouter(
     },
   );
 
+  router.get('/filters', async (req, res, next) => {
+    try {
+      res.json({ data: await service.getFilters(req.auth!) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/summary', async (req, res, next) => {
     try {
       const parsed = reportsSummaryQuerySchema.safeParse(req.query);

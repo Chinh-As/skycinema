@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import type {
+  ReportFiltersResponse,
   ReportGranularity,
   ReportSeriesPoint,
   ReportTopCinema,
@@ -11,10 +12,12 @@ export interface ReportFilter {
   from: string;
   to: string;
   cinemaIds?: string[];
+  movieId?: string;
   granularity: ReportGranularity;
 }
 
 export interface ReportsRepository {
+  getFilters(cinemaIds?: string[]): Promise<ReportFiltersResponse['data']>;
   getSummary(filter: ReportFilter): Promise<ReportsSummaryResponse['data']>;
   getExportRows(filter: Omit<ReportFilter, 'granularity'>): Promise<
     Array<{
@@ -32,24 +35,46 @@ export interface ReportsRepository {
 const REPORT_TZ = 'Asia/Ho_Chi_Minh';
 
 function buildScopeClause(
-  alias: string,
-  filter: { from: string; to: string; cinemaIds?: string[] },
+  filter: Omit<ReportFilter, 'granularity'>,
+  by: 'sale' | 'screening',
 ): { sql: string; bindings: Knex.RawBinding[] } {
+  const date = by === 'sale' ? 'b.confirmed_at' : 'rs.starts_at';
   const parts = [
-    `b.status = 'confirmed'`,
-    `b.confirmed_at >= (?::date::timestamp AT TIME ZONE '${REPORT_TZ}')`,
-    `b.confirmed_at < ((?::date + INTERVAL '1 day')::timestamp AT TIME ZONE '${REPORT_TZ}')`,
+    by === 'sale'
+      ? "b.status = 'confirmed'"
+      : "rs.status IN ('on_sale','started','completed') AND rs.capacity_at_sale IS NOT NULL",
+    `${date} >= (?::date::timestamp AT TIME ZONE '${REPORT_TZ}')`,
+    `${date} < ((?::date + INTERVAL '1 day')::timestamp AT TIME ZONE '${REPORT_TZ}')`,
   ];
   const bindings: Knex.RawBinding[] = [filter.from, filter.to];
-  if (filter.cinemaIds && filter.cinemaIds.length > 0) {
-    parts.push(`${alias}.cinema_id = ANY(?::uuid[])`);
+  if (filter.cinemaIds) {
+    parts.push('rs.cinema_id = ANY(?::uuid[])');
     bindings.push(filter.cinemaIds);
+  }
+  if (filter.movieId) {
+    parts.push('rs.movie_id = ?::uuid');
+    bindings.push(filter.movieId);
   }
   return { sql: parts.join(' AND '), bindings };
 }
 
 export function createKnexReportsRepository(knex: Knex): ReportsRepository {
   return {
+    async getFilters(cinemaIds) {
+      if (cinemaIds?.length === 0) return { cinemas: [], movies: [] };
+      const cinemas = knex('cinemas')
+        .select({ cinemaId: 'id', name: 'name' })
+        .orderBy(['name', 'id']);
+      const movies = knex('cinema_report_showtimes')
+        .distinct('movie_id as movieId', 'movie_title as title')
+        .whereIn('status', ['on_sale', 'started', 'completed'])
+        .orderBy(['movie_title', 'movie_id']);
+      if (cinemaIds) {
+        cinemas.whereIn('id', cinemaIds);
+        movies.whereIn('cinema_id', cinemaIds);
+      }
+      return { cinemas: await cinemas, movies: await movies };
+    },
     async getSummary(filter): Promise<ReportsSummaryResponse['data']> {
       if (filter.cinemaIds && filter.cinemaIds.length === 0) {
         return {
@@ -57,6 +82,8 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
             revenueVnd: 0,
             ticketsSold: 0,
             occupancyRatePct: 0,
+            occupiedSeats: 0,
+            totalCapacity: 0,
             comboRevenueVnd: 0,
             comboAttachRatePct: 0,
           },
@@ -66,7 +93,7 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
         };
       }
 
-      const scope = buildScopeClause('rs', filter);
+      const scope = buildScopeClause(filter, 'sale');
       const periodFormat =
         filter.granularity === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD';
 
@@ -98,25 +125,25 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
         scope.bindings,
       );
 
-      const capBindings: Knex.RawBinding[] = [filter.from, filter.to];
-      let capCinemaSql = '';
-      if (filter.cinemaIds && filter.cinemaIds.length > 0) {
-        capCinemaSql = 'AND rs.cinema_id = ANY(?::uuid[])';
-        capBindings.push(filter.cinemaIds);
-      }
+      // Count the seats and the frozen capacity of the same screenings, including advance sales.
+      const screenings = buildScopeClause(filter, 'screening');
       const capRes = await knex.raw<{
-        rows: Array<{ total_capacity: string }>;
+        rows: Array<{ total_capacity: string; occupied_seats: string }>;
       }>(
         `
-        SELECT COALESCE(SUM(rs.capacity_at_sale)::bigint, 0)::text AS total_capacity
-        FROM cinema_report_showtimes rs
-        WHERE rs.capacity_at_sale IS NOT NULL
-          AND rs.status IN ('on_sale', 'started', 'completed')
-          AND rs.starts_at >= (?::date::timestamp AT TIME ZONE '${REPORT_TZ}')
-          AND rs.starts_at < ((?::date + INTERVAL '1 day')::timestamp AT TIME ZONE '${REPORT_TZ}')
-          ${capCinemaSql}
+        WITH scoped_shows AS (
+          SELECT rs.showtime_id::text AS id, rs.capacity_at_sale
+          FROM cinema_report_showtimes rs
+          WHERE ${screenings.sql}
+        )
+        SELECT
+          COALESCE((SELECT SUM(capacity_at_sale) FROM scoped_shows), 0)::text AS total_capacity,
+          COALESCE((SELECT SUM(bs.seat_count)
+            FROM scoped_shows s
+            JOIN bookings b ON b.showtime_id = s.id AND b.status = 'confirmed'
+            JOIN booking_seats bs ON bs.booking_id = b.id), 0)::text AS occupied_seats
         `,
-        capBindings,
+        screenings.bindings,
       );
 
       const k = kpiRes.rows[0];
@@ -126,9 +153,13 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
       const comboBookingsCount = Number(k?.combo_bookings_count ?? 0);
       const ticketsSold = Number(k?.tickets_sold ?? 0);
       const totalCapacity = Number(capRes.rows[0]?.total_capacity ?? 0);
+      const occupiedSeats = Number(capRes.rows[0]?.occupied_seats ?? 0);
       const occupancyRatePct =
         totalCapacity > 0
-          ? Math.min(100, Math.round((ticketsSold / totalCapacity) * 1000) / 10)
+          ? Math.min(
+              100,
+              Math.round((occupiedSeats / totalCapacity) * 1000) / 10,
+            )
           : 0;
       const comboAttachRatePct =
         bookingsCount > 0
@@ -233,6 +264,8 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
           revenueVnd,
           ticketsSold,
           occupancyRatePct,
+          occupiedSeats,
+          totalCapacity,
           comboRevenueVnd,
           comboAttachRatePct,
         },
@@ -244,7 +277,7 @@ export function createKnexReportsRepository(knex: Knex): ReportsRepository {
 
     async getExportRows(filter) {
       if (filter.cinemaIds && filter.cinemaIds.length === 0) return [];
-      const scope = buildScopeClause('rs', filter);
+      const scope = buildScopeClause(filter, 'sale');
       const res = await knex.raw<{
         rows: Array<{
           period: string;

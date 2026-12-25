@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   adminUsersListResponseSchema,
   reportsSummaryResponseSchema,
+  reportFiltersResponseSchema,
 } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
 import { signAccessToken } from '../services/core/src/modules/auth/jwt';
@@ -261,6 +262,119 @@ describe.skipIf(!pgUrl && !requirePg)(
       expect(csvRes.headers['content-type']).toContain('text/csv');
       expect(csvRes.text.startsWith('\uFEFF')).toBe(true);
       expect(csvRes.text).toContain('229000');
+    });
+
+    it('calculates occupancy by local screening day, including advance sales and empty shows', async () => {
+      const token = (
+        await signAccessToken({
+          userId: managerId,
+          role: 'manager',
+          cinemaIds: [cinemaA],
+        })
+      ).accessToken;
+      const get = (path: string) =>
+        request(app)
+          .get('/api/v1/admin/reports/' + path)
+          .set('Authorization', 'Bearer ' + token);
+      const summary = async (day: string, film = movieId) => {
+        const r = await get('summary')
+          .query({ from: day, to: day, cinemaId: cinemaA, movieId: film })
+          .expect(200);
+        return reportsSummaryResponseSchema.parse(r.body).data;
+      };
+      const emptyId = randomUUID();
+      const otherFilm = randomUUID();
+      try {
+        await db('movies').insert({
+          id: otherFilm,
+          title: 'Phim chưa bán vé',
+          duration_minutes: 90,
+          age_rating: 'P',
+          release_date: '2026-12-01',
+          status: 'active',
+        });
+        await db('showtimes').insert({
+          id: emptyId,
+          room_id: roomA,
+          movie_id: otherFilm,
+          starts_at: '2026-12-20T00:00:00+07:00',
+          ends_at: '2026-12-20T01:30:00+07:00',
+          format: '2D',
+          status: 'on_sale',
+        });
+        await db('bookings')
+          .where({ id: bookingId })
+          .update({ confirmed_at: '2026-12-19T23:59:59+07:00' });
+        const filters = reportFiltersResponseSchema.parse(
+          (await get('filters').expect(200)).body,
+        ).data;
+        expect(filters.cinemas.map((c) => c.cinemaId)).toEqual([cinemaA]);
+        expect(filters.movies.map((m) => m.movieId).sort()).toEqual(
+          [movieId, otherFilm].sort(),
+        );
+        const sale = await summary('2026-12-19');
+        expect(sale.kpis).toMatchObject({
+          ticketsSold: 2,
+          revenueVnd: 229000,
+          totalCapacity: 0,
+          occupiedSeats: 0,
+          occupancyRatePct: 0,
+        });
+        expect(sale.topMovies.map((m) => m.movieId)).toEqual([movieId]);
+        const screening = await summary('2026-12-20');
+        expect(screening.kpis).toMatchObject({
+          ticketsSold: 0,
+          revenueVnd: 0,
+          totalCapacity: 2,
+          occupiedSeats: 2,
+          occupancyRatePct: 100,
+        });
+        const empty = await summary('2026-12-20', otherFilm);
+        expect(empty.kpis).toMatchObject({
+          totalCapacity: 2,
+          occupiedSeats: 0,
+          occupancyRatePct: 0,
+        });
+        expect((await summary('2026-12-19', otherFilm)).series).toEqual([]);
+        const all = await get('summary')
+          .query({ from: '2026-12-20', to: '2026-12-20' })
+          .expect(200);
+        expect(all.body.data.kpis).toMatchObject({
+          totalCapacity: 4,
+          occupiedSeats: 2,
+          occupancyRatePct: 50,
+        });
+        const query = {
+          from: '2026-12-19',
+          to: '2026-12-20',
+          cinemaId: cinemaA,
+          movieId,
+        };
+        expect(
+          (await get('export.csv').query(query).expect(200)).text,
+        ).toContain('229000');
+        expect(
+          (
+            await get('export.csv')
+              .query({ ...query, movieId: otherFilm })
+              .expect(200)
+          ).text
+            .trim()
+            .split('\n'),
+        ).toHaveLength(1);
+        await get('export.csv')
+          .query({ ...query, cinemaId: cinemaB })
+          .expect(403);
+        await get('summary')
+          .query({ ...query, cinemaId: cinemaB })
+          .expect(403);
+      } finally {
+        await db('bookings')
+          .where({ id: bookingId })
+          .update({ confirmed_at: '2026-12-20T10:02:00Z' });
+        await db('showtimes').where({ id: emptyId }).del();
+        await db('movies').where({ id: otherFilm }).del();
+      }
     });
 
     it('revokes report and CSV access immediately for stale manager JWTs', async () => {

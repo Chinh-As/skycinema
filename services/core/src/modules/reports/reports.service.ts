@@ -54,12 +54,17 @@ function escapeCsvCell(value: string | number): string {
 
 export function createReportsService(repo: ReportsRepository) {
   return {
+    async getFilters(auth: AuthenticatedUser) {
+      return repo.getFilters(resolveCinemaScope(auth));
+    },
+
     async getSummary(auth: AuthenticatedUser, query: ReportsSummaryQuery) {
       const cinemaIds = resolveCinemaScope(auth, query.cinemaId);
       return repo.getSummary({
         from: query.from,
         to: query.to,
         granularity: query.granularity,
+        movieId: query.movieId,
         cinemaIds,
       });
     },
@@ -69,6 +74,7 @@ export function createReportsService(repo: ReportsRepository) {
       const rows = await repo.getExportRows({
         from: query.from,
         to: query.to,
+        movieId: query.movieId,
         cinemaIds,
       });
       const header = [
