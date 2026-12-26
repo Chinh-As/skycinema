@@ -15,6 +15,7 @@ export const showtimeKeys = {
   list: (params: ShowtimeListParams) =>
     [...showtimeKeys.all, 'list', params] as const,
   dates: () => [...showtimeKeys.all, 'dates'] as const,
+  next: (movieId: string) => [...showtimeKeys.all, 'next', movieId] as const,
 };
 
 export const cinemaKeys = {

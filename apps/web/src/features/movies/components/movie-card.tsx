@@ -50,7 +50,7 @@ export function MovieCard({
           {movie.title}
         </Link>
       </Heading>
-      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground md:text-sm">
+      <p className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-1.5 text-xs text-muted-foreground md:text-sm">
         <AgeRatingBadge rating={movie.ageRating} />
         <span>{formatDuration(movie.durationMinutes)}</span>
         {!nowShowing && (

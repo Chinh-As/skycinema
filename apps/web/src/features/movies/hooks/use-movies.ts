@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { DemoState } from '../../../hooks/use-demo-state';
 import { demoResponse } from '../../../lib/demo-response';
 import { moviesApi, type MovieListParams } from '../api/movies-api';
+import type { MovieDetail } from '../types';
 import { movieKeys } from './query-keys';
 
 type DemoOption = { demoState?: DemoState | null };
@@ -48,7 +49,9 @@ export function useFeaturedMovies({ demoState = null }: DemoOption = {}) {
       ? [...movieKeys.featured(), { demo: demoState }]
       : movieKeys.featured(),
     queryFn: () =>
-      demoState ? demoResponse(demoState, []) : moviesApi.featured(),
+      demoState
+        ? demoResponse<MovieDetail[]>(demoState, [])
+        : moviesApi.featured(),
     retry: demoState ? false : undefined,
   });
 }

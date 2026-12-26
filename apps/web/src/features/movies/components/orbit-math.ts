@@ -1,48 +1,26 @@
-export type OrbitLayout = {
-  stageWidth: number;
-  stageHeight: number;
-  cardWidth: number;
-  cardHeight: number;
-  perspective: number;
-  frontScale: number;
-  gap: number;
+export type CardPose = {
+  x: number;
+  scale: number;
+  tilt: number;
+  opacity: number;
 };
 
-export const ORBIT_LAYOUTS = {
-  wide: {
-    stageWidth: 1000,
-    stageHeight: 400,
-    cardWidth: 184,
-    cardHeight: 276,
-    perspective: 540,
-    frontScale: 0.66,
-    gap: 1.04,
-  },
-  narrow: {
-    stageWidth: 520,
-    stageHeight: 380,
-    cardWidth: 190,
-    cardHeight: 285,
-    perspective: 500,
-    frontScale: 0.85,
-    gap: 1.12,
-  },
-} as const satisfies Record<string, OrbitLayout>;
+const POSES = [
+  { x: 0, scale: 1, tilt: 0 },
+  { x: 0.941, scale: 0.8, tilt: 8 },
+  { x: 1.786, scale: 0.84, tilt: 16 },
+  { x: 2.646, scale: 0.9, tilt: 24 },
+  { x: 3.53, scale: 0.96, tilt: 32 },
+] as const;
 
-export type OrbitLayoutName = keyof typeof ORBIT_LAYOUTS;
+export const ORBIT_SIDE_CARDS = 3;
+export const ORBIT_SPACING = 0.9;
 
-export const NARROW_BELOW_PX = 560;
-
-const FULL_OPACITY_DEG = 58;
-const HIDDEN_DEG = 82;
+const FADE_CARDS = 0.6;
 
 export function wrapIndex(index: number, count: number) {
   if (count <= 0) return 0;
   return ((index % count) + count) % count;
-}
-
-export function stepDegrees(count: number) {
-  return Math.min(24, 168 / Math.max(count, 1));
 }
 
 export function signedOffset(index: number, position: number, count: number) {
@@ -55,51 +33,29 @@ export function targetFor(index: number, position: number, count: number) {
   return position + signedOffset(index, position, count);
 }
 
-export function orbitRadius(layout: OrbitLayout, step: number) {
-  return (layout.cardWidth * layout.gap) / ((step * Math.PI) / 180);
-}
-
-export function orbitDepth(layout: OrbitLayout, radius: number) {
-  return radius + layout.perspective - layout.perspective / layout.frontScale;
-}
-
 function clamp01(value: number) {
   return Math.min(Math.max(value, 0), 1);
 }
 
-export type CardPose = {
-  angle: number;
-  opacity: number;
-};
+export function cardPose(offset: number, count: number): CardPose {
+  const distance = Math.min(Math.abs(offset), POSES.length - 1);
+  const side = Math.sign(offset);
+  const from = POSES[Math.floor(distance)] ?? POSES[0];
+  const to = POSES[Math.ceil(distance)] ?? from;
+  const progress = distance - Math.floor(distance);
+  const between = (start: number, end: number) =>
+    start + (end - start) * progress;
 
-export function cardPose(
-  offset: number,
-  step: number,
-  count: number,
-): CardPose {
-  const angle = -offset * step;
-  const byAngle = clamp01(
-    (HIDDEN_DEG - Math.abs(angle)) / (HIDDEN_DEG - FULL_OPACITY_DEG),
+  const byDistance = clamp01(
+    1 - (Math.abs(offset) - ORBIT_SIDE_CARDS) / FADE_CARDS,
   );
   const bySeam = count > 1 ? clamp01((count / 2 - Math.abs(offset)) / 0.5) : 1;
-  return { angle, opacity: byAngle * bySeam };
-}
 
-export function projectCard(
-  layout: OrbitLayout,
-  radius: number,
-  depth: number,
-  angle: number,
-) {
-  const theta = (angle * Math.PI) / 180;
-  const z = depth - radius * Math.cos(theta);
-  const scale = layout.perspective / (layout.perspective - z);
-  const x = -radius * Math.sin(theta) * scale;
-  const halfWidth = (layout.cardWidth * scale) / 2;
   return {
-    scale,
-    x,
-    onStage: Math.abs(x) - halfWidth < layout.stageWidth / 2,
+    x: side * between(from.x, to.x),
+    scale: between(from.scale, to.scale),
+    tilt: -side * between(from.tilt, to.tilt),
+    opacity: byDistance * bySeam,
   };
 }
 
