@@ -7,7 +7,10 @@ const movieSchema = z.object({
   id: z.number().int().positive(),
   title: z.string().trim().min(1).max(200),
   original_title: z.string().max(200),
-  overview: z.string(),
+  overview: z
+    .string()
+    .nullish()
+    .transform((value) => value?.trim() || ''),
   runtime: z.number().int().min(1).max(600),
   release_date: z.iso.date(),
   poster_path: z.string().nullable(),
@@ -120,11 +123,20 @@ async function importMovie(database, input, fillMissing = false) {
     if (!inserted) {
       if (!fillMissing) return 'skipped';
       let changed = false;
-      for (const [column, value] of Object.entries(extraFields(movie))) {
+      for (const [column, value] of Object.entries({
+        ...extraFields(movie),
+        description: movie.overview,
+      })) {
         if (!value) continue;
         const count = await trx('movies')
           .where({ tmdb_id: movie.id })
-          .where((query) => query.whereNull(column).orWhere(column, ''))
+          .where((query) => {
+            if (column === 'description') {
+              query.whereRaw("coalesce(??, '') ~ '^[[:space:]]*$'", [column]);
+            } else {
+              query.whereNull(column).orWhere(column, '');
+            }
+          })
           .update({ [column]: value, updated_at: trx.fn.now() });
         changed = changed || count > 0;
       }
@@ -203,6 +215,23 @@ async function fetchTmdb(path, token, params = {}, fetcher = fetch) {
   return response.json();
 }
 
+async function resolveOverview(movie, token, fetcher = fetch) {
+  const vietnamese = movie.overview?.trim();
+  if (vietnamese) return { text: vietnamese, language: 'vi-VN' };
+  const english = z
+    .object({
+      id: z.number().int().positive(),
+      overview: z.string().nullish(),
+    })
+    .parse(
+      await fetchTmdb(String(movie.id), token, { language: 'en-US' }, fetcher),
+    );
+  if (english.id !== movie.id)
+    throw Error('Mã phim mô tả tiếng Anh không khớp');
+  const text = english.overview?.trim() || '';
+  return { text, language: text ? 'en-US' : null };
+}
+
 async function getListIds(list, limit, token, fetcher = fetch) {
   const ids = new Set();
   for (let page = 1; page <= 10 && ids.size < limit; page++) {
@@ -259,6 +288,7 @@ async function run() {
       : options.list
         ? await getListIds(options.list, options.limit, token)
         : options.ids;
+    let missingDescriptions = 0;
     for (const id of ids) {
       const raw = await fetchTmdb(id, token, {
         append_to_response: 'credits,videos',
@@ -277,6 +307,10 @@ async function run() {
         continue;
       }
       const movie = parsed.data;
+      if (movie.id !== Number(id)) throw Error('Mã phim trả về không khớp');
+      const overview = await resolveOverview(movie, token);
+      movie.overview = overview.text;
+      if (!overview.text) missingDescriptions++;
       if (!extraFields(movie).trailer_url) {
         movie.videos = movieSchema.shape.videos.parse(
           await fetchTmdb(id + '/videos', token, { language: 'en-US' }),
@@ -292,6 +326,8 @@ async function run() {
           tmdbId: movie.id,
           title: movie.title,
           releaseDate: movie.release_date,
+          descriptionLanguage: overview.language,
+          descriptionMissing: !overview.text,
           ...extraFields(movie),
           status,
         }),
@@ -300,6 +336,7 @@ async function run() {
     console.log(
       JSON.stringify({
         summary: counts,
+        missingDescriptions,
         requested: ids.length,
         region: options.list ? 'VN' : undefined,
       }),
@@ -317,6 +354,7 @@ module.exports = {
   parseArgs,
   fetchTmdb,
   getListIds,
+  resolveOverview,
 };
 if (require.main === module) {
   run().catch((error) => {
