@@ -1,6 +1,6 @@
 import type { AssistantLanguage } from '@skycinema/contracts';
 import { ChevronRight } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Poster } from '../movies/components/poster';
 import { voiceOf } from './assistant-voice';
 import type { MovieComparison } from './types';

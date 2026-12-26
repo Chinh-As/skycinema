@@ -5,7 +5,7 @@ import {
   type Ref,
   type RefObject,
 } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { cn } from '../../lib/utils';

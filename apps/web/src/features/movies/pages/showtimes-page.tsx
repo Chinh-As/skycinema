@@ -1,6 +1,6 @@
 import { MapPin } from 'lucide-react';
 import { useMemo } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { SkyBand } from '../../../components/sky/sky-band';
 import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Button } from '../../../components/ui/button';

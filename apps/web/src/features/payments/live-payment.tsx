@@ -3,7 +3,7 @@ import { formatCountdown } from './demo-payment';
 import { BoardingPassQrGraphic } from '../bookings/components/boarding-pass-qr';
 import { simulateBookingPayment } from '../bookings/bookings-api';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { Link, Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router';
 import { SkyBand } from '../../components/sky/sky-band';
 import { Button } from '../../components/ui/button';
 import { formatPrice } from '../../lib/format';

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SeatMap } from '../../apps/web/src/features/bookings/components/seat-map';
 import { ExpiredHoldDialog } from '../../apps/web/src/features/bookings/components/seat-selection-dialogs';

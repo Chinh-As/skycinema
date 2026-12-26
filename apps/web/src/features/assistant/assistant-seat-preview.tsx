@@ -1,7 +1,7 @@
 import type { AssistantLanguage } from '@skycinema/contracts';
 import { ArrowRight } from 'lucide-react';
 import { useId } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { voiceOf, type Voice } from './assistant-voice';

@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { cn } from '../../lib/utils';
 import { ComparisonTable } from './assistant-comparison-table';
 import { AssistantMovies } from './assistant-movie-card';

@@ -12,7 +12,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router';
 import { Logo } from '../../components/brand/logo';
 import { useAuth } from '../../features/auth/auth-context';
 import { cn } from '../../lib/utils';

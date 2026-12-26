@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, Search, ShieldCheck } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { z } from 'zod';
 import type { LookupBookingSummary } from '@skycinema/contracts';
 import { SkyBand } from '@/components/sky/sky-band';

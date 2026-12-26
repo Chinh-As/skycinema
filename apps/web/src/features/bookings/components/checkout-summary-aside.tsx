@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Clock } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
   AgeRatingBadge,
   type AgeRating,

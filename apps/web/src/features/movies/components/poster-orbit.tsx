@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Sunlit } from '../../../components/sky/sunlit';
 import { Button } from '../../../components/ui/button';
 import { useDemoState } from '../../../hooks/use-demo-state';

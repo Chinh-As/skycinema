@@ -2,7 +2,7 @@ import type { AssistantLanguage } from '@skycinema/contracts';
 import { ArrowRight, ChevronRight, MapPin, Ticket } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Button } from '../../components/ui/button';
 import { Poster } from '../movies/components/poster';
 import { voiceOf } from './assistant-voice';
