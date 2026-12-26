@@ -21,3 +21,5 @@
 - [Env cho thành viên kết nối Core cloud](team-cloud-env.md).
 
 - [Quy chuẩn env toàn nhóm: local, Compose và cloud](environment.md).
+
+- [Gửi email vé QR tới Gmail và cấu hình SMTP cloud](email-gmail-cloud.md).

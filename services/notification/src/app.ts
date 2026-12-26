@@ -105,6 +105,8 @@ export function createAppWithLifecycle(
                 host: env.SMTP_HOST,
                 port: env.SMTP_PORT,
                 from: env.SMTP_FROM,
+                username: env.SMTP_USER,
+                password: env.SMTP_PASSWORD,
               }),
             })
           : null,
@@ -127,6 +129,8 @@ export function createAppWithLifecycle(
                 host: env.SMTP_HOST,
                 port: env.SMTP_PORT,
                 from: env.SMTP_FROM,
+                username: env.SMTP_USER,
+                password: env.SMTP_PASSWORD,
               }),
             })
           : null,

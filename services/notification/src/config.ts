@@ -40,11 +40,20 @@ const envSchema = z
     SMTP_HOST: z.string().default('localhost'),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
     SMTP_FROM: z.string().email().default('no-reply@skycinema.test'),
+    SMTP_USER: z.string().trim().default(''),
+    SMTP_PASSWORD: z.string().default(''),
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
   })
   .superRefine((value, ctx) => {
+    if (Boolean(value.SMTP_USER) !== Boolean(value.SMTP_PASSWORD)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_USER'],
+        message: 'SMTP_USER và SMTP_PASSWORD phải được cấu hình cùng nhau',
+      });
+    }
     if (value.DB_POOL_MAX < value.DB_POOL_MIN)
       ctx.addIssue({
         code: 'custom',
