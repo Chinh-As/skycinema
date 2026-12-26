@@ -37,3 +37,26 @@ node --import tsx scripts/measure-cinemas.ts
 ```
 
 Script tự chọn suất đang mở bán, ưu tiên phòng 48 chỗ và tự đóng máy chủ khi xong. Ngày chiếu và ID suất thay đổi theo ngày chạy seed.
+
+## Đo từ máy phát triển đến Render ngày 26/12/2026
+
+Lúc 12:48–12:49 giờ Việt Nam, gọi trực tiếp `https://skycinema.onrender.com/api/v1` bằng Node.js từ máy phát triển. Mỗi vòng gửi tuần tự bốn GET dưới đây, cách nhau ít nhất 620 ms, bỏ vòng làm nóng đầu tiên rồi lấy 10 vòng. Tính từ lúc gọi `fetch` đến khi đọc và phân tích xong JSON, gồm đường truyền và thời gian phục vụ. Cả 40 mẫu trả dữ liệu. Đây là phép đo một máy khách, chưa đo tải đồng thời.
+
+| API                       | Trung vị (ms) | Cao nhất (ms) |  Số lượt đạt mốc |
+| ------------------------- | ------------: | ------------: | ---------------: |
+| Lịch chiếu, `pageSize=20` |         119,5 |           781 | 8/10 dưới 200 ms |
+| Combo tại Nguyễn Trãi     |           404 |           696 | 4/10 dưới 200 ms |
+| Sơ đồ vật lý OPS-01       |           115 |           412 | 0/10 dưới 100 ms |
+| Trạng thái ghế OPS-01     |           287 |         1.350 | 0/10 dưới 100 ms |
+
+Mốc 100 ms cho sơ đồ là mốc tham khảo bổ sung. Phần trạng thái ghế vượt mốc ở cả 10 lượt. Cần ghi thêm thời gian xử lý tại Core và truy vấn PostgreSQL cùng thời điểm để biết phần chậm nằm ở đâu. Không dùng số đo SQL cục bộ thay cho thời gian phản hồi qua mạng.
+
+<details>
+<summary>Thời gian từng mẫu, sắp tăng dần theo mili giây</summary>
+
+- Lịch chiếu — 110, 112, 112, 115, 118, 121, 134, 187, 439, 781.
+- Combo — 99, 100, 104, 105, 404, 404, 431, 447, 494, 696.
+- Sơ đồ — 103, 106, 107, 108, 110, 120, 140, 148, 169, 412.
+- Trạng thái — 108, 112, 113, 134, 177, 397, 416, 701, 717, 1350.
+
+</details>
