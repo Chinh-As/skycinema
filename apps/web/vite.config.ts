@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -13,19 +13,32 @@ const seatProxyOrigin =
     ? new URL(apiRewrite.destination).origin
     : '';
 
-export default defineConfig({
-  define: {
-    'import.meta.env.SEAT_PROXY_ORIGIN': JSON.stringify(seatProxyOrigin),
-  },
-  plugins: [react(), tailwindcss()],
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  server: {
-    port: 5173,
-    proxy: {
-      '/api': {
-        target: process.env.CORE_PROXY_TARGET || 'http://localhost:3001',
-        ws: true,
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(
+    mode,
+    fileURLToPath(new URL('.', import.meta.url)),
+    'CORE_',
+  );
+  return {
+    define: {
+      'import.meta.env.SEAT_PROXY_ORIGIN': JSON.stringify(seatProxyOrigin),
+    },
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    },
+    server: {
+      port: 5173,
+      proxy: {
+        '/api': {
+          target:
+            process.env.CORE_PROXY_TARGET ||
+            env.CORE_PROXY_TARGET ||
+            'http://localhost:3001',
+          changeOrigin: true,
+          ws: true,
+        },
       },
     },
-  },
+  };
 });
