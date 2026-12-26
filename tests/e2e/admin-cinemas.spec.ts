@@ -175,6 +175,9 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   expect(day).not.toBe('');
   await page.getByRole('button', { name: 'Tạo suất chiếu' }).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Tìm theo tên').fill('khongcophimnayxyz');
+  await expect(dialog.getByText('Không tìm thấy phim phù hợp.')).toBeVisible();
+  await dialog.getByLabel('Tìm theo tên').clear();
   await dialog
     .getByLabel('Phim')
     .selectOption('00000000-0000-4000-8000-000000000301');

@@ -3,6 +3,7 @@ import type { CinemaCombo, ScheduleItem } from '@skycinema/contracts';
 import { MAX_CINEMA_UNIT_PRICE } from '@skycinema/contracts';
 import { type FormEvent, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { normalizeSearchText } from '@/lib/text';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Dialog } from '@/components/ui/dialog';
@@ -53,6 +54,7 @@ export function ScheduleDialog({
   const film = useQuery({
     queryKey: [...queryKey, 'films'],
     queryFn: schedule.films,
+    refetchOnMount: 'always',
     enabled: action.kind === 'showtimes',
   });
   const rooms = useQuery({
@@ -63,6 +65,10 @@ export function ScheduleDialog({
   const show = action.kind === 'showtimes' ? action.item : undefined;
   const combo = action.kind === 'combos' ? action.item : undefined;
   const [movieId, chooseMovie] = useState(show?.movieId ?? '');
+  const [keyword, filterFilms] = useState('');
+  const matches = film.data?.filter((m) =>
+    normalizeSearchText(m.title).includes(normalizeSearchText(keyword.trim())),
+  );
   const [start, setStart] = useState(
     show
       ? toDateKey(show.startsAtIso) + 'T' + formatTime(show.startsAtIso)
@@ -168,6 +174,35 @@ export function ScheduleDialog({
           <p role="alert">{error.message}</p>
         ) : action.kind === 'showtimes' ? (
           <>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 flex-1">
+                Tìm theo tên
+                <Input
+                  type="search"
+                  placeholder="Nhập tên phim không dấu"
+                  value={keyword}
+                  onChange={(e) => filterFilms(e.target.value)}
+                />
+              </label>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={film.isFetching}
+                onClick={() => void film.refetch()}
+              >
+                Làm mới
+              </Button>
+            </div>
+            {!film.data?.length ? (
+              <p role="status">
+                Chưa có phim đang hoạt động. Hãy kích hoạt phim trong mục quản
+                lý phim rồi làm mới.
+              </p>
+            ) : (
+              !matches?.length && (
+                <p role="status">Không tìm thấy phim phù hợp.</p>
+              )
+            )}
             <label>
               Phim
               <Select
@@ -176,9 +211,15 @@ export function ScheduleDialog({
                 onChange={(e) => chooseMovie(e.target.value)}
               >
                 <option value="">Chọn phim</option>
-                {film.data?.map((m) => (
+                {selectedFilm && !matches?.includes(selectedFilm) && (
+                  <option value={selectedFilm.id}>
+                    {selectedFilm.title} (đã chọn)
+                  </option>
+                )}
+                {matches?.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.title} · {m.durationMinutes} phút
+                    {m.title} · {m.durationMinutes} phút ·{' '}
+                    {m.releaseDate.slice(0, 4)}
                   </option>
                 ))}
               </Select>
