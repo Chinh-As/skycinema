@@ -14,13 +14,13 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { formatPrice, formatDate, formatTime, toDateKey } from '@/lib/format';
 import { allOptions } from '../api/scheduling-api';
 import { useCinemaAdmin } from '../admin/cinema-admin-layout';
-import {
-  ScheduleDialog,
-  seatLabels,
-  types,
-  type Action,
-} from '../admin/schedule-dialog';
+import { ScheduleDialog, type Action } from '../admin/schedule-dialog';
 
+import {
+  ticketPrices,
+  ticketLabels as seatLabels,
+  ticketTypes as types,
+} from '@skycinema/contracts';
 const statuses = {
   draft: 'Bản nháp',
   on_sale: 'Đang mở bán',
@@ -402,12 +402,19 @@ function Management({
                           {seatLabels[type]}
                         </dt>
                         <dd className="font-semibold tabular-nums">
-                          {item.prices[type] === undefined
+                          {ticketPrices(item.prices)[type] === undefined
                             ? '—'
-                            : formatPrice(item.prices[type])}
+                            : formatPrice(ticketPrices(item.prices)[type]!)}
                         </dd>
                       </div>
                     ))}
+                    {item.prices.vip !== undefined &&
+                      item.prices.vip !== item.prices.standard && (
+                        <div className="flex justify-between gap-5">
+                          <dt>VIP (giá cũ)</dt>
+                          <dd>{formatPrice(item.prices.vip)}</dd>
+                        </div>
+                      )}
                   </dl>
                   <div className="flex flex-wrap items-center gap-2">
                     {!pricing && draft && (

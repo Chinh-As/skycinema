@@ -12,12 +12,11 @@ import { formatDate, formatTime, toDateKey } from '@/lib/format';
 import { useCinemaAdmin } from './cinema-admin-layout';
 import { allOptions } from '../api/scheduling-api';
 
-export const seatLabels = {
-  standard: 'Thường',
-  vip: 'VIP',
-  couple: 'Đôi (cả cặp)',
-};
-export const types = ['standard', 'vip', 'couple'] as const;
+import {
+  ticketPrices,
+  ticketLabels as seatLabels,
+  ticketTypes as types,
+} from '@skycinema/contracts';
 export type Action =
   | { kind: 'showtimes'; item?: ScheduleItem }
   | { kind: 'prices'; item: ScheduleItem }
@@ -299,7 +298,7 @@ export function ScheduleDialog({
                   {...amount}
                   min={1}
                   name={key}
-                  defaultValue={action.item.prices[key]}
+                  defaultValue={ticketPrices(action.item.prices)[key]}
                 />
               </label>
             ))}

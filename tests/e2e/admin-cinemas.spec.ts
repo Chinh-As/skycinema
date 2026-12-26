@@ -250,9 +250,10 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   ).toBeVisible();
   await expect(page.getByLabel('Ngày chiếu')).toHaveValue(day);
   await page.getByRole('button', { name: 'Đặt giá' }).click();
-  await dialog.getByLabel('Thường').fill('80000');
-  await dialog.getByLabel('VIP').fill('95000');
-  await dialog.getByLabel('Đôi').fill('180000');
+  await dialog.getByLabel('Người lớn (VND)').fill('90000');
+  await dialog.getByLabel('HSSV-U22 (VND)').fill('80000');
+  await dialog.getByLabel('HSSV-U22 đôi (VND)').fill('150000');
+  await dialog.getByLabel('Người lớn đôi (VND)').fill('180000');
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   await expect(dialog).toBeHidden();
   await page.getByRole('link', { name: 'Suất chiếu', exact: true }).click();
@@ -303,6 +304,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   ).toBeVisible();
   await page.getByRole('button', { name: '1', exact: true }).click();
   await page.getByRole('button', { name: /Ghế A1,/ }).click();
+  await page.getByLabel('Loại vé A1').selectOption('student');
   for (const width of [360, 768]) {
     await page.setViewportSize({ width, height: 800 });
     const proceed = page.getByRole('button', { name: 'Tiếp tục', exact: true });
@@ -339,6 +341,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   expect(result.status()).toBe(201);
   expect((await result.json()).data).toMatchObject({
     seatsSubtotalVnd: 80000,
+    seats: [expect.objectContaining({ isStudent: true, unitPriceVnd: 80000 })],
     combosSubtotalVnd: 65000,
     totalVnd: 145000,
     combos: [

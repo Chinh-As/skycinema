@@ -1,3 +1,4 @@
+import { ticketLabels } from '@skycinema/contracts';
 import { ArrowRight, Clock, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -9,12 +10,12 @@ import {
   calculateSeatsSubtotalVnd,
   countSelectedSeatUnits,
   formatCountdown,
-  seatTypeLabel,
   type SeatHoldSession,
   type SeatItem,
 } from '../seat-map-logic';
 
 interface BookingSummarySidebarProps {
+  studentSeatIds?: readonly string[];
   seats: readonly SeatItem[];
   selectedIds: readonly string[];
   holdSession: SeatHoldSession | null;
@@ -31,6 +32,7 @@ interface BookingSummarySidebarProps {
 
 export function BookingSummarySidebar({
   seats,
+  studentSeatIds = [],
   selectedIds,
   holdSession,
   remainingSeconds,
@@ -135,7 +137,13 @@ export function BookingSummarySidebar({
                         {seat.code}
                       </span>
                       <span className="ml-2 text-muted-foreground">
-                        {seatTypeLabel(seat.type)}
+                        {studentSeatIds.includes(seat.id)
+                          ? seat.seatCount === 2
+                            ? ticketLabels.studentCouple
+                            : ticketLabels.student
+                          : seat.seatCount === 2
+                            ? ticketLabels.adultCouple
+                            : ticketLabels.adult}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
