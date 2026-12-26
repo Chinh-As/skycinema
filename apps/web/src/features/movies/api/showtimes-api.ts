@@ -76,6 +76,7 @@ function toShowtime(row: ScheduleItem): ShowtimeWithMovie {
     format: row.format,
     startsAt: row.startsAtIso,
     priceFrom: row.minPriceVnd ?? 0,
+    prices: row.prices,
     soldOut: false,
     onlineBookingClosed: row.onlineBookingClosed,
     movie: {

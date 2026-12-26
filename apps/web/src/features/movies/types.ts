@@ -54,6 +54,7 @@ export type Showtime = {
   format: ShowtimeFormat;
   startsAt: string;
   priceFrom: number;
+  prices?: { standard?: number; vip?: number; couple?: number };
   soldOut: boolean;
   onlineBookingClosed?: boolean;
 };
