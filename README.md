@@ -227,6 +227,8 @@ Xanh da trời nhạt là màu nhận diện; nút chính dùng xanh đậm hơn
 
 ## 8. Cài đặt và chạy hệ thống
 
+Đọc [quy chuẩn biến môi trường toàn nhóm](docs/environment.md) để chọn đúng mẫu local/npm, Docker Compose hoặc frontend kết nối Core cloud. Các link cloud đang dùng có trong tài liệu này.
+
 ### Công cụ cần có
 
 - Git; Node.js 22 bản cập nhật phù hợp (tối thiểu 22.12), npm.
