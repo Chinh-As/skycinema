@@ -4,8 +4,7 @@ import { usePreviewSession } from '../../app/preview-session-context';
 import { getUserInitials, useAuth } from '../../features/auth/auth-context';
 import { Button } from '../../components/ui/button';
 import { Drawer } from '../../components/ui/drawer';
-import { MotionToggle } from '../../components/sky/motion-toggle';
-import { SkyModeOptions } from '../../components/sky/sky-mode-options';
+import { ThemeSwitchRow } from '../../components/sky/theme-switch';
 import { cn } from '../../lib/utils';
 import { AccountAvatar } from './account-menu';
 import { ACCOUNT_LINKS, CUSTOMER_NAV } from './nav-items';
@@ -61,12 +60,7 @@ export function MobileNavDrawer({
       </nav>
 
       <div className="my-5 border-t border-border" />
-      <SkyModeOptions
-        legend="Chế độ trời"
-        legendHidden={false}
-        legendClassName={sectionTitle}
-      />
-      <MotionToggle className="mt-1" />
+      <ThemeSwitchRow titleClassName="font-display text-2xl text-foreground" />
 
       <div className="my-5 border-t border-border" />
       <section aria-labelledby="drawer-account">

@@ -33,7 +33,8 @@ const tools = {
   vip: {
     name: 'VIP',
     icon: Crown,
-    style: 'border-highlight bg-cream text-foreground',
+    style:
+      'border-highlight bg-cream text-foreground night:bg-status-draft-soft',
   },
   couple: {
     name: 'Đôi',

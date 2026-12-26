@@ -114,11 +114,12 @@ test('keeps the result across An layout remount when storage is unavailable', as
   ).toBeVisible();
 });
 
-for (const mode of ['day', 'dawn', 'dusk']) {
+const PRIMARY = { day: 'rgb(16, 47, 80)', night: 'rgb(244, 199, 107)' };
+
+for (const mode of ['day', 'night'] as const) {
   test(`payment uses An shared ${mode} theme`, async ({ page }) => {
     await page.addInitScript((value) => {
       localStorage.setItem('skycinema.sky-mode', value);
-      localStorage.setItem('skycinema.motion', 'paused');
     }, mode);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/payments?bookingRef=SKY-DEMO-0001');
@@ -129,7 +130,7 @@ for (const mode of ['day', 'dawn', 'dusk']) {
     const submit = page.getByRole('button', {
       name: 'Mô phỏng thanh toán thành công',
     });
-    await expect(submit).toHaveCSS('background-color', 'rgb(16, 47, 80)');
+    await expect(submit).toHaveCSS('background-color', PRIMARY[mode]);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

@@ -41,7 +41,7 @@ export function Drawer({
         if (event.target === event.currentTarget) onClose();
       }}
       className={cn(
-        'ui-overlay m-0 h-dvh max-h-none w-[min(100vw,22rem)] max-w-none border-border bg-card p-0 text-foreground shadow-float',
+        'surface-base ui-overlay m-0 h-dvh max-h-none w-[min(100vw,22rem)] max-w-none border-border bg-card p-0 text-foreground shadow-float',
         side === 'right'
           ? 'ui-drawer-right ml-auto border-l'
           : 'ui-drawer-left mr-auto border-r',

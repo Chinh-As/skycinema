@@ -136,7 +136,7 @@ export function AdminNav({ tone, onNavigate }: AdminNavProps) {
                             'font-semibold before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-full',
                           isActive &&
                             (dark
-                              ? 'bg-white/14 before:bg-[#9cc9dc] dawn:before:bg-[#f0a98a] dusk:before:bg-[#f0a98a]'
+                              ? 'bg-white/14 before:bg-[#9cc9dc] night:before:bg-primary'
                               : 'bg-accent before:bg-highlight'),
                         )
                       }

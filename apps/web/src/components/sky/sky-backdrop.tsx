@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { cn } from '../../lib/utils';
-import { useMotionPaused } from '../../theme/motion-preference';
 import { useSkyMode } from '../../theme/sky-mode-context';
+import { SkyCloud } from './sky-cloud';
 import { SkyObjects } from './sky-objects';
 
 function usePageScroll(
@@ -60,10 +60,9 @@ function ParallaxLayer({
 export function SkyBackdrop({ quiet = false }: { quiet?: boolean }) {
   const { mode } = useSkyMode();
   const reduced = useReducedMotion();
-  const paused = useMotionPaused();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  usePageScroll(rootRef, !quiet && !reduced && !paused);
+  usePageScroll(rootRef, !quiet && !reduced);
 
   return (
     <div
@@ -88,19 +87,15 @@ export function SkyBackdrop({ quiet = false }: { quiet?: boolean }) {
       {!quiet && (
         <>
           <ParallaxLayer depth={40}>
-            <img
-              src="/images/sky/cloud-01.webp"
-              alt=""
-              decoding="async"
-              className="sky-anim absolute top-[6%] left-[38%] w-[55%] opacity-30 motion-safe:animate-[backdrop-drift_200s_ease-in-out_infinite_alternate] md:w-[30%]"
+            <SkyCloud
+              cloud={1}
+              className="sky-anim top-[6%] left-[38%] w-[55%] opacity-30 motion-safe:animate-[backdrop-drift_200s_ease-in-out_infinite_alternate] md:w-[30%]"
             />
           </ParallaxLayer>
           <ParallaxLayer depth={110}>
-            <img
-              src="/images/sky/cloud-02.webp"
-              alt=""
-              decoding="async"
-              className="sky-anim absolute top-[16%] -left-[18%] w-[70%] opacity-45 motion-safe:animate-[backdrop-drift_140s_ease-in-out_infinite_alternate] md:w-[40%]"
+            <SkyCloud
+              cloud={2}
+              className="sky-anim top-[16%] -left-[18%] w-[70%] opacity-45 motion-safe:animate-[backdrop-drift_140s_ease-in-out_infinite_alternate] md:w-[40%]"
             />
           </ParallaxLayer>
         </>
@@ -115,11 +110,9 @@ export function SkyBackdrop({ quiet = false }: { quiet?: boolean }) {
         <>
           <div className="sky-light absolute inset-0" />
           <ParallaxLayer depth={120}>
-            <img
-              src="/images/sky/cloud-03.webp"
-              alt=""
-              decoding="async"
-              className="sky-anim absolute top-[60%] -right-[27%] w-[65%] opacity-85 motion-safe:animate-[sky-cloud-near_80s_ease-in-out_infinite_alternate] md:-right-[9%] md:w-[36%]"
+            <SkyCloud
+              cloud={3}
+              className="sky-anim top-[60%] -right-[27%] w-[65%] opacity-85 motion-safe:animate-[sky-cloud-near_80s_ease-in-out_infinite_alternate] md:-right-[9%] md:w-[36%]"
             />
           </ParallaxLayer>
           <ParallaxLayer depth={70}>

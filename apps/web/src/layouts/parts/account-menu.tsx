@@ -33,7 +33,7 @@ export function AccountMenu() {
         <button
           {...trigger}
           type="button"
-          className="inline-flex min-h-11 items-center gap-3 rounded-control pr-2 pl-1 text-sm font-semibold transition-colors duration-150 hover:bg-current/10"
+          className="inline-flex min-h-11 items-center glass-hover gap-3 rounded-control pr-2 pl-1 text-sm font-semibold"
         >
           <span aria-hidden="true">
             <AccountAvatar initials={initials} />

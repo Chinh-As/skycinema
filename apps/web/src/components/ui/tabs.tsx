@@ -22,9 +22,9 @@ const listClasses = {
 
 const tabClasses = {
   underline:
-    'relative -mb-px min-h-11 px-0.5 text-sm font-semibold text-muted-foreground transition-colors duration-150 hover:text-foreground aria-selected:text-foreground aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:h-0.5 aria-selected:after:bg-highlight',
+    'flight-link -mb-px min-h-11 px-0.5 text-sm font-semibold text-muted-foreground transition-colors duration-150 [--flight-bottom:0px] [--flight-color:var(--highlight)] hover:text-foreground aria-selected:text-foreground',
   display:
-    'relative -mb-px pb-2 font-display text-[22px] leading-tight text-muted-foreground transition-colors duration-150 hover:text-foreground aria-selected:text-foreground aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:h-[3px] aria-selected:after:bg-highlight sm:text-[33px]',
+    'flight-link -mb-px pb-2 font-display text-[20px] leading-tight whitespace-nowrap text-muted-foreground transition-colors duration-150 [--flight-bottom:0px] [--flight-color:var(--highlight)] [--flight-size:3px] hover:text-foreground aria-selected:text-foreground sm:text-[33px]',
   segmented:
     'min-h-10 rounded-[6px] px-4 text-sm font-semibold text-foreground transition-colors duration-150 hover:bg-accent aria-selected:bg-primary aria-selected:text-primary-foreground',
 };

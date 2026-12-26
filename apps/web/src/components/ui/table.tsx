@@ -7,7 +7,7 @@ export function Table({ className, wrapperClassName, ...props }: TableProps) {
   return (
     <div
       className={cn(
-        'overflow-x-auto rounded-panel border border-border bg-card',
+        'relative overflow-x-auto rounded-panel border border-border bg-card',
         wrapperClassName,
       )}
     >
