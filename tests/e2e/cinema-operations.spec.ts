@@ -131,10 +131,16 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
       ),
     ).data;
     const bookingUrl = api + '/bookings/' + booking.id;
+    const read = async () =>
+      bookingDetailResponseSchema.parse(
+        await json(await request.get(bookingUrl, { headers })),
+      ).data;
+    expect((await read()).canSimulatePayment).toBe(false);
     const tx = paymentTransactionResponseSchema.parse(
       await json(await request.post(bookingUrl + '/payments', { headers })),
     ).data;
     expect(tx.amountVnd).toBe(prices.standard);
+    expect((await read()).canSimulatePayment).toBe(true);
     expect(
       (
         await request.post(
@@ -143,14 +149,12 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
         )
       ).status(),
     ).toBe(202);
-    const read = async () =>
-      bookingDetailResponseSchema.parse(
-        await json(await request.get(bookingUrl, { headers })),
-      ).data;
     await expect
       .poll(async () => (await read()).status, { timeout: 12000 })
       .toBe('confirmed');
-    const ticketCode = (await read()).tickets![0].ticketCode;
+    const confirmed = await read();
+    expect(confirmed.canSimulatePayment).toBe(false);
+    const ticketCode = confirmed.tickets![0].ticketCode;
     const staff = await login('staff');
     const check = () =>
       request.post(api + '/staff/showtimes/' + show.id + '/check-ins', {

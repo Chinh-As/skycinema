@@ -281,14 +281,41 @@ describe('Bookings Checkout, Payment Proxy, HMAC Callback & Lookup (US2-US4)', (
     const original = env.PAYMENT_SIMULATION_ENABLED;
     const callbacks = env.PAYMENT_CALLBACK_ENABLED;
     try {
+      const readFlag = async () => {
+        const response = await request(app)
+          .get('/api/v1/bookings/' + booking.id)
+          .set('Cookie', guestCookie)
+          .expect(200);
+        return bookingDetailResponseSchema.parse(response.body).data
+          .canSimulatePayment;
+      };
       env.PAYMENT_SIMULATION_ENABLED = 'false';
+      expect(await readFlag()).toBe(false);
       await request(app)
         .post(url)
         .set('Cookie', guestCookie)
         .send(outcome)
         .expect(404);
       env.PAYMENT_SIMULATION_ENABLED = 'true';
+      env.PAYMENT_CALLBACK_ENABLED = 'false';
+      expect(await readFlag()).toBe(false);
       env.PAYMENT_CALLBACK_ENABLED = 'true';
+      expect(await readFlag()).toBe(true);
+      const adminId = randomUUID();
+      registerTestUser(adminId, 'admin');
+      const admin = await signAccessToken({
+        userId: adminId,
+        role: 'admin',
+        cinemaIds: [],
+      });
+      const masked = await request(app)
+        .get('/api/v1/bookings/' + booking.id)
+        .set('Authorization', 'Bearer ' + admin.accessToken)
+        .expect(200);
+      expect(masked.body.data).toMatchObject({
+        visibility: 'masked',
+        canSimulatePayment: false,
+      });
       await request(app).post(url).send(outcome).expect(401);
       const strangerId = randomUUID();
       registerTestUser(strangerId, 'customer');
