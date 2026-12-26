@@ -35,6 +35,7 @@ import {
   type LiveHoldCheckoutHandoff,
   type RecipientFormValues,
 } from '../bookings-logic';
+import { AccountEmailChoice } from '../components/account-email-choice';
 import { BookingStepper } from '../components/booking-stepper';
 import { CheckoutComboPicker } from '../components/checkout-combo-picker';
 import { CheckoutSummaryAside } from '../components/checkout-summary-aside';
@@ -653,6 +654,18 @@ export default function CheckoutPage() {
                     />
                   )}
                 </Field>
+
+                <AccountEmailChoice
+                  email={user?.email}
+                  disabled={isExpired || isSubmitting}
+                  onSelect={(email) => {
+                    setValue('email', email, {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    });
+                    setFocus('email');
+                  }}
+                />
 
                 <Field
                   label="Số điện thoại"
