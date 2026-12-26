@@ -97,3 +97,7 @@ Test chỉ cho host local và tên DB kết thúc _test; có truncate/rollback t
 - Chưa tự mở endpoint email nghiệp vụ hoặc tự quyết schema của thành viên khác.
 
 Thiết kế chi tiết: [Payment/Notification](../../docs/database/payments-notifications-reports.md).
+
+## Deploy cloud
+
+Dùng Docker Command `node /app/services/notification/start-cloud.cjs`. Script chạy migration của đúng service, đóng kết nối migration rồi mới khởi động server; lỗi migration thì không khởi động. Không tự chạy seed, reset hoặc sửa database Core. Hướng dẫn cấu hình tại [Payment/Notification trên Render](../../docs/deploy-payment-notification.md).
