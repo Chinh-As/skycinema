@@ -13,6 +13,13 @@ services:
     image: axllent/mailpit:latest
     ports: ['127.0.0.1:8025:8025', '127.0.0.1:1025:1025']
   core:
+    working_dir: /app/services/core
+    command:
+      [
+        sh,
+        -c,
+        'npm run db:migrate && npm run db:seed && exec node dist/server.js',
+      ]
     build:
       context: .
       args: { WORKSPACE: core }
@@ -81,6 +88,8 @@ services:
       timeout: 5s
       retries: 12
   payment:
+    working_dir: /app/services/payment
+    command: [sh, -c, 'npm run db:migrate && exec node dist/server.js']
     build:
       context: .
       args: { WORKSPACE: payment }
@@ -136,6 +145,8 @@ services:
       timeout: 5s
       retries: 12
   notification:
+    working_dir: /app/services/notification
+    command: [sh, -c, 'npm run db:migrate && exec node dist/server.js']
     build:
       context: .
       args: { WORKSPACE: notification }
