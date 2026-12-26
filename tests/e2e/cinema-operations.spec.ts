@@ -192,10 +192,13 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
       'admin',
       '/admin/rooms/' + show.roomId + '/seats?cinemaId=' + cinemaId,
     );
-    await page.getByRole('button', { name: 'Bảo trì ghế' }).click();
-    await expect(page.getByRole('button', { name: 'Thêm hàng' })).toHaveCount(
-      0,
-    );
+    await page
+      .getByRole('button', { name: 'Sửa sức chứa và trạng thái ghế' })
+      .click();
+    await expect(page.getByLabel('Sức chứa (chỗ)')).toHaveValue('10');
+    await expect(
+      page.getByRole('button', { name: 'Bảo trì', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: /Hàng A, ô 1,/ }).click();
     await page.getByRole('button', { name: 'Lưu sơ đồ' }).click();
     await dialog.getByRole('button', { name: 'Xác nhận' }).click();
