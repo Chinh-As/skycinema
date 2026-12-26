@@ -317,7 +317,9 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
     .getByRole('button', { name: 'Tăng số lượng Combo một người' })
     .click();
   await page.getByLabel(/Họ và tên/i).fill('Khách kiểm thử');
-  await page.getByLabel(/Email/i).fill('cinema@example.com');
+  const recipientEmail = page.getByLabel(/Email/i);
+  await expect(recipientEmail).toHaveValue('admin@skycinema.demo');
+  await expect(recipientEmail).not.toBeEditable();
   await page.getByLabel(/Số điện thoại/i).fill('0901234567');
   const order = page.waitForResponse(
     (r) =>
