@@ -24,6 +24,8 @@ export type NextShowtime = {
   cinemaName: string;
 };
 
+const NEXT_SHOWTIME_PAGE_SIZE = 20;
+
 function loadPages(filters: URLSearchParams) {
   return allOptions(async (page) => {
     const search = new URLSearchParams(filters);
@@ -116,16 +118,27 @@ async function list(params: ShowtimeListParams): Promise<ShowtimeWithMovie[]> {
 }
 
 async function nextForMovie(movieId: string): Promise<NextShowtime | null> {
-  const search = new URLSearchParams({ movieId, page: '1', pageSize: '20' });
-  const { data } = scheduleListSchema.parse(
-    await apiGet('/showtimes?' + search),
-  );
-  const next = data.find(
-    (row) => row.minPriceVnd !== null && !row.onlineBookingClosed,
-  );
-  return next
-    ? { id: next.id, startsAt: next.startsAtIso, cinemaName: next.cinemaName }
-    : null;
+  for (let page = 1; ; page += 1) {
+    const search = toFilters({ movieId });
+    search.set('page', String(page));
+    search.set('pageSize', String(NEXT_SHOWTIME_PAGE_SIZE));
+    const { data, pagination } = scheduleListSchema.parse(
+      await apiGet('/showtimes?' + search),
+    );
+    const next = data.find(
+      (row) => row.minPriceVnd !== null && !row.onlineBookingClosed,
+    );
+    if (next) {
+      return {
+        id: next.id,
+        startsAt: next.startsAtIso,
+        cinemaName: next.cinemaName,
+      };
+    }
+    if (data.length === 0 || page * pagination.pageSize >= pagination.total) {
+      return null;
+    }
+  }
 }
 
 export const showtimesApi = { list, listCinemas, listDates, nextForMovie };
