@@ -2,7 +2,11 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { assistantQuestionSchema, errorSchema } from '@skycinema/contracts';
+import {
+  assistantQuestionSchema,
+  errorSchema,
+  type AssistantTurn,
+} from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
 import type {
   AssistantModel,
@@ -25,6 +29,7 @@ const catalog: AssistantCatalog = {
     {
       id: movieId,
       title: 'Mùa Hoa Đá',
+      originalTitle: 'Stone Bloom',
       ageRating: 'T13',
       releaseState: 'now-showing',
       description: 'Mùa hoa nở.',
@@ -33,6 +38,7 @@ const catalog: AssistantCatalog = {
     {
       id: otherMovieId,
       title: 'Gió Đầu Mùa',
+      originalTitle: null,
       ageRating: 'P',
       releaseState: 'now-showing',
       description: 'Cánh diều.',
@@ -40,6 +46,7 @@ const catalog: AssistantCatalog = {
     },
   ],
   cinemas: [{ id: cinemaId, name: 'SkyCinema Hải Châu' }],
+  bookableMovieIds: [movieId],
 };
 
 const modelAnswer = {
@@ -57,10 +64,11 @@ function fakeModel(answer: unknown) {
   return { generateJson } satisfies AssistantModel;
 }
 
-const ask = (question: string, history: string[] = []) => ({
-  question,
-  history,
-});
+const ask = (
+  question: string,
+  conversation: AssistantTurn[] = [],
+  currentMovieId: string | null = null,
+) => ({ question, conversation, currentMovieId });
 
 describe('assistant contract', () => {
   it('trims the question and rejects empty, long or unknown input', () => {
@@ -70,7 +78,11 @@ describe('assistant contract', () => {
     for (const body of [
       { question: '   ' },
       { question: 'a'.repeat(201) },
-      { question: 'Hi', history: ['1', '2', '3', '4'] },
+      {
+        question: 'Hi',
+        conversation: Array(4).fill({ question: '1', reply: '2' }),
+      },
+      { question: 'Hi', currentMovieId: 'abc' },
       { question: 'Hi', userId: 'x' },
     ]) {
       expect(assistantQuestionSchema.safeParse(body).success).toBe(false);
@@ -94,6 +106,10 @@ describe('assistant interpretation', () => {
       timeSlot: 'evening',
       format: null,
       movieIds: [],
+      age: null,
+      language: 'vi',
+      reply: null,
+      suggestions: [],
     });
   });
 
@@ -124,15 +140,31 @@ describe('assistant interpretation', () => {
     await interpretQuestion(
       model,
       catalog,
-      ask('Gửi lịch tối nay tới an@example.com', ['Số tôi là 0912 345 678']),
+      ask(
+        'Gửi lịch tối nay tới an@example.com',
+        [
+          {
+            question: 'Số tôi là 0912 345 678',
+            reply: 'Mây đã thấy vé SKC-AB12-CD',
+          },
+        ],
+        otherMovieId,
+      ),
       now,
     );
     const sent = model.generateJson.mock.calls[0]?.[0];
     expect(sent?.instructions).toContain('"today":"2026-12-23"');
     expect(sent?.instructions).not.toContain(movieId);
     expect(JSON.parse(sent?.input ?? '')).toEqual({
-      previousQuestions: ['Số tôi là [số điện thoại]'],
+      conversation: [
+        {
+          customer: 'Số tôi là [số điện thoại]',
+          may: 'Mây đã thấy vé [mã vé]',
+        },
+      ],
+      viewing: 'M2',
       question: 'Gửi lịch tối nay tới [email]',
+      replyLanguage: 'tiếng Việt',
     });
   });
 
@@ -154,6 +186,86 @@ describe('assistant interpretation', () => {
         now,
       ),
     ).rejects.toMatchObject({ reason: 'schema_mismatch' });
+  });
+});
+
+describe('what Mây is allowed to say', () => {
+  const speak = async (
+    reply: string,
+    question = 'Tôi buồn quá, có 2 người',
+    extra: Record<string, unknown> = {},
+  ) =>
+    interpretQuestion(
+      fakeModel({ ...modelAnswer, age: -1, language: 'vi', reply, ...extra }),
+      catalog,
+      ask(question),
+      now,
+    );
+
+  it.each([
+    'Mây rất tiếc khi bạn đang buồn. Bạn thích xem một mình hay cùng ai?',
+    'Mùa Hoa Đá nhẹ nhàng lắm, để Mây xem suất tối nay cho bạn nhé 😊',
+    'Đi 2 người thì Mây gợi ý phim lãng mạn nha!',
+    'Mây chưa đặt vé hộ được, bạn chọn suất ngay bên dưới nhé.',
+    'Bộ phim này hay lắm, bạn thử xem cùng bạn bè nhé!',
+  ])('keeps "%s"', async (reply) => {
+    expect((await speak(reply)).reply).toBe(reply);
+  });
+
+  it.each([
+    'Suất gần nhất lúc 19:30 nhé bạn!',
+    'Phim chiếu lúc 7 giờ tối nha.',
+    'Mây thấy suất bảy giờ rất hợp với bạn.',
+    'Ngày 24/12 có phim này đó bạn.',
+    'Vé chỉ 95.000 đ thôi bạn ơi.',
+    'Vé có hai trăm nghìn thôi bạn.',
+    'Phim này nhãn P nên bé xem được nhé.',
+    'Phim dán T13 bạn nhé.',
+    'Hôm nay vé được miễn phí đó bạn!',
+    'Rạp đang giảm giá cho bạn nè.',
+    'Suất này vẫn còn ghế đẹp cho bạn.',
+    'Có 5 phim rất hợp với bạn.',
+    'Mây đã đặt vé cho bạn rồi nhé!',
+    'Xem thêm tại www.example.com bạn nhé.',
+    'Let me find a movie for you!',
+    'Phim nay co nhung man hanh dong rat hay. De Mây xem suất cho ban nhe!',
+    'x'.repeat(241),
+  ])('drops "%s" but keeps the lookup', async (reply) => {
+    const intent = await speak(reply);
+    expect(intent.reply).toBeNull();
+    expect(intent.movieId).toBe(movieId);
+  });
+
+  it('expects English when the customer writes English', async () => {
+    const english = { language: 'en' };
+    const question = 'Something for my 7 year old?';
+    expect(
+      (await speak('How about Mùa Hoa Đá for you two?', question, english))
+        .reply,
+    ).toContain('How about');
+    expect(
+      (await speak('Để Mây tìm cho bạn nhé', question, english)).reply,
+    ).toBeNull();
+  });
+
+  it('never answers a Vietnamese question in English', async () => {
+    const reply = 'I am so sorry to hear that.';
+    const english = { language: 'en' };
+    expect(await speak(reply, 'Mới chia tay người yêu', english)).toMatchObject(
+      { language: 'vi', reply: null },
+    );
+    expect(await speak(reply, 'Is Mùa Hoa Đá sad?', english)).toMatchObject({
+      language: 'en',
+      reply,
+    });
+  });
+
+  it('cleans the age and the suggested questions', async () => {
+    const suggestions = ['Phim hài ', 'Phim hài', 'a'.repeat(61), '', 'B', 'C'];
+    expect(
+      await speak('Chào bạn', 'Hi', { age: 7, suggestions }),
+    ).toMatchObject({ age: 7, suggestions: ['Phim hài', 'B', 'C'] });
+    expect((await speak('Chào bạn', 'Hi', { age: 500 })).age).toBeNull();
   });
 });
 
