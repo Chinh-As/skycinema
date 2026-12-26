@@ -120,6 +120,8 @@ export const cinemaComboSchema = comboInputSchema.extend({
   priceVnd: money,
 });
 export const filmOptionSchema = z.object({
+  tmdbId: z.number().int().positive().nullable().optional(),
+  status: z.enum(['active', 'draft']).optional(),
   releaseDate: z.iso.date(),
   id,
   title: z.string(),

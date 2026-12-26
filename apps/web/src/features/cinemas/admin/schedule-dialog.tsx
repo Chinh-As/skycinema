@@ -65,8 +65,13 @@ export function ScheduleDialog({
   const combo = action.kind === 'combos' ? action.item : undefined;
   const [movieId, chooseMovie] = useState(show?.movieId ?? '');
   const [keyword, filterFilms] = useState('');
-  const matches = film.data?.filter((m) =>
-    normalizeSearchText(m.title).includes(normalizeSearchText(keyword.trim())),
+  const [importedOnly, filterImported] = useState(false);
+  const matches = film.data?.filter(
+    (m) =>
+      (!importedOnly || m.tmdbId != null) &&
+      normalizeSearchText(m.title).includes(
+        normalizeSearchText(keyword.trim()),
+      ),
   );
   const [start, setStart] = useState(
     show
@@ -192,6 +197,14 @@ export function ScheduleDialog({
                 Làm mới
               </Button>
             </div>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={importedOnly}
+                onChange={(e) => filterImported(e.target.checked)}
+              />
+              Chỉ nguồn TMDB
+            </label>
             {!film.data?.length ? (
               <p role="status">
                 Chưa có phim đang hoạt động. Hãy kích hoạt phim trong mục quản
@@ -219,10 +232,18 @@ export function ScheduleDialog({
                   <option key={m.id} value={m.id}>
                     {m.title} · {m.durationMinutes} phút ·{' '}
                     {m.releaseDate.slice(0, 4)}
+                    {m.tmdbId ? ' · TMDB' : ''}
+                    {m.status === 'draft' ? ' · Nháp' : ''}
                   </option>
                 ))}
               </Select>
             </label>
+            {selectedFilm?.status === 'draft' && (
+              <p role="status" className="text-sm">
+                Phim TMDB đang ở bản nháp. Bạn có thể xếp lịch và đặt giá. Cần
+                kích hoạt phim trước khi mở bán.
+              </p>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <label>
                 Phòng chiếu

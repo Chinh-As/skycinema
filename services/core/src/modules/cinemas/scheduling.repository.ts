@@ -170,7 +170,12 @@ async function lockScreening(db: Knex, id: string, scope?: string[]) {
   }>('s.*');
   return found(row);
 }
-async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
+async function fields(
+  db: Knex,
+  input: ShowtimeInput,
+  scope?: string[],
+  opening = false,
+) {
   const rooms = db('rooms as r')
     .join('cinemas as c', 'c.id', 'r.cinema_id')
     .where({ 'r.id': input.roomId, 'r.is_active': true, 'c.is_active': true });
@@ -182,8 +187,14 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
   );
   const movie = found(
     await db('movies')
-      .where({ id: input.movieId, status: 'active' })
+      .where({ id: input.movieId })
+      .where(function () {
+        this.where({ status: 'active' }).orWhere(function () {
+          this.where({ status: 'draft' }).whereNotNull('tmdb_id');
+        });
+      })
       .first(
+        'status',
         'duration_minutes',
         db.raw(
           "release_date <= (?::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS released",
@@ -192,6 +203,11 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
       )
       .forShare(),
   );
+  if (opening && movie.status !== 'active')
+    throw new ScheduleError(
+      'MOVIE_NOT_ACTIVE',
+      'Cần kích hoạt phim trong quản lý phim trước khi mở bán.',
+    );
   if (!movie.released)
     throw new ScheduleError(
       'BEFORE_RELEASE',
@@ -321,6 +337,7 @@ export function editScreening(
           ...input,
         },
         scope,
+        'status' in input && input.status === 'on_sale',
       );
       if (
         old.room_id !== screening.room_id &&

@@ -181,6 +181,52 @@ describe.skipIf(!databaseUrl)('Cinemas scheduling with PostgreSQL', () => {
       ).toBe(2);
     });
 
+    it('allows scheduling an imported TMDB draft but requires activation for sale', async () => {
+      const trx = await database.transaction();
+      try {
+        const film = await trx('movies').where({ status: 'draft' }).first('id');
+        await trx('movies')
+          .where({ id: film.id })
+          .update({ tmdb_id: 21001001 });
+        const client = request(createApp({ database: trx }));
+        const films = await client
+          .get(path + '/films?pageSize=100')
+          .set('Authorization', manager)
+          .expect(200);
+        expect(films.body.data).toContainEqual(
+          expect.objectContaining({
+            id: film.id,
+            status: 'draft',
+            tmdbId: 21001001,
+          }),
+        );
+        const res = await client
+          .post(path)
+          .set('Authorization', manager)
+          .send({
+            ...input,
+            movieId: film.id,
+            startsAtIso: '2043-11-20T12:00:00Z',
+          })
+          .expect(201);
+        const url = path + '/' + res.body.data.id;
+        await client
+          .put(url + '/prices')
+          .set('Authorization', adminToken)
+          .send(prices)
+          .expect(200);
+        const open = () =>
+          client
+            .patch(url)
+            .set('Authorization', manager)
+            .send({ status: 'on_sale' });
+        await open().expect(409);
+        await trx('movies').where({ id: film.id }).update({ status: 'active' });
+        await open().expect(200);
+      } finally {
+        await trx.rollback();
+      }
+    });
     it('prices a mixed booking by ticket category and persists the student pair on checkout', async () => {
       const room = await createRoom(demoCinemaId, 'TICKET-RATES');
       const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';

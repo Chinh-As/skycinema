@@ -68,7 +68,7 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
     ],
     [
       '/admin/showtimes/films',
-      'Phim đang hoạt động để xếp lịch',
+      'Phim đang hoạt động và phim nháp đã nhập từ TMDB để xếp lịch',
       cinemasListQuerySchema,
       filmOptionsSchema,
     ],
