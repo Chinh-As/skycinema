@@ -11,6 +11,25 @@ Mô-đun **Phim, Thể loại & Lịch chiếu** (Đặng Quốc An — TV2), k�
 - `/movies/:movieId` (`pages/movie-detail-page.tsx`): Chi tiết phim và lịch chiếu theo suất. Phim sắp chiếu đã mở bán sớm vẫn hiện lịch chiếu và nút "Đặt vé"; chưa có suất thì báo "Chưa mở bán".
 - `/showtimes` (`pages/showtimes-page.tsx`): Lịch chiếu công khai và liên kết sang chọn ghế (`/showtimes/:showtimeId/seats`).
 
+### Tải dữ liệu bằng route loader
+
+Loader khai báo trong `loaders.ts`, gắn vào route ở `router.tsx`, chạy song song với việc tải mã của trang.
+
+| Route              | Loader              | Cách tải                                                                            |
+| ------------------ | ------------------- | ----------------------------------------------------------------------------------- |
+| `/`                | `homeLoader`        | Tải trước phim nổi bật và phim đang chiếu, không chờ                                |
+| `/movies`          | `moviesLoader`      | Tải trước danh sách theo bộ lọc trên URL, không chờ                                 |
+| `/movies/:movieId` | `movieDetailLoader` | Chờ có phim rồi mới mở trang, trang nhận bằng `useLoaderData`; tải trước lịch chiếu |
+| `/showtimes`       | `showtimesLoader`   | Tải trước ngày chiếu và rạp, không chờ                                              |
+
+- Loader và hook dùng chung `queryClient` (`lib/query-client.ts`) và query key, nên mỗi dữ liệu chỉ gọi API một lần. Truy vấn dùng ở cả hai nơi khai báo trong `queries.ts`.
+- Không có phim thì loader ném `Response` 404. `ErrorBoundary` của `movie-detail-page.tsx` hiện "Không tìm thấy phim"; lỗi khác thì hiện nút "Thử lại" gọi `revalidate()`.
+- Khách chuyển trang khi phim chưa tải xong thì request phim bị hủy.
+- `revalidateOnPathChange`: đổi bộ lọc trên URL không chạy lại loader, phần lọc vẫn do `useQuery` lo.
+- Mở thẳng trang chi tiết thì thấy khung chờ `MovieDetailFallback`; chuyển từ trang khác thì trang cũ được giữ lại và thanh `NavigationProgress` hiện ở mép trên sau 150 ms.
+
+Kiểm thử: `npx vitest run tests/web/movie-loaders.test.tsx`.
+
 ### Quản trị (`AdminLayout`, yêu cầu đăng nhập `admin`)
 
 - `/admin/movies` (`admin/admin-movies-page.tsx`): Quản lý phim (CRUD, `featuredRank`, trạng thái).

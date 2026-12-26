@@ -29,20 +29,6 @@ export function useMovieList(
   });
 }
 
-export function useMovie(
-  movieId: string,
-  { demoState = null }: DemoOption = {},
-) {
-  return useQuery({
-    queryKey: demoState
-      ? [...movieKeys.detail(movieId), { demo: demoState }]
-      : movieKeys.detail(movieId),
-    queryFn: () =>
-      demoState ? demoResponse(demoState, null) : moviesApi.get(movieId),
-    retry: demoState ? false : undefined,
-  });
-}
-
 export function useFeaturedMovies({ demoState = null }: DemoOption = {}) {
   return useQuery({
     queryKey: demoState
