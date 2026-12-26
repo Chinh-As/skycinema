@@ -38,9 +38,16 @@ test('cinema management adapts at 360, 768 and 1280px and passes automated WCAG 
       });
       await button.focus();
       await page.keyboard.press('Enter');
-      await expect(
-        page.getByRole('spinbutton', { name: /Thường/ }),
-      ).toBeVisible();
+      for (const label of [
+        'Người lớn',
+        'Người lớn đôi',
+        'HSSV-U22',
+        'HSSV-U22 đôi',
+      ]) {
+        await expect(
+          page.getByRole('spinbutton', { name: label + ' (VND)', exact: true }),
+        ).toBeVisible();
+      }
     }
     for (const width of [360, 768, 1280]) {
       await page.setViewportSize({ width, height: width === 768 ? 1024 : 800 });
