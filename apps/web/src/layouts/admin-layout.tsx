@@ -10,14 +10,12 @@ import {
 } from 'react-router';
 import { getHandle } from '../app/route-handle';
 import { Logo } from '../components/brand/logo';
-import { MotionToggle } from '../components/sky/motion-toggle';
 import { SkyBackdrop } from '../components/sky/sky-backdrop';
-import { SkyModeOptions } from '../components/sky/sky-mode-options';
+import { ThemeSwitch, ThemeSwitchRow } from '../components/sky/theme-switch';
 import { Drawer } from '../components/ui/drawer';
 import { getUserInitials, useAuth } from '../features/auth/auth-context';
 import { AccountAvatar } from './parts/account-menu';
 import { AdminNav, findAdminNav } from './parts/admin-nav';
-import { SkyModeMenu } from './parts/sky-mode-menu';
 
 function AdminBreadcrumb() {
   const location = useLocation();
@@ -99,7 +97,10 @@ export function AdminLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <div className="relative isolate min-h-dvh text-foreground lg:grid lg:grid-cols-[212px_minmax(0,1fr)]">
+    <div
+      data-calm
+      className="relative isolate min-h-dvh text-foreground lg:grid lg:grid-cols-[212px_minmax(0,1fr)]"
+    >
       <a
         href="#content"
         className="sr-only rounded-control bg-card px-4 py-3 font-semibold text-foreground shadow-float focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50"
@@ -138,7 +139,7 @@ export function AdminLayout() {
           <div className="hidden h-[72px] items-center gap-3 border-b border-border bg-card/95 px-8 backdrop-blur lg:flex">
             <AdminBreadcrumb />
             <div className="ml-auto flex items-center gap-2">
-              <SkyModeMenu />
+              <ThemeSwitch />
               <AdminAccountSummary />
             </div>
           </div>
@@ -170,12 +171,7 @@ export function AdminLayout() {
         <div className="grid gap-6">
           <AdminNav tone="light" onNavigate={() => setMenuOpen(false)} />
           <div className="grid gap-3 border-t border-border pt-4">
-            <SkyModeOptions
-              legend="Chế độ trời"
-              legendHidden={false}
-              legendClassName="font-display text-2xl"
-            />
-            <MotionToggle />
+            <ThemeSwitchRow titleClassName="font-display text-2xl" />
             <AdminAccountSummary />
           </div>
         </div>

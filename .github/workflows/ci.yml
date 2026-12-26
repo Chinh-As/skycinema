@@ -111,10 +111,6 @@ jobs:
           RATE_LIMIT_WINDOW_MS: '60000'
           AUTH_RATE_LIMIT_MAX: '1000'
           VITE_ENABLE_PREVIEW: 'true'
-      - run: docker compose exec -T core npm run db:migrate -w @skycinema/core
-      - run: docker compose exec -T core npm run db:seed -w @skycinema/core
-      - run: docker compose exec -T payment npm run db:migrate -w @skycinema/payment
-      - run: docker compose exec -T notification npm run db:migrate -w @skycinema/notification
       - run: docker compose exec -T core-db createdb -U sky_core sky_core_test
       - run: docker compose exec -T core-db createdb -U sky_core sky_movies_test
       - run: docker compose exec -T notification-db createdb -U sky_notification sky_notification_test

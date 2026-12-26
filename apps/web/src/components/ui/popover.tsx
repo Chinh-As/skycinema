@@ -81,7 +81,7 @@ export function Popover({
           id={panelId}
           tabIndex={-1}
           className={cn(
-            'absolute top-full z-50 mt-2 focus:outline-none min-w-60 rounded-panel border border-border bg-card p-2 text-foreground shadow-float motion-safe:animate-[toast-in_150ms_ease-out]',
+            'surface-base absolute top-full z-50 mt-2 focus:outline-none min-w-60 rounded-panel border border-border bg-card p-2 text-foreground shadow-float motion-safe:animate-[toast-in_150ms_ease-out]',
             align === 'end' ? 'right-0' : 'left-0',
             panelClassName,
           )}

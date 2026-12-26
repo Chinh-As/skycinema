@@ -28,8 +28,9 @@ export function useShowtimes(
   });
 }
 
-export function useCinemas() {
+export function useCinemas({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: cinemaKeys.all,
     queryFn: showtimesApi.listCinemas,
     staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
@@ -41,5 +42,17 @@ export function useShowtimeDates() {
     queryKey: showtimeKeys.dates(),
     queryFn: showtimesApi.listDates,
     staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
+  });
+}
+
+export function useNextShowtime(
+  movieId: string,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: showtimeKeys.next(movieId),
+    queryFn: () => showtimesApi.nextForMovie(movieId),
+    staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
+    enabled,
   });
 }

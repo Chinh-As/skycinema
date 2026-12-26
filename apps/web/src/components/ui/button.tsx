@@ -5,19 +5,21 @@ import type { ComponentProps } from 'react';
 import { cn } from '../../lib/utils';
 
 export const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 rounded-control font-semibold whitespace-nowrap transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-2 rounded-control font-semibold whitespace-nowrap transition-[color,background-color,border-color,translate] duration-150 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:bg-primary-hover',
+        default:
+          'sun-sweep bg-primary text-primary-foreground hover:bg-primary-hover',
         secondary:
           'border border-border bg-card text-foreground hover:border-field hover:bg-accent',
         outline:
           'border border-field bg-transparent text-foreground hover:bg-accent',
         ghost: 'text-foreground hover:bg-accent hover:text-accent-foreground',
         link: 'text-accent-foreground underline-offset-4 hover:underline',
-        danger: 'bg-destructive text-white hover:bg-destructive-hover',
-        light: 'bg-white text-primary hover:bg-cream',
+        danger:
+          'bg-destructive text-destructive-foreground hover:bg-destructive-hover',
+        light: 'sun-sweep bg-white text-navy hover:bg-cream',
       },
       size: {
         sm: 'min-h-9 px-3 text-sm',

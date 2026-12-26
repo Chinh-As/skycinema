@@ -4,12 +4,13 @@ import { Link, NavLink } from 'react-router';
 import { usePreviewSession } from '../../app/preview-session-context';
 import { useAuth } from '../../features/auth/auth-context';
 import { Logo } from '../../components/brand/logo';
+import { FlightPlane } from '../../components/sky/flight-plane';
+import { ThemeSwitch } from '../../components/sky/theme-switch';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { AccountMenu } from './account-menu';
 import { MobileNavDrawer } from './mobile-nav-drawer';
 import { CUSTOMER_NAV } from './nav-items';
-import { SkyModeMenu } from './sky-mode-menu';
 
 const SOLID_AFTER_PX = 48;
 
@@ -36,8 +37,8 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
         'top-0 z-40 w-full transition-[background-color,border-color,box-shadow] duration-200',
         overlay ? 'fixed inset-x-0' : 'sticky',
         transparent
-          ? 'surface-dark border-b border-transparent bg-linear-to-b from-navy/55 to-transparent text-white'
-          : 'border-b border-white/60 bg-card/80 text-foreground shadow-[0_1px_0_rgb(16_47_80/0.04)] backdrop-blur-md',
+          ? 'surface-dark border-b border-transparent bg-linear-to-b from-navy/55 to-transparent bg-no-repeat text-white'
+          : 'border-b border-white/60 bg-card/80 night:border-white/10 text-foreground shadow-[0_1px_0_rgb(16_47_80/0.04)] backdrop-blur-md',
       )}
     >
       <div className="page-container flex h-[72px] items-center gap-8">
@@ -55,16 +56,13 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
               <li key={item.to}>
                 <NavLink
                   to={item.to}
-                  className={({ isActive }) =>
-                    cn(
-                      'relative inline-flex min-h-11 items-center text-[15px] font-semibold transition-opacity duration-150 hover:opacity-80',
-                      isActive &&
-                        'after:absolute after:inset-x-0 after:bottom-1 after:h-0.5 after:rounded-full after:bg-current',
-                      isActive && !transparent && 'after:bg-highlight',
-                    )
-                  }
+                  className={cn(
+                    'flight-link inline-flex min-h-11 items-center text-[15px] font-semibold',
+                    !transparent && '[--flight-color:var(--highlight)]',
+                  )}
                 >
                   {item.label}
+                  <FlightPlane />
                 </NavLink>
               </li>
             ))}
@@ -72,22 +70,24 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
         </nav>
 
         <div className="ml-auto hidden items-center gap-3 lg:flex">
-          <SkyModeMenu />
+          <ThemeSwitch />
           {signedIn ? (
             <AccountMenu />
           ) : (
             <>
               <Link
                 to="/login"
-                className="inline-flex min-h-11 items-center rounded-control px-3 text-[15px] font-semibold transition-opacity hover:opacity-80"
+                className="inline-flex min-h-11 items-center glass-hover rounded-control px-3 text-[15px] font-semibold"
               >
                 Đăng nhập
               </Link>
               <Button
                 asChild
-                variant={transparent ? 'light' : 'secondary'}
+                variant="secondary"
                 className={cn(
-                  transparent && 'bg-white/15 text-white hover:bg-white/25',
+                  'glass-hover hover:bg-card',
+                  transparent &&
+                    'border-white/30 bg-white/15 text-white hover:border-white/30 hover:bg-white/15',
                 )}
               >
                 <Link to="/register">Đăng ký</Link>

@@ -95,22 +95,10 @@ function BalloonArt({ className }: { className?: string }) {
         </clipPath>
       </defs>
       <g clipPath="url(#assistant-balloon-envelope)">
-        <path
-          d={ENVELOPE}
-          className="fill-white dawn:fill-[#fff4e6] dusk:fill-[#fbe3d2]"
-        />
-        <path
-          d={GORE_LEFT}
-          className="fill-[#8cc3e0] dawn:fill-[#f0a98a] dusk:fill-[#df7c4e]"
-        />
-        <path
-          d={GORE_RIGHT}
-          className="fill-[#8cc3e0] dawn:fill-[#f0a98a] dusk:fill-[#df7c4e]"
-        />
-        <path
-          d={GORE_CENTER}
-          className="fill-[#155781] dawn:fill-[#ae582f] dusk:fill-[#4a3f7a]"
-        />
+        <path d={ENVELOPE} className="fill-white night:fill-[#fff1d0]" />
+        <path d={GORE_LEFT} className="fill-[#8cc3e0] night:fill-[#f0b057]" />
+        <path d={GORE_RIGHT} className="fill-[#8cc3e0] night:fill-[#f0b057]" />
+        <path d={GORE_CENTER} className="fill-[#155781] night:fill-[#35679a]" />
         <ellipse
           cx="16"
           cy="18"
@@ -122,7 +110,7 @@ function BalloonArt({ className }: { className?: string }) {
       </g>
       <path
         d={ENVELOPE}
-        className="fill-none stroke-navy"
+        className="fill-none stroke-navy night:stroke-[#a9c9e6]"
         strokeWidth={1.4}
         strokeLinejoin="round"
       />
@@ -142,7 +130,7 @@ function BalloonArt({ className }: { className?: string }) {
       />
       <path
         d="M21.5 55.5 23.5 65M34.5 55.5 32.5 65"
-        className="fill-none stroke-navy"
+        className="fill-none stroke-navy night:stroke-[#a9c9e6]"
         strokeWidth={1.1}
         strokeLinecap="round"
       />
@@ -212,7 +200,7 @@ export function AssistantBalloon({
     <div
       data-phase={phase}
       className={cn(
-        'group/launcher pointer-events-none fixed right-3 z-30 sm:right-6 lg:right-10',
+        'assistant-balloon group/launcher pointer-events-none fixed right-3 z-30 sm:right-6 lg:right-10',
         // Leave room for the fixed booking actions and the balloon's vertical drift.
         hasSeatBar ? 'bottom-32 lg:bottom-6' : 'bottom-3 sm:bottom-6',
         phase === 'away' && 'invisible',

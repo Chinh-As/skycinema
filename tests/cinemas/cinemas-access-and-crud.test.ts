@@ -323,7 +323,7 @@ describe.skipIf(!databaseUrl)('Cinemas CRUD & layouts with PostgreSQL', () => {
 
   it('preserves edited movies and their genre assignments when the demo seed reruns', async () => {
     const movieId = '00000000-0000-4000-8000-000000000312';
-    const genreId = '00000000-0000-4000-8000-000000000203';
+    const genreId = '00000000-0000-4000-8000-000000000213';
     await database('movies').where({ id: movieId }).update({
       title: 'Tên phim do quản trị viên sửa',
       release_date: '2026-01-10',

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import knex, { type Knex } from 'knex';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -23,7 +22,7 @@ import {
 import { signAccessToken } from '../services/core/src/modules/auth';
 
 const seededMovieId = '00000000-0000-4000-8000-000000000301';
-const seededGenreId = '00000000-0000-4000-8000-000000000201';
+const seededGenreId = '00000000-0000-4000-8000-000000000211';
 const databaseUrl = process.env.MOVIES_TEST_DATABASE_URL;
 const runPgTests = Boolean(databaseUrl) || process.env.REQUIRE_PG_TESTS === '1';
 
@@ -188,6 +187,9 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
     });
 
     it('lists coming-soon movies by release date', async () => {
+      await database('movies')
+        .where({ id: '00000000-0000-4000-8000-000000000310' })
+        .update({ release_date: database.raw('CURRENT_DATE + 30') });
       const response = await request(app)
         .get('/api/v1/movies?releaseState=coming-soon')
         .expect(200);
@@ -200,12 +202,12 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
 
     it('finds Vietnamese titles without accents', async () => {
       const response = await request(app)
-        .get('/api/v1/movies?q=mua%20hoa%20da')
+        .get('/api/v1/movies?q=the%20gioi%20phep%20thuat')
         .expect(200);
       const titles = movieListResponseSchema
         .parse(response.body)
         .data.map((m) => m.title);
-      expect(titles).toContain('Mùa Hoa Đá');
+      expect(titles).toContain('Hexed: Thế Giới Phép Thuật');
     });
 
     it.each(["' OR 1=1 --", '%', '_'])(
@@ -246,11 +248,11 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
 
     it('suggests movies for autocomplete', async () => {
       const response = await request(app)
-        .get('/api/v1/movies/suggestions?q=mua')
+        .get('/api/v1/movies/suggestions?q=hex')
         .expect(200);
       const items = movieItemsResponseSchema.parse(response.body).data;
       expect(items.length).toBeLessThanOrEqual(6);
-      expect(items[0].title).toBe('Mùa Hoa Đá');
+      expect(items[0].title).toBe('Hexed: Thế Giới Phép Thuật');
     });
 
     it('returns featured movies in rank order', async () => {
@@ -279,52 +281,28 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
 
     it('lists genres', async () => {
       const response = await request(app).get('/api/v1/genres').expect(200);
-      expect(genreListResponseSchema.parse(response.body).data.length).toBe(7);
+      expect(genreListResponseSchema.parse(response.body).data.length).toBe(11);
     });
   });
 
-  it('fills missing demo posters without overwriting edited movies', async () => {
-    const posters = async () =>
-      new Map(
-        (await database('movies').select('id', 'poster_url')).map((row) => [
-          row.id,
-          row.poster_url,
-        ]),
-      );
-    const [missing, custom, renamed] = [301, 302, 303].map(
-      (n) => `00000000-0000-4000-8000-000000000${n}`,
-    );
-    const before = await posters();
-    const { title } = await database('movies').where({ id: renamed }).first();
-    const files = [...before.values()].filter(Boolean);
-
-    expect(files).toHaveLength(10);
-    for (const file of files) {
-      expect(existsSync(`apps/web/public${file}`), file).toBe(true);
-    }
+  it('keeps edited movies when the demo seed runs again', async () => {
+    const edited = '00000000-0000-4000-8000-000000000303';
+    const before = await database('movies').where({ id: edited }).first();
+    expect(before.poster_url).toMatch(/^https:\/\/image\.tmdb\.org\//);
+    expect(before.backdrop_url).toMatch(/^https:\/\/image\.tmdb\.org\//);
 
     await database('movies')
-      .where({ id: missing })
-      .update({ poster_url: null });
-    await database('movies')
-      .where({ id: custom })
-      .update({ poster_url: '/images/custom.webp' });
-    await database('movies')
-      .where({ id: renamed })
+      .where({ id: edited })
       .update({ title: 'Phim đã đổi tên', poster_url: null });
     await database.seed.run({ specific: '003_movies_demo.cjs' });
-    const after = await posters();
+    const after = await database('movies').where({ id: edited }).first();
 
     await database('movies')
-      .where({ id: custom })
-      .update({ poster_url: before.get(custom) });
-    await database('movies')
-      .where({ id: renamed })
-      .update({ title, poster_url: before.get(renamed) });
+      .where({ id: edited })
+      .update({ title: before.title, poster_url: before.poster_url });
 
-    expect(after.get(missing)).toBe(before.get(missing));
-    expect(after.get(custom)).toBe('/images/custom.webp');
-    expect(after.get(renamed)).toBeNull();
+    expect(after.title).toBe('Phim đã đổi tên');
+    expect(after.poster_url).toBeNull();
   });
 
   describe('admin management', () => {

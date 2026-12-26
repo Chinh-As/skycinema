@@ -6,7 +6,7 @@ SkyCinema là đồ án nhóm xây dựng website đặt vé cho một chuỗi r
 
 ### Migration sản xuất (Production)
 
-Container backend **không** còn chạy `db:seed` khi khởi động. Khi triển khai môi trường production, chạy migration tách bước trước khi khởi động replicas:
+Dockerfile backend dùng chung không tự chạy seed. Riêng Compose local tự migrate cả ba dịch vụ và nạp seed Core trước khi mở server; chạy `docker compose up --build -d --wait` là đủ, không cần migrate/seed thủ công. Xem [kết quả rà kiến trúc và Docker](docs/architecture-docker-audit.md). Khi triển khai môi trường production, chạy migration tách bước trước khi khởi động replicas:
 
 ```bash
 npm run check:migrations
