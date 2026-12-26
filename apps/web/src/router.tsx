@@ -1,4 +1,4 @@
-import { createBrowserRouter, type RouteObject } from 'react-router-dom';
+import { createBrowserRouter, type RouteObject } from 'react-router';
 import type { UserRole } from '@skycinema/contracts';
 import type { RouteHandle } from './app/route-handle';
 import { RequireRole } from './features/auth/require-role';

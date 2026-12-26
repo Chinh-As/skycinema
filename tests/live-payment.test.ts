@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { render, screen, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { it, expect, vi, afterEach } from 'vitest';
 import PaymentPreviewLayout from '../apps/web/src/features/payments/payment-preview-layout';
 vi.mock('../apps/web/src/features/auth/auth-context', () => ({

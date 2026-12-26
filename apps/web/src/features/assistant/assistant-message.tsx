@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { Fragment } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { formatDuration } from '../../lib/format';
 import { Poster } from '../movies/components/poster';
 import type { AnswerSource, AssistantAnswer } from './types';

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Ref, type RefObject } from 'react';
-import { useMatch } from 'react-router-dom';
+import { useMatch } from 'react-router';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { cn } from '../../lib/utils';
 

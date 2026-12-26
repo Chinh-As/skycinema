@@ -6,7 +6,7 @@ import {
   ArrowRight,
   CheckCircle2,
 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { SkyBand } from '@/components/sky/sky-band';
 import { AGE_RATINGS, type AgeRating } from '@/components/ui/age-rating-badge';
 import { Button } from '@/components/ui/button';

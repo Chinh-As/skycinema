@@ -1,4 +1,4 @@
-import { Link, isRouteErrorResponse, useRouteError } from 'react-router-dom';
+import { Link, isRouteErrorResponse, useRouteError } from 'react-router';
 import { Logo } from '../components/brand/logo';
 import { SkyBackdrop } from '../components/sky/sky-backdrop';
 import { Button } from '../components/ui/button';

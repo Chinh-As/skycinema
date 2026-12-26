@@ -17,7 +17,7 @@ import {
   it,
   vi,
 } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import PaymentPreviewLayout from '../apps/web/src/features/payments/payment-preview-layout';
 import PaymentPage from '../apps/web/src/features/payments/pages/payment-page';
 import PaymentResultPage from '../apps/web/src/features/payments/pages/payment-result-page';

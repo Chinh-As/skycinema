@@ -3,7 +3,7 @@ import {
   ScrollRestoration,
   useLocation,
   useMatches,
-} from 'react-router-dom';
+} from 'react-router';
 import { getHandle } from '../app/route-handle';
 import { SkyBackdrop } from '../components/sky/sky-backdrop';
 import { useMediaQuery } from '../hooks/use-media-query';

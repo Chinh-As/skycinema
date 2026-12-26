@@ -1,11 +1,6 @@
 import { ArrowLeft, Play } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Link,
-  useLocation,
-  useParams,
-  useSearchParams,
-} from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { SkyBand } from '../../../components/sky/sky-band';
 import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Badge } from '../../../components/ui/badge';

@@ -4,7 +4,7 @@ import { cinemaParamsSchema } from '@skycinema/contracts';
 import type { BookingDetailData } from '@skycinema/contracts';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { SkyBand } from '@/components/sky/sky-band';
 import { useAuth } from '@/features/auth/auth-context';
 import { AGE_RATINGS, type AgeRating } from '@/components/ui/age-rating-badge';

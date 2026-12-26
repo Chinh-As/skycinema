@@ -1,6 +1,6 @@
 import { Play, Plus, Ticket } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Logo } from '../components/brand/logo';
 import { SkyModeOptions } from '../components/sky/sky-mode-options';
 import { AGE_RATINGS, AgeRatingBadge } from '../components/ui/age-rating-badge';

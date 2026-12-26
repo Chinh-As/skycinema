@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { usePreviewSession } from '../../app/preview-session-context';
 import { getUserInitials, useAuth } from '../../features/auth/auth-context';
 import { Popover } from '../../components/ui/popover';

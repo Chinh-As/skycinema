@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { AssistantBalloon, type BalloonPhase } from './assistant-balloon';

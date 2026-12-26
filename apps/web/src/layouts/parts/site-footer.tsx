@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { Logo } from '../../components/brand/logo';
 import { CUSTOMER_NAV } from './nav-items';
 

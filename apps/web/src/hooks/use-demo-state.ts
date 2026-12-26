@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 
 export const DEMO_STATES = ['loading', 'empty', 'error'] as const;
 export type DemoState = (typeof DEMO_STATES)[number];

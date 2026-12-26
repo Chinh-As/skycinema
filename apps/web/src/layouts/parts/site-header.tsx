@@ -1,6 +1,6 @@
 import { Menu } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router';
 import { usePreviewSession } from '../../app/preview-session-context';
 import { useAuth } from '../../features/auth/auth-context';
 import { Logo } from '../../components/brand/logo';

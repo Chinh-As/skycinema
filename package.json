@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.22.0"
   },
   "scripts": {
     "dev": "concurrently -k -n web,core,payment,notification \"npm run dev -w @skycinema/web\" \"npm run dev -w @skycinema/core\" \"npm run dev -w @skycinema/payment\" \"npm run dev -w @skycinema/notification\"",
@@ -56,6 +56,7 @@
     "husky": "^9.1.7",
     "lint-staged": "^17.7.1",
     "prettier": "^3.0.0",
+    "react-router": "^8.5.5",
     "typescript": "^5.7.0",
     "typescript-eslint": "^8.0.0",
     "vite": "^8.4.0",
