@@ -92,6 +92,7 @@ const physicalSeatSchema = z.discriminatedUnion('type', [
 ]);
 export const MAX_LAYOUT_SEATS = 1000;
 export const saveRoomSeatsSchema = z.strictObject({
+  confirmPublishedChanges: z.boolean().optional(),
   version: z.int().nonnegative(),
   seats: z
     .array(

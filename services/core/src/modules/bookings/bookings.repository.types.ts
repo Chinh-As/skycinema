@@ -21,6 +21,7 @@ export interface ShowtimeOccupancySnapshot {
 }
 
 export interface CreateHoldInput {
+  verifyLayout?: boolean;
   showtimeId: string;
   startsAt: Date;
   actor: BookingActor;

@@ -139,6 +139,47 @@ export class LayoutConflict extends Error {
   }
 }
 
+async function protectOccupiedSeats(
+  trx: Knex,
+  roomId: string,
+  seatIds: string[],
+) {
+  if (!seatIds.length) return;
+  // One snapshot covers conversion from an active hold to a pending booking.
+  const occupied = await trx('seat_hold_items as i')
+    .join('seat_holds as h', 'h.id', 'i.hold_id')
+    .joinRaw('join showtimes s on s.id::text = h.showtime_id')
+    .where({ 's.room_id': roomId, 'h.status': 'active', 'i.is_active': true })
+    .where('h.expires_at', '>', trx.fn.now())
+    .whereIn('i.seat_id', seatIds)
+    .select('i.seat_code')
+    .unionAll(
+      trx('booking_seats as b')
+        .join('bookings as o', 'o.id', 'b.booking_id')
+        .joinRaw('join showtimes s on s.id::text = o.showtime_id')
+        .where({ 's.room_id': roomId, 'b.is_active': true })
+        .whereNotIn('s.status', ['completed', 'cancelled'])
+        .whereIn('b.seat_id', seatIds)
+        .where(function () {
+          this.where('o.status', 'confirmed').orWhere(function () {
+            this.where('o.status', 'pending_payment').where(
+              'o.hold_expires_at',
+              '>',
+              trx.fn.now(),
+            );
+          });
+        })
+        .select('b.seat_code'),
+    )
+    .limit(1);
+  if (occupied.length)
+    throw new LayoutConflict(
+      'LAYOUT_LOCKED',
+      'Ghế ' +
+        occupied[0].seat_code +
+        ' đang được giữ hoặc đã bán. Hãy giữ nguyên vị trí, mã, loại và trạng thái ghế.',
+    );
+}
 async function roomLayout(
   trx: Knex,
   cinemaId: string,
@@ -294,7 +335,7 @@ export function createCinemasRepository(db: Knex) {
       return db.transaction(async (trx) => {
         const current = await roomLayout(trx, cinemaId, roomId, true);
         if (!current) return undefined;
-        if (current.locked)
+        if (current.locked && !input.confirmPublishedChanges)
           throw new LayoutConflict(
             'LAYOUT_LOCKED',
             'Phòng có suất đang mở bán, đang chiếu hoặc đã có đặt chỗ. Không thể sửa sơ đồ.',
@@ -316,7 +357,8 @@ export function createCinemasRepository(db: Knex) {
           const available = seat.isAvailable ?? prior?.isAvailable ?? true;
           if (
             prior &&
-            (current.maintenanceOnly || prior.code === seat.code) &&
+            ((current.maintenanceOnly && !input.confirmPublishedChanges) ||
+              prior.code === seat.code) &&
             prior.type === seat.type
           ) {
             removed.delete(key);
@@ -335,11 +377,20 @@ export function createCinemasRepository(db: Knex) {
               is_available: available,
             });
         }
-        if (current.maintenanceOnly && (removed.size || additions.length))
+        if (
+          current.maintenanceOnly &&
+          !input.confirmPublishedChanges &&
+          (removed.size || additions.length)
+        )
           throw new LayoutConflict(
             'LAYOUT_LOCKED',
             'Phòng có vé lịch sử. Chỉ được thay đổi trạng thái bảo trì.',
           );
+        if (current.locked)
+          await protectOccupiedSeats(trx, roomId, [
+            ...Array.from(removed.values(), (s) => s.id),
+            ...(availabilityChanges.get(false) ?? []),
+          ]);
         // Only replace changed positions. Keep UUIDs for unaffected seats.
         if (removed.size)
           await trx('seats')
@@ -356,13 +407,45 @@ export function createCinemasRepository(db: Knex) {
             .whereIn('id', ids)
             .update({ is_available: available, updated_at: trx.fn.now() });
         }
-        if (removed.size || additions.length || availabilityChanges.size)
+        if (removed.size || additions.length || availabilityChanges.size) {
+          if (current.locked) {
+            const future = trx('showtimes')
+              .where({ room_id: roomId, status: 'on_sale' })
+              .where('starts_at', '>', trx.fn.now());
+            if (await future.clone().first('id')) {
+              const next = await roomLayout(trx, cinemaId, roomId);
+              if (!next?.sellableCapacity)
+                throw new LayoutConflict(
+                  'LAYOUT_LOCKED',
+                  'Phòng đang bán vé cần ít nhất một ghế khả dụng.',
+                );
+              const missing = await future
+                .clone()
+                .whereExists(
+                  trx('seats as s')
+                    .where('s.room_id', roomId)
+                    .whereNotExists(
+                      trx('price_rules as p').whereRaw(
+                        'p.showtime_id = showtimes.id AND p.seat_type=s.seat_type AND p.price_vnd>0',
+                      ),
+                    ),
+                )
+                .first('id');
+              if (missing)
+                throw new LayoutConflict(
+                  'LAYOUT_LOCKED',
+                  'Suất đang bán chưa có giá cho loại ghế mới.',
+                );
+              await future.update({ adjusted_capacity: next.sellableCapacity });
+            }
+          }
           await trx('rooms')
             .where({ id: roomId })
             .update({
               layout_version: input.version + 1,
               updated_at: trx.fn.now(),
             });
+        }
         return roomLayout(trx, cinemaId, roomId);
       });
     },

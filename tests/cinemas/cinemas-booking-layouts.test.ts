@@ -314,6 +314,64 @@ describe.skipIf(!databaseUrl)(
         );
       }
 
+      it('resizes future sales and protects held and booked seats', async () => {
+        const trx = await database.transaction();
+        try {
+          const guest = request.agent(createApp({ database: trx }));
+          const url = root + demoRoomPath + '/seats';
+          const auth = 'Bearer ' + env.testToken;
+          const {
+            body: { data: layout },
+          } = await guest.get(url).set('Authorization', auth).expect(200);
+          const { seats } = cinemaRoomSeatsResponseSchema.parse({
+            data: layout,
+          }).data;
+          const heldSeat = seats.find((s) => s.isAvailable)!;
+          const hold = await guest
+            .post('/api/v1/showtimes/' + seededShowtime + '/holds')
+            .send({ seatIds: [heldSeat.id] })
+            .expect(201);
+          const save = (protect: boolean) =>
+            guest
+              .put(url)
+              .set('Authorization', auth)
+              .send({
+                version: layout.version,
+                confirmPublishedChanges: true,
+                seats: [
+                  ...seats.map(({ id, row, col, type, isAvailable }) => ({
+                    row,
+                    col,
+                    type,
+                    isAvailable:
+                      protect && heldSeat.id === id ? false : isAvailable,
+                  })),
+                  { row: 'Z', col: 1, type: 'standard' },
+                ],
+              });
+          await save(true).expect(409);
+          await guest
+            .post('/api/v1/bookings')
+            .send({
+              holdId: hold.body.data.holdId,
+              customerName: 'An Nguyễn',
+              customerEmail: 'an@example.com',
+              customerPhone: '0901234567',
+              combos: [],
+            })
+            .expect(201);
+          await save(true).expect(409);
+          const changed = await save(false).expect(200);
+          expect(changed.body.data.capacity).toBe(layout.capacity + 1);
+          expect(
+            await trx('cinema_report_showtimes')
+              .where({ showtime_id: seededShowtime })
+              .first('capacity_at_sale'),
+          ).toEqual({ capacity_at_sale: layout.sellableCapacity + 1 });
+        } finally {
+          await trx.rollback();
+        }
+      });
       it('returns the booking payload without an admin token, using the physical seat UUIDs', async () => {
         const data = await getLayout();
         expect(data).toMatchObject({

@@ -70,6 +70,9 @@ function RecordActions({
       <Button asChild variant="link" className="min-h-11">
         <Link to={destination.href}>
           {destination.label}
+          {isAdmin && 'cinemaId' in record && (
+            <span aria-hidden> · Sức chứa và bảo trì</span>
+          )}
           <span className="sr-only"> {record.name}</span>
           <ChevronRight aria-hidden="true" />
         </Link>

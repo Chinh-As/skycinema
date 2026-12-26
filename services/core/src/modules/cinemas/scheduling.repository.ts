@@ -74,7 +74,9 @@ function screenings(db: Knex) {
       cinemaName: 'c.name',
       format: 's.format',
       status: 's.status',
-      capacityAtSale: 's.capacity_at_sale',
+      capacityAtSale: db.raw(
+        'coalesce(s.adjusted_capacity,s.capacity_at_sale)',
+      ),
       startsAtIso: 's.starts_at',
       endsAtIso: 's.ends_at',
       minPriceVnd: 'ticket.lowest',

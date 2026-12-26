@@ -138,6 +138,26 @@ export async function createOrReplaceHoldAtomic(
         ]);
       }
 
+      // Serialize with room edits, then re-read seats using a fresh snapshot.
+      if (input.verifyLayout) {
+        const room = await trx('rooms as r')
+          .join('showtimes as s', 's.room_id', 'r.id')
+          .where({ 's.id': showtimeId, 's.status': 'on_sale' })
+          .forShare('r')
+          .first('r.id');
+        const valid =
+          room &&
+          (await trx('seats')
+            .where({ room_id: room.id, is_available: true })
+            .whereIn('id', seatIds)
+            .select('id'));
+        if (!valid || valid.length !== seatIds.length)
+          throw new BookingsError(
+            409,
+            'SEAT_CONFLICT',
+            'Sơ đồ phòng đã thay đổi. Vui lòng chọn lại ghế.',
+          );
+      }
       // Read wall-clock time strictly AFTER lock acquisition so wait duration is accounted for
       const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
         'SELECT clock_timestamp() AS server_now',

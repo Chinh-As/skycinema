@@ -166,6 +166,7 @@ export class SeatHoldService {
     const hold = await this.repository.createOrReplaceHoldAtomic({
       showtimeId,
       startsAt: new Date(layout.startsAtIso),
+      verifyLayout: provided.source === 'cinemas_api',
       actor,
       seats: selectedSeats,
     });

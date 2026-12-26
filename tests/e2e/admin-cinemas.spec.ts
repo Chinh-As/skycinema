@@ -100,6 +100,12 @@ test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => 
   await setSeat('Thường', 3);
   await saveLayout();
   await expect(page.getByText('Sức chứa 5 chỗ')).toBeVisible();
+  await page.getByRole('button', { name: 'Chỉnh sửa sơ đồ' }).click();
+  await page.getByLabel('Sức chứa (chỗ)').fill('7');
+  await page.getByRole('button', { name: 'Áp dụng sức chứa' }).click();
+  await setSeat('Bảo trì', 1);
+  await saveLayout();
+  await expect(page.getByText(/Sức chứa 7 chỗ/)).toBeVisible();
   await page.getByRole('link', { name: 'Danh sách phòng' }).click();
   await page.getByRole('link', { name: 'Danh sách rạp' }).click();
   await page
