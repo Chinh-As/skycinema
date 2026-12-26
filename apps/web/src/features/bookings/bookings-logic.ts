@@ -397,6 +397,13 @@ export function buildAdminAudienceSummary(
   };
 }
 
+export function resolveCheckoutRecipientEmail(
+  accountEmail: string | undefined,
+  guestEmail: string,
+): string {
+  return (accountEmail || guestEmail).trim();
+}
+
 export const recipientSchema = z.object({
   fullName: z
     .string()

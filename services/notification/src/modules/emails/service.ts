@@ -1,6 +1,6 @@
 import { createDecipheriv, createHash, randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import nodemailer from 'nodemailer';
+import { createSmtpTransport, type SmtpDeliveryOptions } from '../../smtp';
 import type { EnqueueNotificationEmail } from '@skycinema/contracts';
 import { sealPayload } from '../demo-email/security';
 import { renderNotificationEmail } from './templates';
@@ -51,31 +51,10 @@ export interface NotificationMailer {
   ): Promise<string>;
 }
 
-export function createNotificationMailer(options: {
-  host: string;
-  port: number;
-  from: string;
-}): NotificationMailer {
-  const LOCAL_SMTP_HOSTS = new Set([
-    'localhost',
-    '127.0.0.1',
-    'mailpit',
-    '::1',
-  ]);
-  const isLocalHost = LOCAL_SMTP_HOSTS.has(options.host);
-  const secure = !isLocalHost && options.port === 465;
-  const transporter = nodemailer.createTransport({
-    host: options.host,
-    port: options.port,
-    secure,
-    ignoreTLS: isLocalHost,
-    requireTLS: !isLocalHost && !secure,
-    connectionTimeout: 5000,
-    greetingTimeout: 5000,
-    socketTimeout: 8000,
-    disableFileAccess: true,
-    disableUrlAccess: true,
-  });
+export function createNotificationMailer(
+  options: SmtpDeliveryOptions,
+): NotificationMailer {
+  const transporter = createSmtpTransport(options);
 
   return {
     async send(to, input, messageId) {

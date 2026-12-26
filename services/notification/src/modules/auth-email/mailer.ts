@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import { createSmtpTransport, type SmtpDeliveryOptions } from '../../smtp';
 import type { AuthEmailTemplate } from '@skycinema/contracts';
 import { renderAuthEmail } from './template';
 
@@ -15,25 +15,10 @@ export type AuthEmailSender = (
   payload: AuthEmailSendPayload,
 ) => Promise<string>;
 
-export function createAuthEmailMailer(options: {
-  host: string;
-  port: number;
-  from: string;
-}): AuthEmailSender {
-  const isLocalHost = ['localhost', '127.0.0.1', 'mailpit', '::1'].includes(
-    options.host,
-  );
-  const transporter = nodemailer.createTransport({
-    host: options.host,
-    port: options.port,
-    secure: false,
-    ignoreTLS: isLocalHost,
-    connectionTimeout: 5000,
-    greetingTimeout: 5000,
-    socketTimeout: 10000,
-    disableFileAccess: true,
-    disableUrlAccess: true,
-  });
+export function createAuthEmailMailer(
+  options: SmtpDeliveryOptions,
+): AuthEmailSender {
+  const transporter = createSmtpTransport(options);
 
   return async (payload) => {
     const rendered = renderAuthEmail({
