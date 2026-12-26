@@ -42,7 +42,7 @@ describe.skipIf(!databaseUrl)(
         expect(showtimes[0]).toMatchObject({
           showtime_id: seededShowtime,
           movie_id: movieId,
-          movie_title: 'Mùa Hoa Đá',
+          movie_title: 'Hexed: Thế Giới Phép Thuật',
           cinema_id: demoCinemaId,
           cinema_code: 'DEMO-CINEMA',
           room_id: demoRoomId,

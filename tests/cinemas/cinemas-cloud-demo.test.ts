@@ -41,7 +41,7 @@ it.skipIf(!connection)(
       const show = await ops();
       expect(show).toMatchObject({
         capacity_at_sale: 9,
-        movie_title: 'Mùa Hoa Đá',
+        movie_title: 'Hexed: Thế Giới Phép Thuật',
       });
       const password = randomUUID();
       await seedCinemaDemo(db, password);

@@ -136,9 +136,7 @@ test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => 
   await expect(
     drawer.getByRole('link', { name: 'Rạp', exact: true }),
   ).toBeVisible();
-  await expect(
-    drawer.getByRole('group', { name: 'Chế độ trời' }),
-  ).toBeVisible();
+  await expect(drawer.getByRole('group', { name: 'Giao diện' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
 
@@ -191,7 +189,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
     .reverse()
     .join('/');
   await expect(
-    dialog.getByText('Kết thúc lúc 01:08 ngày ' + nextDay + '.'),
+    dialog.getByText('Kết thúc lúc 01:13 ngày ' + nextDay + '.'),
   ).toBeVisible();
   const created = page.waitForResponse(
     (response) =>
@@ -200,7 +198,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   );
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   const { data: showtime } = await (await created).json();
-  await expect(page.getByRole('article')).toContainText('01:08');
+  await expect(page.getByRole('article')).toContainText('01:13');
   await expect(
     page.getByText('Đã tạo suất nháp', { exact: false }),
   ).toBeVisible();
@@ -236,7 +234,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await dialog.getByLabel('Giờ bắt đầu').fill(day + 'T19:30');
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole('article')).toContainText('21:08');
+  await expect(page.getByRole('article')).toContainText('21:13');
   await page.getByRole('link', { name: 'Giá vé', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Giá vé', level: 1 }),
@@ -257,7 +255,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await expect(dialog).toContainText('SkyCinema Nguyễn Trãi');
   await expect(dialog).toContainText('Phòng 01');
   await expect(dialog).toContainText(day.split('-').reverse().join('/'));
-  await expect(dialog).toContainText('19:30 – 21:08');
+  await expect(dialog).toContainText('19:30 – 21:13');
   await dialog.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(dialog).toBeHidden();
   await expect(

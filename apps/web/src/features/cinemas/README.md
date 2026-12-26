@@ -14,7 +14,7 @@ Giao diện dùng phiên đăng nhập của Auth và dữ liệu Core. Các đ�
 ## Demo
 
 1. Chạy migration và seed Core theo [hướng dẫn API](../../../../../services/core/src/modules/cinemas/README.md). Mở `/admin/showtimes` và dùng [tài khoản admin demo](../../../../../services/core/src/modules/auth/README.md).
-2. Chọn SkyCinema Nguyễn Trãi → Tạo suất chiếu → Mùa Hoa Đá → Phòng 01. Chọn giờ Việt Nam trong tương lai cách hiện tại hơn 15 phút, tránh suất đã có. Phòng mới chưa có ghế chỉ tạo được bản nháp.
+2. Chọn SkyCinema Nguyễn Trãi → Tạo suất chiếu → Hexed: Thế Giới Phép Thuật → Phòng 01. Chọn giờ Việt Nam trong tương lai cách hiện tại hơn 15 phút, tránh suất đã có. Phòng mới chưa có ghế chỉ tạo được bản nháp.
 3. Chọn **Đặt giá** tại suất vừa tạo hoặc vào **Giá vé**. Nhập đủ ba mức giá, giá đôi tính cho cả cặp. Chọn **Mở bán** và xác nhận. **Xem ghế** mở màn hình của Thái theo UUID thật.
 4. Vào **Combo**, chọn rạp, thêm combo, sửa giá và bỏ chọn **Đang bán** để ẩn khỏi API công khai.
 

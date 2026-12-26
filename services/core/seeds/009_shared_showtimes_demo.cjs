@@ -1,7 +1,12 @@
 const DAYS_AHEAD = 7;
 const MIN_LEAD_MS = 30 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
-const SLOTS = ['08:00', '14:00', '17:15', '22:15'];
+const SLOTS = [
+  { time: '08:00', maxMinutes: 120 },
+  { time: '14:00', maxMinutes: 195 },
+  { time: '17:15', maxMinutes: 135 },
+  { time: '22:15', maxMinutes: 585 },
+];
 const FORMATS = ['2D', '3D', 'IMAX'];
 
 const demoId = (suffix) =>
@@ -37,11 +42,15 @@ function buildShowtimes(rooms, movies, now) {
     if (released.length === 0) continue;
     for (const room of rooms) {
       const roomIndex = ROOMS.indexOf(room);
-      SLOTS.forEach((slot, slotIndex) => {
-        const startsAt = new Date(`${date}T${slot}:00+07:00`);
+      SLOTS.forEach(({ time, maxMinutes }, slotIndex) => {
+        const startsAt = new Date(`${date}T${time}:00+07:00`);
         if (startsAt.getTime() < now + MIN_LEAD_MS) return;
+        const fitting = released.filter(
+          (movie) => movie.duration_minutes <= maxMinutes,
+        );
+        if (fitting.length === 0) return;
         const turn = dayNumber + roomIndex * SLOTS.length + slotIndex;
-        const movie = released[turn % released.length];
+        const movie = fitting[turn % fitting.length];
         rows.push({
           id: demoId(
             `8${date.slice(2).replaceAll('-', '')}${roomIndex + 1}${slotIndex + 1}`,
