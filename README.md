@@ -75,9 +75,9 @@ Các địa chỉ localhost chỉ truy cập được sau khi khởi động h�
 | Môi trường và quy trình | npm workspaces, Docker Compose, GitHub Actions, ESLint, Prettier          |
 | Cloud                   | Vercel và Render — chưa triển khai                                        |
 
-Thư viện được cài không đồng nghĩa chức năng đã hoàn thành. Dùng `npm ci` và `package-lock.json` để các máy cài cùng phiên bản. Khi phát triển nên dùng Node.js 22 bản cập nhật mới, tối thiểu 22.12 để tương thích bộ công cụ hiện tại.
+Thư viện được cài không đồng nghĩa chức năng đã hoàn thành. Dùng `npm ci` và `package-lock.json` để các máy cài cùng phiên bản. Khi phát triển nên dùng Node.js 22 bản cập nhật mới, tối thiểu 22.22.0 để tương thích bộ công cụ hiện tại.
 
-**Lưu ý phiên bản:** đề ghi React Router 8; khung đang dùng dòng 7, registry kiểm tra khi dựng khung trả phiên bản 7.18.7. Cần xác nhận khác biệt này với giảng viên; vẫn dùng Data Router, route object và route lồng nhau, không dùng framework mode.
+**Phiên bản Router:** dùng `react-router` 8.5.5 ở Data Mode. Router 8 bỏ gói `react-router-dom`; import API từ `react-router`, riêng `RouterProvider` cho trình duyệt từ `react-router/dom`. Yêu cầu Node >=22.22.0 và React/React DOM >=19.2.7. Nâng phiên bản không tự bổ sung loader/action hay SSR.
 
 ## 4. Kiến trúc dự kiến
 
@@ -231,7 +231,7 @@ Xanh da trời nhạt là màu nhận diện; nút chính dùng xanh đậm hơn
 
 ### Công cụ cần có
 
-- Git; Node.js 22 bản cập nhật phù hợp (tối thiểu 22.12), npm.
+- Git; Node.js 22 bản cập nhật phù hợp (tối thiểu 22.22.0), npm.
 - Docker Desktop đang chạy với Linux containers.
 - Các lệnh dưới đây chạy tại thư mục gốc repo; ví dụ trên máy leader là `D:\SkyCinema`.
 
