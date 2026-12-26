@@ -1,6 +1,6 @@
 import { Plus, Search } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { AdminPageHeader } from '../../../components/admin/admin-page-header';
 import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Badge } from '../../../components/ui/badge';

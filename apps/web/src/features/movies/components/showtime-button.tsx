@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { formatPrice, formatTime } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import type { Showtime } from '../types';

@@ -1,9 +1,4 @@
-import {
-  Navigate,
-  Outlet,
-  useLocation,
-  useOutletContext,
-} from 'react-router-dom';
+import { Navigate, Outlet, useLocation, useOutletContext } from 'react-router';
 import { useAuth } from '../../auth/auth-context';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { createCoreCinemaApi, type CinemaAdminApi } from '../api/cinemas-api';

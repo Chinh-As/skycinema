@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { UserBookingListItem } from '@skycinema/contracts';
 import { ArrowRight, Ticket } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { SkyBand } from '@/components/sky/sky-band';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';

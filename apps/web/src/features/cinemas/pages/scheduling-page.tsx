@@ -1,6 +1,6 @@
 import { DefaultPrices } from '../admin/default-prices';
 import { useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, Plus, Popcorn } from 'lucide-react';
 import type { ScheduleItem } from '@skycinema/contracts';
