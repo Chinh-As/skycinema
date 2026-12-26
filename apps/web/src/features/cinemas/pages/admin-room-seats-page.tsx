@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { SeatEditor } from '../admin/seat-editor';
 import { ArrowLeft } from 'lucide-react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { AdminPageHeader } from '../../../components/admin/admin-page-header';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -138,9 +138,15 @@ export default function AdminRoomSeatsPage() {
   const heading = query.data
     ? `Sơ đồ ghế · ${query.data.room.name}`
     : 'Sơ đồ ghế';
-  const back = ids.success
-    ? `/admin/cinemas/${ids.data.cinemaId}/rooms`
-    : '/admin/cinemas';
+  const { state } = useLocation();
+  const source = state?.schedulePath;
+  const fromSchedule =
+    source === '/admin/showtimes' || source === '/admin/pricing';
+  const back = fromSchedule
+    ? { pathname: source, search: state.search, hash: '#show-' + state.showId }
+    : ids.success
+      ? `/admin/cinemas/${ids.data.cinemaId}/rooms`
+      : '/admin/cinemas';
   const missing =
     !ids.success ||
     (query.error instanceof CinemaAdminError && query.error.status === 404);
@@ -150,9 +156,15 @@ export default function AdminRoomSeatsPage() {
       <title>{heading + ' · SkyCinema'}</title>
       <div>
         <Button asChild variant="secondary">
-          <Link to={back}>
+          <Link to={back} replace={fromSchedule}>
             <ArrowLeft aria-hidden="true" />
-            {ids.success ? 'Danh sách phòng' : 'Danh sách rạp'}
+            {fromSchedule
+              ? source === '/admin/pricing'
+                ? 'Quay lại giá vé'
+                : 'Quay lại suất chiếu'
+              : ids.success
+                ? 'Danh sách phòng'
+                : 'Danh sách rạp'}
           </Link>
         </Button>
       </div>

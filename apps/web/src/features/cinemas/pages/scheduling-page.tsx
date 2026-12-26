@@ -1,5 +1,5 @@
 import { DefaultPrices } from '../admin/default-prices';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, Plus, Popcorn } from 'lucide-react';
@@ -114,7 +114,16 @@ function Management({
   const selected = search.get('cinemaId');
   const date = search.get('date') ?? '';
   const status = search.get('status') ?? '';
-  const [page, setPage] = useState(1);
+  const location = useLocation();
+  const pageNumber = Number(search.get('page'));
+  const page =
+    Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1;
+  function setPage(value: number) {
+    const next = new URLSearchParams(search);
+    if (value > 1) next.set('page', String(value));
+    else next.delete('page');
+    setSearch(next);
+  }
   const [action, open] = useState<Action>();
   const [savedSchedule, setSavedSchedule] = useState('');
   const cinemas = useQuery({
@@ -134,13 +143,13 @@ function Management({
       if (value) next.set(key, value);
       else next.delete(key);
     }
+    next.delete('page');
     // Keep consecutive edits to the controlled filters in sync with the navigation links.
     setSearch(next, {
       replace: true,
       preventScrollReset: true,
       flushSync: true,
     });
-    setPage(1);
   }
   const params = new URLSearchParams({
     cinemaId,
@@ -175,6 +184,11 @@ function Management({
   });
   const error = cinemas.error || listing.error;
   const count = listing.data?.pagination.total ?? 0;
+  useEffect(() => {
+    const anchor = location.hash.slice(1);
+    if (listing.data && anchor.startsWith('show-'))
+      document.getElementById(anchor)?.scrollIntoView({ block: 'center' });
+  }, [location.hash, listing.data]);
   return (
     <div className="grid min-w-0 gap-5">
       <title>{title + ' · SkyCinema'}</title>
@@ -327,7 +341,7 @@ function Management({
                   : undefined;
               const draft = item.status === 'draft';
               return (
-                <article className={card} key={item.id}>
+                <article id={'show-' + item.id} className={card} key={item.id}>
                   <div className="grid gap-1 text-sm">
                     <strong className="flex items-center gap-2 text-base text-primary">
                       <CalendarClock aria-hidden className="size-4" />
@@ -359,6 +373,13 @@ function Management({
                       <Link
                         className="inline-flex min-h-11 min-w-11 max-w-full items-center align-middle underline underline-offset-4 hover:text-primary"
                         aria-label={'Sơ đồ ghế ' + item.roomName}
+                        state={{
+                          schedulePath: pricing
+                            ? '/admin/pricing'
+                            : '/admin/showtimes',
+                          search: location.search,
+                          showId: item.id,
+                        }}
                         to={
                           '/admin/rooms/' +
                           item.roomId +

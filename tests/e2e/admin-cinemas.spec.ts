@@ -392,6 +392,14 @@ test('giữ đúng rạp khi xem giá, combo và chọn ghế theo phòng', asyn
       cinemaId,
   );
   await page.getByRole('link', { name: 'Suất chiếu', exact: true }).click();
+  const scheduleUrl = page.url();
+  await evening.getByRole('link', { name: 'Sơ đồ ghế Phòng 02' }).click();
+  await page.getByRole('link', { name: 'Quay lại suất chiếu' }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.href.split('#')[0] === scheduleUrl && url.hash.startsWith('#show-'),
+  );
+  await expect(evening).toBeVisible();
   const seats = await evening
     .getByRole('link', { name: 'Xem ghế' })
     .getAttribute('href');
