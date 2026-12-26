@@ -368,6 +368,48 @@ describe.skipIf(!databaseUrl)(
               .where({ showtime_id: seededShowtime })
               .first('capacity_at_sale'),
           ).toEqual({ capacity_at_sale: layout.sellableCapacity + 1 });
+          const applyMaintenance = (version: number, available: boolean) =>
+            guest
+              .put(url)
+              .set('Authorization', auth)
+              .send({
+                version,
+                confirmPublishedChanges: true,
+                seats: [
+                  ...seats.map(({ row, col, type, isAvailable }) => ({
+                    row,
+                    col,
+                    type,
+                    isAvailable,
+                  })),
+                  {
+                    row: 'Z',
+                    col: 1,
+                    type: 'standard',
+                    isAvailable: available,
+                  },
+                ],
+              });
+          const closed = await applyMaintenance(
+            changed.body.data.version,
+            false,
+          ).expect(200);
+          expect(closed.body.data.sellableCapacity).toBe(
+            layout.sellableCapacity,
+          );
+          const live = await guest
+            .get('/api/v1/showtimes/' + seededShowtime + '/seats')
+            .expect(200);
+          expect(live.body.data.seats).toContainEqual(
+            expect.objectContaining({ code: 'Z1', status: 'unavailable' }),
+          );
+          const restored = await applyMaintenance(
+            closed.body.data.version,
+            true,
+          ).expect(200);
+          expect(restored.body.data.sellableCapacity).toBe(
+            layout.sellableCapacity + 1,
+          );
         } finally {
           await trx.rollback();
         }

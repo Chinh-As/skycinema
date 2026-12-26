@@ -28,7 +28,13 @@ API danh sách dùng `page` (mặc định 1), `pageSize` (mặc định 20, t�
 
 ## Giá mặc định của rạp
 
-Chạy migration `202612250001_cinema_default_prices.cjs` trước khi cập nhật Core. Admin dùng `PUT /api/v1/cinemas/{cinemaId}/default-prices` với `{"standard":75000,"vip":95000,"couple":190000}`. Mỗi giá là số nguyên VND dương, giá đôi tính cả cặp. Admin và Manager được gán rạp có thể GET cùng đường dẫn. Rạp chưa cấu hình trả `{"data":null}`.
+Chạy `npm run db:migrate -w @skycinema/core` trước khi triển khai Core và Web. Migration `202612270001_room_capacity.cjs` cập nhật sức chứa dùng cho báo cáo. Migration `202612270002_ticket_categories.cjs` bổ sung giá HSSV-U22 và lưu loại vé khi giữ ghế, đặt chỗ.
+
+Admin dùng `PUT /api/v1/cinemas/{cinemaId}/default-prices` với `{"adult":90000,"adultCouple":170000,"student":65000,"studentCouple":120000}`. Mỗi giá là số nguyên VND dương, giá đôi tính cả cặp. Admin và Manager được gán rạp có thể GET cùng đường dẫn. Rạp chưa cấu hình trả `{"data":null}`.
+
+Ghế thường và VIP là vị trí đơn. Mỗi ghế đôi dùng một mức giá đôi và tính hai chỗ. Trong `POST /api/v1/showtimes/{id}/holds`, gửi `seatIds` và `studentSeatIds` là tập con không trùng của các ghế đã chọn. Ghế còn lại áp giá người lớn. Core lấy giá từ suất và giữ nguyên đơn giá khi tạo đơn. Các suất cũ giữ giá theo loại ghế, giá HSSV-U22 mặc định bằng giá gốc của ghế. Bảng giá mới áp cùng giá đơn cho ghế thường và VIP.
+
+Trong form tạo suất, tìm tên không dấu hoặc bật **Chỉ nguồn TMDB**. `GET /api/v1/admin/showtimes/films` lấy phim đang hoạt động và bản nháp đã nhập có `tmdb_id`. Dùng UUID của Core để tạo suất. Phim nháp phải được kích hoạt trước khi mở bán. Nút quay lại từ sơ đồ phòng giữ rạp, ngày, trạng thái, trang và vị trí suất.
 
 Khi tạo suất, Core sao chép bảng giá theo rạp của phòng trong cùng transaction. Giá mặc định thay đổi chỉ ảnh hưởng suất tạo sau đó. Nếu chưa có bảng giá, Admin đặt giá riêng cho suất nháp trước khi Manager mở bán. Khi sửa suất chỉ đổi phòng trong cùng rạp.
 
@@ -64,9 +70,11 @@ Lấy `version` và `locked` từ GET sơ đồ phòng. Ví dụ PUT cho phòng 
 }
 ```
 
-Mỗi hàng có tên gồm 1–3 chữ cái A–Z, cột từ 1 đến 100. Gửi 1–1000 vị trí riêng biệt. Server đánh số ghế, bỏ qua lối đi và tính ghế đôi cho cả cặp. Phiên bản cũ trả 409 `STALE_LAYOUT`. Phòng đã khóa trả 409 `LAYOUT_LOCKED`. Manager chỉ được xem sơ đồ thuộc rạp được gán.
+Mỗi hàng có tên gồm 1–3 chữ cái A–Z, cột từ 1 đến 100. Gửi 1–1000 vị trí riêng biệt. Server đánh số ghế, bỏ qua lối đi và tính ghế đôi cho cả cặp. Phiên bản cũ trả 409 `STALE_LAYOUT`. Phòng đã khóa cần xác nhận khi lưu. Manager chỉ được xem sơ đồ thuộc rạp được gán.
 
-GET trả `locked` khi có suất đang bán, đang chiếu, đơn chờ thanh toán hoặc đơn đã xác nhận của suất chưa hoàn tất. Khi chỉ còn vé đã xác nhận của suất hoàn tất, `locked=false` và `maintenanceOnly=true`. PUT lúc đó chỉ cho phép đổi `isAvailable`. Thêm, bỏ, di chuyển hoặc đổi loại ghế trả 409. UUID, mã ghế và sức chứa đã chốt không đổi.
+GET trả `locked` khi phòng có suất đang bán, đang chiếu hoặc có đặt chỗ chưa hoàn tất. Với vé lịch sử, `maintenanceOnly` giới hạn trình sửa cũ ở thao tác bảo trì. Admin dùng **Sửa sức chứa và trạng thái ghế** rồi xác nhận để gửi `confirmPublishedChanges: true`. Core trả 409 `LAYOUT_LOCKED` nếu thay đổi ghế đang giữ hoặc đã bán ở suất chưa hoàn tất, nếu thiếu giá cho loại ghế mới hoặc không còn ghế để bán ở suất sắp chiếu.
+
+Nhập sức chứa rồi chọn **Áp dụng sức chứa** để xem trước. Khi tăng, hệ thống thêm hàng ghế thường. Khi giảm, hệ thống bỏ từ cuối sơ đồ và từ chối tách cặp. Sau khi lưu, các suất đang bán chưa bắt đầu dùng `adjusted_capacity` trong lịch và view `cinema_report_showtimes`. Sức chứa gốc `showtimes.capacity_at_sale` và báo cáo của suất đã qua không đổi.
 
 Trong **Chỉnh sửa sơ đồ**, admin chọn **Bảo trì** và bấm vào ghế để tạm ngừng bán hoặc khôi phục, sau đó lưu. API nhận toàn bộ sơ đồ. Nếu bỏ qua `isAvailable`, Core giữ trạng thái ở vị trí cũ và mặc định cho bán ghế mới. GET trả `capacity` cho sức chứa vật lý và `sellableCapacity` cho số chỗ có thể mở bán. Ghế đôi bảo trì trừ hai chỗ. Phòng cần ít nhất một chỗ có thể bán và đủ giá cho mọi loại ghế trước khi mở bán.
 
@@ -127,7 +135,7 @@ Tạo suất với thời gian còn trống. Ví dụ sau dùng phim và phòng 
 }
 ```
 
-1. Dùng `data.id` cho PUT giá với `{"standard":75000,"vip":95000,"couple":190000}`, sau đó PATCH với `{"status":"on_sale"}`.
+1. Dùng `data.id` cho PUT giá với `{"adult":90000,"adultCouple":170000,"student":65000,"studentCouple":120000}`, sau đó PATCH với `{"status":"on_sale"}`.
 2. GET `/api/v1/showtimes?date=2030-03-15&format=2D&fromTime=19:00&toTime=21:00`. Có thể thêm movieId và cinemaId. Lọc theo giờ Việt Nam, gồm mốc đầu và loại mốc cuối. Dùng id của suất để chuyển sang `/showtimes/{id}/seats`. Tắt nút đặt nếu onlineBookingClosed bằng true.
 3. GET `/api/v1/combos?cinemaId=00000000-0000-4000-8000-000000000401`. Ví dụ tạo combo bằng POST quản trị với `{"cinemaId":"00000000-0000-4000-8000-000000000401","code":"FAMILY","name":"Combo gia đình","priceVnd":150000}`. Để ngừng bán, PATCH `{"isActive":false}`. Khi tạo đơn, phía đặt chỗ cần kiểm tra lại combo còn bán đúng rạp và chụp giá từ server.
 
