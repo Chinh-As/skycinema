@@ -101,3 +101,7 @@ Xem [bàn giao và demo tuần 1](../../docs/week-1-chinh.md), [giao diện mẫ
 Trong môi trường demo, cấu hình PAYMENT_SIMULATION_ENABLED=true và PAYMENT_CALLBACK_ENABLED=true cho cả Core và Payment. Dùng cùng PAYMENT_SERVICE_SECRET giữa hai dịch vụ và một PAYMENT_CALLBACK_SECRET riêng cho HMAC. Khởi động lại hai dịch vụ sau khi đổi cấu hình. Tắt mô phỏng khi dùng cổng thanh toán thực.
 
 Chủ đơn chọn kết quả trên trang thanh toán. Core nhận POST /api/v1/bookings/:bookingId/payments/:paymentTransactionId/simulate với JSON {"status":"succeeded"} hoặc {"status":"failed"}. Phản hồi 202 cho biết Payment đã ghi nhận yêu cầu. Chỉ khi Core xác nhận đơn qua callback, web mới hiển thị vé. Khi giao dịch thất bại, quay lại chi tiết đơn để thử lại trong hạn giữ ghế.
+
+## Deploy cloud
+
+Dùng Docker Command `node /app/services/payment/start-cloud.cjs`. Script chạy migration của đúng service, đóng kết nối migration rồi mới khởi động server; lỗi migration thì không khởi động. Không tự chạy seed, reset hoặc sửa database Core. Hướng dẫn cấu hình tại [Payment/Notification trên Render](../../docs/deploy-payment-notification.md).
