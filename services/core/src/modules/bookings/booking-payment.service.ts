@@ -127,17 +127,29 @@ export class BookingPaymentService {
     return created;
   }
 
+  private get simulator() {
+    if (
+      env.PAYMENT_SIMULATION_ENABLED !== 'true' ||
+      env.PAYMENT_CALLBACK_ENABLED !== 'true'
+    )
+      return undefined;
+    return this.paymentServiceClient.simulateTransaction?.bind(
+      this.paymentServiceClient,
+    );
+  }
+
+  get simulationEnabled(): boolean {
+    return Boolean(this.simulator);
+  }
+
   async simulatePayment(
     idOrCode: string,
     paymentTransactionId: string,
     status: 'succeeded' | 'failed',
     context: BookingRequestContext,
   ): Promise<void> {
-    if (
-      env.PAYMENT_SIMULATION_ENABLED !== 'true' ||
-      env.PAYMENT_CALLBACK_ENABLED !== 'true' ||
-      !this.paymentServiceClient.simulateTransaction
-    ) {
+    const simulate = this.simulator;
+    if (!simulate) {
       throw new BookingsError(
         404,
         'PAYMENT_NOT_FOUND',
@@ -179,10 +191,7 @@ export class BookingPaymentService {
       );
     }
 
-    await this.paymentServiceClient.simulateTransaction(
-      paymentTransactionId,
-      status,
-    );
+    await simulate(paymentTransactionId, status);
   }
 
   async getPaymentTransaction(

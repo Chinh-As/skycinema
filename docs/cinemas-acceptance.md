@@ -2,6 +2,8 @@
 
 **Phan Văn Việt · SkyCinema**
 
+> [Xem kết quả kiểm tra lại sau triển khai ngày 26/12](cinemas-cloud-2026-12-26.md). Bản mới đã nhận được WebSocket và hiển thị đúng giá ghế đôi. Các kết quả ngày 25/12 dưới đây được giữ để so sánh.
+
 Đã kiểm tra dữ liệu công khai trên Vercel và Render. Các thao tác quản trị, giữ ghế, thanh toán và kiểm tra báo cáo được thực hiện trên Docker Compose.
 
 ## Đối chiếu trên cloud

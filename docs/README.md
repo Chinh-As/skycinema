@@ -1,5 +1,7 @@
 # Tài liệu làm việc SkyCinema
 
+- [Bàn giao vận hành rạp của Việt](cinemas-handover-viet.md) · [Nghiệm thu cloud](cinemas-cloud-2026-12-26.md) · [Kịch bản demo](cinemas-demo-viet.md).
+
 - [Brief dựng UI: nội dung từng trang, nút điều hướng và hiệu ứng](screens-and-navigation.md).
 
 - [Quy tắc giao diện chung](design.md): theme, typography, layout, component, responsive và checklist review.

@@ -1,6 +1,13 @@
 # Bàn giao phần quản lý rạp và suất chiếu
 
-**Phan Văn Việt · SkyCinema · 24/12/2026**
+**Phan Văn Việt · SkyCinema · 26/12/2026**
+
+## Hồ sơ bàn giao ngày 26/12/2026
+
+- [Nghiệm thu sau triển khai và các ảnh minh chứng](cinemas-cloud-2026-12-26.md) · [Kịch bản quay và thuyết trình](cinemas-demo-viet.md) · [Bản sửa báo cáo và cập nhật ghế #45](https://github.com/Chinh-As/skycinema/pull/45).
+- [ERD và mô tả bảy bảng Core](database/cinemas.md). `cinemas`, `rooms` và `seats` mô tả cơ sở vật chất. `showtimes` gắn phim với phòng. `cinema_default_prices` cung cấp giá khởi tạo, `price_rules` lưu giá của suất và `combos` lưu danh mục theo rạp. View `cinema_report_showtimes` cung cấp sức chứa khi mở bán cho báo cáo.
+- [Số đo và phương pháp](cinemas-performance.md). PostgreSQL cục bộ thực thi truy vấn trang lịch trong 0,788 ms và truy vấn sơ đồ trong 0,057 ms ở lần đo ngày 19/12. Ngày 26/12, trung vị HTTP đến Render là 119,5 ms cho lịch và 287 ms cho trạng thái ghế. Trạng thái ghế chưa đạt mốc 100 ms khi đo từ máy phát triển.
+- Chính cần kiểm tra cấu hình kết nối nội bộ Payment trước khi đối chiếu doanh thu trên cloud. Đơn thử dừng ở khâu tạo giao dịch. Giữ riêng số liệu của [lần kiểm thử thành công trên Docker](cinemas-acceptance.md) khi viết báo cáo.
 
 ## Phạm vi và lịch sử công việc
 

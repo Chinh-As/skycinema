@@ -142,11 +142,20 @@ export class BookingsService {
     return this.checkout.createBooking(input, context);
   }
 
-  getBookingDetail(
+  async getBookingDetail(
     idOrCode: string,
     context: BookingRequestContext,
   ): Promise<BookingDetailResponse['data']> {
-    return this.lookup.getBookingDetail(idOrCode, context);
+    const detail = await this.lookup.getBookingDetail(idOrCode, context);
+    return {
+      ...detail,
+      canSimulatePayment:
+        detail.visibility === 'full' &&
+        detail.status === 'pending_payment' &&
+        Boolean(detail.paymentTransactionRef) &&
+        Date.parse(detail.holdExpiresAtIso) > Date.parse(detail.serverNowIso) &&
+        this.payments.simulationEnabled,
+    };
   }
 
   lookupGuestBooking(
