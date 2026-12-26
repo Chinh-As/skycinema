@@ -2,7 +2,9 @@
 
 ## Hành vi người dùng
 
-Checkout đã tự điền email và họ tên của tài khoản khi đăng nhập. Nút **Dùng email tài khoản để nhận vé** cho phép chọn lại địa chỉ của tài khoản nếu đã nhập địa chỉ khác. Khách vẫn có thể chọn địa chỉ nhận vé khác; khách vãng lai tự nhập email. Không giới hạn gmail.com: email hợp lệ khác vẫn dùng được.
+Khách đã đăng nhập mặc định nhận vé tại email tài khoản; checkout tự điền và hiển thị địa chỉ đó ở ô chỉ đọc, không có nút chọn nhận/gửi email. Khi gửi yêu cầu tạo đơn, frontend lấy lại email từ phiên tài khoản thay vì dùng giá trị email khác trong form. Khách vãng lai tự nhập email nhận vé. Không giới hạn gmail.com: email hợp lệ khác vẫn dùng được.
+
+Sau khi Core xác nhận thanh toán thành công, hệ thống tự tạo job gửi vé; khách không cần bấm nút để nhận email. Đổi trạng thái giữ ghế hoặc tạo đơn chờ thanh toán không gửi vé.
 
 Core lưu địa chỉ nhận vào đơn, chỉ phát hành vé và thêm email vào outbox sau callback xác nhận thanh toán thành công. Notification nhận job, gửi email có QR PNG inline/đính kèm và lưu kết quả. Có tài khoản Google hoặc một Gmail người nhận không tự tạo khả năng gửi thư: phải cấu hình dịch vụ gửi của hệ thống. Không xin quyền đọc hộp thư Gmail và không lấy mật khẩu Gmail của khách.
 

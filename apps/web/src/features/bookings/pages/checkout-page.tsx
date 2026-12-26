@@ -31,11 +31,11 @@ import {
   isLiveHoldExpired,
   readLiveHoldHandoff,
   recipientSchema,
+  resolveCheckoutRecipientEmail,
   type ComboItem,
   type LiveHoldCheckoutHandoff,
   type RecipientFormValues,
 } from '../bookings-logic';
-import { AccountEmailChoice } from '../components/account-email-choice';
 import { BookingStepper } from '../components/booking-stepper';
 import { CheckoutComboPicker } from '../components/checkout-combo-picker';
 import { CheckoutSummaryAside } from '../components/checkout-summary-aside';
@@ -175,7 +175,7 @@ export default function CheckoutPage() {
     if (!getValues('fullName') && user.fullName) {
       setValue('fullName', user.fullName);
     }
-    if (!getValues('email') && user.email) {
+    if (user.email && getValues('email') !== user.email) {
       setValue('email', user.email);
     }
   }, [user, getValues, setValue]);
@@ -302,7 +302,10 @@ export default function CheckoutPage() {
   };
 
   const onSubmit = async (rawValues: RecipientFormValues) => {
-    const parsed = recipientSchema.safeParse(rawValues);
+    const parsed = recipientSchema.safeParse({
+      ...rawValues,
+      email: resolveCheckoutRecipientEmail(user?.email, rawValues.email),
+    });
     if (!parsed.success) {
       let firstInvalidField: keyof RecipientFormValues | null = null;
       for (const issue of parsed.error.issues) {
@@ -638,7 +641,11 @@ export default function CheckoutPage() {
 
                 <Field
                   label="Email nhận vé QR"
-                  hint="Mã đặt chỗ và vé điện tử sẽ gửi về địa chỉ email này."
+                  hint={
+                    user?.email
+                      ? 'Vé QR sẽ tự động gửi về email tài khoản sau khi thanh toán được xác nhận.'
+                      : 'Vé QR sẽ tự động gửi về địa chỉ này sau khi thanh toán được xác nhận.'
+                  }
                   required
                   error={errors.email?.message}
                 >
@@ -646,6 +653,7 @@ export default function CheckoutPage() {
                     <Input
                       {...control}
                       type="email"
+                      readOnly={Boolean(user?.email)}
                       autoComplete="email"
                       spellCheck={false}
                       disabled={isExpired}
@@ -654,18 +662,6 @@ export default function CheckoutPage() {
                     />
                   )}
                 </Field>
-
-                <AccountEmailChoice
-                  email={user?.email}
-                  disabled={isExpired || isSubmitting}
-                  onSelect={(email) => {
-                    setValue('email', email, {
-                      shouldDirty: true,
-                      shouldValidate: true,
-                    });
-                    setFocus('email');
-                  }}
-                />
 
                 <Field
                   label="Số điện thoại"
