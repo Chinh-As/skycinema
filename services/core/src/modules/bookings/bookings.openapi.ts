@@ -63,7 +63,7 @@ export function registerBookingsOpenApi(registry: OpenAPIRegistry) {
     method: 'post',
     path: '/api/v1/showtimes/{showtimeId}/holds',
     summary:
-      'Tạo hoặc thay thế nguyên tử phiên giữ ghế với expectedTicketCount 1–8 và thời hạn do server quyết định',
+      'Giữ 1–8 chỗ. studentSeatIds là tập con của seatIds dành cho HSSV-U22. Core chọn giá đơn hoặc đôi và quyết định hạn giữ ghế.',
     security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
     request: {
       params: z.object({ showtimeId: z.string().min(1) }),

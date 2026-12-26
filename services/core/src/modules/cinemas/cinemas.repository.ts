@@ -55,6 +55,7 @@ interface ShowtimeLayoutRow {
 }
 
 interface PriceRuleRow {
+  student_price_vnd: number | null;
   showtime_id: string;
   seat_type: PhysicalSeat['type'];
   price_vnd: number;
@@ -483,20 +484,23 @@ export function createCinemasRepository(db: Knex) {
         const physicalSeats = await roomSeats(trx, showtime.room_id);
         const prices = await trx<PriceRuleRow>('price_rules')
           .where({ showtime_id: showtimeId })
-          .select('seat_type', 'price_vnd');
-        const priceByType = new Map(
-          prices.map(({ seat_type, price_vnd }) => [seat_type, price_vnd]),
-        );
+          .select('seat_type', 'price_vnd', 'student_price_vnd');
+        const priceByType = new Map(prices.map((p) => [p.seat_type, p]));
         const seats: CinemaShowtimeLayout['seats'] = [];
         for (const seat of physicalSeats) {
-          const priceVnd = priceByType.get(seat.seat_type);
+          const rate = priceByType.get(seat.seat_type);
+          const priceVnd = rate?.price_vnd;
           if (
             priceVnd === undefined ||
             priceVnd < 1 ||
             priceVnd > MAX_CINEMA_UNIT_PRICE
           )
             return undefined;
-          seats.push({ ...seatDto(seat), priceVnd });
+          seats.push({
+            ...seatDto(seat),
+            priceVnd,
+            studentPriceVnd: rate?.student_price_vnd ?? undefined,
+          });
         }
         if (seats.length === 0) return undefined;
 

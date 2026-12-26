@@ -155,8 +155,14 @@ export const cinemaShowtimeLayoutParamsSchema = z.object({
 
 const priceVnd = z.number().int().nonnegative();
 const pricedSeatSchema = z.discriminatedUnion('type', [
-  physicalSeatSchema.options[0].extend({ priceVnd }),
-  physicalSeatSchema.options[1].extend({ priceVnd }),
+  physicalSeatSchema.options[0].extend({
+    priceVnd,
+    studentPriceVnd: priceVnd.optional(),
+  }),
+  physicalSeatSchema.options[1].extend({
+    priceVnd,
+    studentPriceVnd: priceVnd.optional(),
+  }),
 ]);
 
 export const cinemaShowtimeLayoutResponseSchema = z.object({

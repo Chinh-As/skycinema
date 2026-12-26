@@ -36,6 +36,7 @@ async function hydrateBookingDetail(
         'seat_id',
         'seat_code',
         'seat_type',
+        'is_student',
         'seat_count',
         'unit_price_vnd',
       ),
@@ -100,6 +101,7 @@ async function hydrateBookingDetail(
     seats: seatRows.map((row) => ({
       seatId: String(row.seat_id),
       seatCode: String(row.seat_code),
+      isStudent: row.is_student || undefined,
       seatType: row.seat_type as 'standard' | 'vip' | 'couple',
       seatCount: (Number(row.seat_count) === 2 ? 2 : 1) as 1 | 2,
       unitPriceVnd: Number(row.unit_price_vnd),
@@ -327,6 +329,7 @@ export async function createBookingFromHold(
         'seat_id',
         'seat_code',
         'seat_type',
+        'is_student',
         'seat_count',
         'unit_price_vnd',
       );
@@ -342,6 +345,7 @@ export async function createBookingFromHold(
     const seats = holdItems.map((row) => ({
       seatId: String(row.seat_id),
       seatCode: String(row.seat_code),
+      isStudent: row.is_student || undefined,
       seatType: row.seat_type as 'standard' | 'vip' | 'couple',
       seatCount: (Number(row.seat_count) === 2 ? 2 : 1) as 1 | 2,
       unitPriceVnd: Number(row.unit_price_vnd),
@@ -413,6 +417,7 @@ export async function createBookingFromHold(
         seat_id: seat.seatId,
         seat_code: seat.seatCode,
         seat_type: seat.seatType,
+        is_student: seat.isStudent ?? false,
         seat_count: seat.seatCount,
         unit_price_vnd: seat.unitPriceVnd,
         is_active: true,
@@ -681,6 +686,7 @@ export async function listBookingsByUserId(
         'booking_id',
         'seat_code',
         'seat_type',
+        'is_student',
         'seat_count',
         'unit_price_vnd',
       );
@@ -691,6 +697,7 @@ export async function listBookingsByUserId(
       const list = seatsByBooking.get(bookingId) ?? [];
       list.push({
         seatCode: String(seat.seat_code),
+        isStudent: seat.is_student || undefined,
         seatType: seat.seat_type as 'standard' | 'vip' | 'couple',
         seatCount: (Number(seat.seat_count) === 2 ? 2 : 1) as 1 | 2,
         unitPriceVnd: Number(seat.unit_price_vnd),

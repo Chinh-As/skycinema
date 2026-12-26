@@ -1,3 +1,4 @@
+import { readDefaultPrices, physicalRates } from './default-prices';
 import { requireCurrentCinemaAccess } from './cinema-permissions';
 import { CinemaInUse, LayoutConflict } from './cinemas.repository';
 import { Router, type ErrorRequestHandler } from 'express';
@@ -174,9 +175,7 @@ export function createCinemasRouter(db: Knex) {
   router.get('/:cinemaId/default-prices', async (req, res) => {
     const { cinemaId } = cinemaParamsSchema.parse(req.params);
     requireFound(await cinemas.getCinema(cinemaId), 'CINEMA');
-    const prices = await db('cinema_default_prices')
-      .where({ cinema_id: cinemaId })
-      .first('standard', 'vip', 'couple');
+    const prices = await readDefaultPrices(db, cinemaId);
     res.json({ data: prices ?? null });
   });
   router.put('/:cinemaId/default-prices', async (req, res) => {
@@ -184,9 +183,9 @@ export function createCinemasRouter(db: Knex) {
     const prices = priceSheetSchema.parse(req.body);
     requireFound(await cinemas.getCinema(cinemaId), 'CINEMA');
     await db('cinema_default_prices')
-      .insert({ cinema_id: cinemaId, ...prices })
+      .insert({ cinema_id: cinemaId, ...physicalRates(prices) })
       .onConflict('cinema_id')
-      .merge(prices);
+      .merge(physicalRates(prices));
     res.json({ data: prices });
   });
   router.get('/:cinemaId/rooms', async (req, res) => {

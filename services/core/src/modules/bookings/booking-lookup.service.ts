@@ -186,6 +186,7 @@ export class BookingLookupService {
           code: seat.seatCode,
           type: seat.seatType,
           priceVnd: seat.unitPriceVnd,
+          isStudent: seat.isStudent,
           seatCount: seat.seatCount,
         })),
         totalVnd: record.totalVnd,

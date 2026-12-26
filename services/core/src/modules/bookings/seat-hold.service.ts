@@ -79,6 +79,7 @@ export class SeatHoldService {
     rawSeatIds: readonly string[],
     actor: BookingActor,
     expectedTicketCount?: number,
+    studentSeatIds: string[] = [],
   ): Promise<CreateSeatHoldResponse['data']> {
     const provided = await this.layoutProvider.getShowtimeLayout(showtimeId);
     if (!provided) {
@@ -91,6 +92,16 @@ export class SeatHoldService {
 
     const { layout } = provided;
     const uniqueSeatIds = Array.from(new Set(rawSeatIds));
+    const studentIds = new Set(studentSeatIds);
+    if (
+      studentIds.size !== studentSeatIds.length ||
+      studentSeatIds.some((id) => !uniqueSeatIds.includes(id))
+    )
+      throw new BookingsError(
+        400,
+        'INVALID_SEAT_SELECTION',
+        'Ghế HSSV-U22 phải thuộc danh sách ghế đã chọn và không được trùng.',
+      );
     const seatById = new Map(layout.seats.map((s) => [s.id, s]));
 
     const selectedSeats: SeatLayoutItem[] = [];
@@ -114,7 +125,11 @@ export class SeatHoldService {
           },
         );
       }
-      selectedSeats.push(seat);
+      selectedSeats.push(
+        studentIds.has(seat.id)
+          ? { ...seat, priceVnd: seat.studentPriceVnd ?? seat.priceVnd }
+          : seat,
+      );
     }
 
     const selectedSet = new Set(uniqueSeatIds);
@@ -169,6 +184,7 @@ export class SeatHoldService {
       verifyLayout: provided.source === 'cinemas_api',
       actor,
       seats: selectedSeats,
+      studentSeatIds,
     });
 
     await this.seatEventBus?.publish({
@@ -191,6 +207,7 @@ export class SeatHoldService {
       showtimeId: hold.showtimeId,
       seatIds: hold.seatIds,
       seatCodes: hold.seatCodes,
+      ...(studentSeatIds.length ? { studentSeatIds } : {}),
       expiresAtIso: hold.expiresAt.toISOString(),
       serverNowIso: hold.serverNow.toISOString(),
       subtotalVnd: hold.subtotalVnd,
@@ -251,6 +268,7 @@ export class SeatHoldService {
         id: s.seatId,
         code: s.seatCode,
         type: s.seatType,
+        isStudent: s.isStudent,
         seatCount: s.seatCount,
         unitPriceVnd: s.unitPriceVnd,
       })),

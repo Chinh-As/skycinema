@@ -206,7 +206,10 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
         ...inCinema,
         body: {
           required: true,
-          ...json('Giá theo loại ghế', priceSheetSchema),
+          ...json(
+            'Giá Người lớn, Người lớn đôi, HSSV-U22 và HSSV-U22 đôi',
+            priceSheetSchema,
+          ),
         },
       },
       responses: {
@@ -219,7 +222,7 @@ export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
       path: `${room}/seats`,
       summary: 'Lưu sơ đồ ghế theo phiên bản (admin)',
       description:
-        'Gửi toàn bộ sơ đồ khi phòng chưa khóa. Nếu maintenanceOnly = true, chỉ thay đổi isAvailable và giữ nguyên vị trí, loại ghế. Đặt isAvailable = false để bảo trì ghế hoặc true để khôi phục. Khi bỏ qua trường này, vị trí cũ giữ trạng thái hiện tại, ghế mới mặc định được bán.',
+        'Gửi toàn bộ sơ đồ kèm version. Với phòng đã có suất hoặc vé, confirmPublishedChanges = true cho phép sửa các ghế chưa giữ, chưa bán và cập nhật sức chứa các suất sắp chiếu. Nếu không xác nhận, phòng locked không được thay đổi. Nếu maintenanceOnly = true, chỉ thay đổi isAvailable và giữ nguyên vị trí, loại ghế. Đặt isAvailable = false để bảo trì ghế hoặc true để khôi phục. Khi bỏ qua trường này, vị trí cũ giữ trạng thái hiện tại, ghế mới mặc định được bán.',
       request: {
         ...inRoom,
         body: {
