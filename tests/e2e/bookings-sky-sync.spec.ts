@@ -22,7 +22,7 @@ const VIEWPORTS = [
   { name: 'desktop-1440', width: 1440, height: 900 },
 ] as const;
 
-const SKY_MODES = ['day', 'dawn', 'dusk'] as const;
+const SKY_MODES = ['day', 'night'] as const;
 
 async function openRoute(page: Page, path: string) {
   await page.goto(path);
@@ -63,12 +63,8 @@ test.describe('Bookings Sky UI sync across sky modes and viewports', () => {
 
       await page.evaluate(() => {
         document.documentElement.setAttribute('data-sky', 'day');
-        document.documentElement.setAttribute('data-motion', 'paused');
       });
-      const motionAttr = await page.evaluate(() =>
-        document.documentElement.getAttribute('data-motion'),
-      );
-      expect(motionAttr).toBe('paused');
+      await page.emulateMedia({ reducedMotion: 'reduce' });
 
       for (const vp of VIEWPORTS) {
         await page.setViewportSize({ width: vp.width, height: vp.height });

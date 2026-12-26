@@ -72,18 +72,21 @@ export function HomeMovieTabs({ className }: { className?: string }) {
           label="Danh sách phim"
           idBase={TAB_ID}
           variant="display"
-          className="gap-5 border-b-0 sm:gap-10"
+          className="gap-4 border-b-0 sm:gap-10"
         />
         <Link
           to={tab === 'coming-soon' ? '/movies?tab=coming-soon' : '/movies'}
-          className="mb-1 inline-flex min-h-11 shrink-0 items-center gap-0.5 rounded-control text-sm font-semibold text-accent-foreground hover:underline hover:underline-offset-4"
+          className="flight-link group mb-1 inline-flex min-h-11 shrink-0 items-center gap-0.5 rounded-control text-sm font-semibold text-accent-foreground [--flight-bottom:7px]"
         >
           Xem tất cả
           <span className="sr-only">
             {' '}
             phim {tab === 'coming-soon' ? 'sắp chiếu' : 'đang chiếu'}
           </span>
-          <ChevronRight aria-hidden="true" className="size-4" />
+          <ChevronRight
+            aria-hidden="true"
+            className="size-4 transition-[translate] duration-200 group-hover:motion-safe:translate-x-0.5"
+          />
         </Link>
       </div>
       {TABS.map((item) => (

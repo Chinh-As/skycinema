@@ -43,7 +43,7 @@ export function Dialog({
         if (dismissible && event.target === event.currentTarget) onClose();
       }}
       className={cn(
-        'ui-overlay ui-dialog m-auto w-[min(calc(100vw-2rem),32rem)] rounded-panel border border-border bg-card p-0 text-foreground shadow-float',
+        'surface-base ui-overlay ui-dialog m-auto w-[min(calc(100vw-2rem),32rem)] rounded-panel border border-border bg-card p-0 text-foreground shadow-float',
         className,
       )}
     >

@@ -1,30 +1,24 @@
 import { createContext, useContext } from 'react';
 
-export const SKY_MODES = ['dawn', 'day', 'dusk'] as const;
+export const SKY_MODES = ['day', 'night'] as const;
 export type SkyMode = (typeof SKY_MODES)[number];
 
 export const SKY_MODE_LABELS: Record<SkyMode, string> = {
-  dawn: 'Bình minh',
   day: 'Ban ngày',
-  dusk: 'Hoàng hôn',
+  night: 'Ban đêm',
 };
 
 export const SKY_MODE_STORAGE_KEY = 'skycinema.sky-mode';
 
-export type SkyModeOrigin = { x: number; y: number };
-
 type SkyModeContextValue = {
   mode: SkyMode;
-  setMode: (mode: SkyMode, origin?: SkyModeOrigin) => void;
+  setMode: (mode: SkyMode) => void;
 };
 
 export const SkyModeContext = createContext<SkyModeContextValue | null>(null);
 
-export function isSkyMode(value: unknown): value is SkyMode {
-  return (
-    typeof value === 'string' &&
-    (SKY_MODES as readonly string[]).includes(value)
-  );
+export function toSkyMode(value: string | null | undefined): SkyMode {
+  return value === 'night' || value === 'dusk' ? 'night' : 'day';
 }
 
 export function useSkyMode() {

@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -11,33 +10,25 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 import { Sunlit } from '../../../components/sky/sunlit';
-import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Button } from '../../../components/ui/button';
 import { useDemoState } from '../../../hooks/use-demo-state';
 import { usePageVisible } from '../../../hooks/use-page-visible';
 import { useReducedMotion } from '../../../hooks/use-reduced-motion';
-import { formatDuration } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
-import { useMotionPaused } from '../../../theme/motion-preference';
 import { useFeaturedMovies } from '../hooks/use-movies';
 import {
   ORBIT_INTRO_MS,
   useOrbitRotation,
   type OrbitRender,
 } from '../hooks/use-orbit-rotation';
-import type { MovieListItem } from '../types';
+import type { MovieDetail } from '../types';
+import { FEATURED_PANEL_CLASS, FeaturedPanel } from './featured-panel';
 import {
-  NARROW_BELOW_PX,
-  ORBIT_LAYOUTS,
+  ORBIT_SPACING,
   cardPose,
   easeOutCubic,
   introProgress,
-  orbitDepth,
-  orbitRadius,
-  projectCard,
   signedOffset,
-  stepDegrees,
-  type OrbitLayoutName,
 } from './orbit-math';
 import { Poster } from './poster';
 import { TrailerDialog } from './trailer-dialog';
@@ -45,12 +36,13 @@ import { TrailerDialog } from './trailer-dialog';
 const AUTOPLAY_MS = 5000;
 const INTRO_SESSION_KEY = 'skycinema.orbit-intro';
 const EAGER_RANGE = 3;
-const FRONT_LIFT_PX = 10;
 
-const FRAME_CLASS =
-  'relative aspect-[1000/400] overflow-x-clip @max-[559px]:aspect-[520/380] [mask-image:linear-gradient(to_right,transparent,black_7%,black_93%,transparent)]';
-const PANEL_CLASS =
-  'rounded-panel border border-border bg-card p-4 text-foreground shadow-panel md:p-5';
+const STAGE_CLASS = 'relative left-1/2 w-screen -translate-x-1/2';
+
+const FRAME_CLASS = 'relative h-(--orbit-height) overflow-x-clip';
+
+const ARROW_CLASS =
+  'absolute top-1/2 z-10 size-11 -translate-y-1/2 rounded-full border border-white/50 bg-navy/70 text-white hover:border-white hover:bg-navy hover:text-white lg:size-12';
 
 type PosterOrbitProps = {
   className?: string;
@@ -64,11 +56,11 @@ function readIntroPending() {
   }
 }
 
-function Heading({ id }: { id: string }) {
+function OrbitTitle({ id }: { id: string }) {
   return (
     <h2
       id={id}
-      className="text-center font-display text-[26px] leading-tight text-foreground md:text-[30px] xl:text-[33px]"
+      className="flex h-(--orbit-title) items-center justify-center font-display text-2xl leading-none text-foreground [text-shadow:0_0_4px_var(--background),0_0_14px_var(--background),0_0_26px_var(--background)] md:text-[28px]"
     >
       Phim nổi bật
     </h2>
@@ -86,7 +78,7 @@ function Shell({
 }) {
   return (
     <section aria-labelledby={titleId} className={className}>
-      <Heading id={titleId} />
+      <OrbitTitle id={titleId} />
       {children}
     </section>
   );
@@ -100,12 +92,12 @@ export function PosterOrbit({ className }: PosterOrbitProps) {
   if (query.isPending) {
     return (
       <Shell titleId={titleId} className={className}>
-        <div role="status" className="@container mt-4 md:mt-5">
+        <div role="status">
           <span className="sr-only">Đang tải phim nổi bật</span>
-          <div className={cn(FRAME_CLASS, 'flex items-center justify-center')}>
-            <div className="skeleton h-[62%] w-[22%] rounded-poster opacity-40" />
+          <div className={cn(STAGE_CLASS, FRAME_CLASS, 'flex justify-center')}>
+            <div className="skeleton aspect-2/3 h-full rounded-poster opacity-40" />
           </div>
-          <div className={cn(PANEL_CLASS, 'mt-3 h-[124px] md:h-[112px]')} />
+          <div className={cn(FEATURED_PANEL_CLASS, 'skeleton mt-5')} />
         </div>
       </Shell>
     );
@@ -114,20 +106,13 @@ export function PosterOrbit({ className }: PosterOrbitProps) {
   if (query.isError) {
     return (
       <Shell titleId={titleId} className={className}>
-        <div className="@container mt-4 md:mt-5">
-          <div
-            className={cn(
-              FRAME_CLASS,
-              'flex flex-col items-center justify-center gap-3 text-center [mask-image:none]',
-            )}
-          >
-            <p className="text-base text-foreground">
-              Chưa tải được phim nổi bật.
-            </p>
-            <Button variant="secondary" onClick={() => void query.refetch()}>
-              Thử lại
-            </Button>
-          </div>
+        <div className="flex flex-col items-center gap-3 pt-2 text-center">
+          <p className="text-base text-foreground">
+            Chưa tải được phim nổi bật.
+          </p>
+          <Button variant="secondary" onClick={() => void query.refetch()}>
+            Thử lại
+          </Button>
         </div>
       </Shell>
     );
@@ -141,7 +126,7 @@ export function PosterOrbit({ className }: PosterOrbitProps) {
 }
 
 type OrbitViewProps = PosterOrbitProps & {
-  movies: MovieListItem[];
+  movies: MovieDetail[];
   titleId: string;
 };
 
@@ -149,58 +134,45 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
   const count = movies.length;
   const reduced = useReducedMotion();
   const pageVisible = usePageVisible();
-  const motionPaused = useMotionPaused();
 
   const [paused, setPaused] = useState(false);
-  const [layoutName, setLayoutName] = useState<OrbitLayoutName>('wide');
   const [playIntro] = useState(readIntroPending);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [inView, setInView] = useState(true);
-  const [trailerMovie, setTrailerMovie] = useState<MovieListItem | null>(null);
+  const [trailerMovie, setTrailerMovie] = useState<MovieDetail | null>(null);
   const [trailerOpen, setTrailerOpen] = useState(false);
 
   const sectionRef = useRef<HTMLElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<(HTMLAnchorElement | null)[]>([]);
-  const scaleRef = useRef(1);
-
-  const layout = ORBIT_LAYOUTS[layoutName];
 
   const render = useCallback<OrbitRender>(
     (position, introElapsed) => {
-      const step = stepDegrees(count);
-      const radius = orbitRadius(layout, step);
-      const depth = orbitDepth(layout, radius);
       cardRefs.current.forEach((node, index) => {
         if (!node) return;
         const offset = signedOffset(index, position, count);
-        let { angle, opacity } = cardPose(offset, step, count);
-        if (introElapsed !== null) {
-          const progress = introProgress(introElapsed, offset, ORBIT_INTRO_MS);
-          angle *= easeOutCubic(progress);
-          opacity *= Math.min(progress * 1.6, 1);
-        }
-        if (!projectCard(layout, radius, depth, angle).onStage) opacity = 0;
-        const distance = Math.min(Math.abs(offset), 3);
-        const lift = (1 - Math.min(distance, 1)) * FRONT_LIFT_PX;
-        node.style.transform = `translate(-50%, -50%) translateY(${(-lift).toFixed(2)}px) translateZ(${depth.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg) translateZ(${(-radius).toFixed(1)}px)`;
-        node.style.filter =
-          distance < 0.01
-            ? 'none'
-            : `brightness(${(1 - distance * 0.07).toFixed(3)}) saturate(${(1 - distance * 0.12).toFixed(3)})`;
+        const intro =
+          introElapsed === null
+            ? 1
+            : introProgress(introElapsed, offset, ORBIT_INTRO_MS);
+        const { x, scale, tilt } = cardPose(
+          offset * easeOutCubic(intro),
+          count,
+        );
+        const opacity =
+          cardPose(offset, count).opacity * Math.min(intro * 1.6, 1);
+        node.style.transform = `translate(${(x * 100 - 50).toFixed(2)}%, -50%) perspective(calc(var(--orbit-card) * 2.4)) rotateY(${tilt.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
         node.style.opacity = opacity.toFixed(3);
         node.style.visibility = opacity < 0.01 ? 'hidden' : 'visible';
-        node.style.zIndex = String(Math.round(Math.abs(angle) * 10));
+        node.style.zIndex = String(100 - Math.round(Math.abs(offset) * 10));
       });
     },
-    [count, layout],
+    [count],
   );
 
   const pxPerCard = useCallback(
-    () => layout.cardWidth * layout.gap * layout.frontScale * scaleRef.current,
-    [layout],
+    () => (cardRefs.current[0]?.offsetWidth ?? 0) * ORBIT_SPACING,
+    [],
   );
 
   const { activeIndex, dragging, step, goTo, dragHandlers } = useOrbitRotation({
@@ -220,26 +192,6 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
     }
   }, [playIntro]);
 
-  useLayoutEffect(() => {
-    const frame = frameRef.current;
-    const stage = stageRef.current;
-    if (!frame || !stage) return;
-    const apply = (width: number) => {
-      const name: OrbitLayoutName = width < NARROW_BELOW_PX ? 'narrow' : 'wide';
-      const scale = width / ORBIT_LAYOUTS[name].stageWidth;
-      scaleRef.current = scale;
-      stage.style.scale = scale.toFixed(4);
-      setLayoutName(name);
-    };
-    apply(frame.getBoundingClientRect().width);
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) apply(entry.contentRect.width);
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, []);
-
   useEffect(() => {
     const section = sectionRef.current;
     if (!section || typeof IntersectionObserver === 'undefined') return;
@@ -252,7 +204,6 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
 
   const autoplay =
     !paused &&
-    !motionPaused &&
     !reduced &&
     !hovered &&
     !focused &&
@@ -261,12 +212,6 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
     inView &&
     pageVisible &&
     count > 1;
-
-  useEffect(() => {
-    if (!autoplay) return;
-    const timer = window.setTimeout(() => step(1), AUTOPLAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [autoplay, activeIndex, step]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'ArrowRight') {
@@ -280,8 +225,6 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
 
   const active = movies[activeIndex] ?? movies[0];
   if (!active) return null;
-  const nowShowing = active.releaseState === 'now-showing';
-  const detailPath = `/movies/${active.id}`;
 
   return (
     <>
@@ -304,15 +247,21 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
         }}
         className={className}
       >
-        <Heading id={titleId} />
+        <OrbitTitle id={titleId} />
 
-        <div className="@container relative isolate mt-4 md:mt-5">
+        <div className={STAGE_CLASS}>
+          {count > 1 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(ARROW_CLASS, 'left-3 xl:left-5')}
+              onClick={() => step(-1)}
+              aria-label="Phim nổi bật trước"
+            >
+              <ChevronLeft aria-hidden="true" className="size-5!" />
+            </Button>
+          )}
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-[6%] inset-y-0 -z-10 bg-[radial-gradient(ellipse_at_center,var(--sky-from)_0%,transparent_70%)]"
-          />
-          <div
-            ref={frameRef}
             {...dragHandlers}
             onDragStart={(event) => event.preventDefault()}
             className={cn(
@@ -322,169 +271,124 @@ function OrbitView({ movies, titleId, className }: OrbitViewProps) {
             )}
           >
             <div
-              key={activeIndex}
               aria-hidden="true"
-              className="orbit-halo pointer-events-none absolute top-1/2 left-1/2 aspect-square w-[34%] max-w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full motion-safe:animate-[orbit-halo-in_600ms_ease-out] @max-[559px]:w-[70%]"
+              className="orbit-floor pointer-events-none absolute top-[90%] left-1/2 h-[20%] w-[calc(var(--orbit-card)*2)] -translate-x-1/2"
             />
-            <div
-              ref={stageRef}
-              className="absolute top-1/2 left-1/2 origin-center"
-              style={{
-                width: layout.stageWidth,
-                height: layout.stageHeight,
-                perspective: layout.perspective,
-                translate: '-50% -50%',
-              }}
-            >
-              {movies.map((movie, index) => {
-                const front = index === activeIndex;
-                const near =
-                  Math.abs(signedOffset(index, activeIndex, count)) <=
-                  EAGER_RANGE;
-                return (
-                  <Link
-                    key={movie.id}
-                    ref={(node) => {
-                      cardRefs.current[index] = node;
-                    }}
-                    to={`/movies/${movie.id}`}
-                    draggable={false}
-                    tabIndex={front ? 0 : -1}
-                    aria-hidden={front ? undefined : true}
-                    onMouseDown={(event) => {
-                      if (!front) event.preventDefault();
-                    }}
-                    onClick={(event) => {
-                      if (front) return;
-                      event.preventDefault();
-                      goTo(index);
-                    }}
-                    className="group absolute top-1/2 left-1/2 block rounded-poster outline-offset-4 will-change-transform [backface-visibility:hidden]"
-                    style={{
-                      width: layout.cardWidth,
-                      height: layout.cardHeight,
-                    }}
-                  >
-                    {front && (
-                      <span className="sr-only">
-                        {movie.title}, xem chi tiết phim
-                      </span>
+            {movies.map((movie, index) => {
+              const front = index === activeIndex;
+              const near =
+                Math.abs(signedOffset(index, activeIndex, count)) <=
+                EAGER_RANGE;
+              return (
+                <Link
+                  key={movie.id}
+                  ref={(node) => {
+                    cardRefs.current[index] = node;
+                  }}
+                  to={`/movies/${movie.id}`}
+                  draggable={false}
+                  tabIndex={front ? 0 : -1}
+                  aria-hidden={front ? undefined : true}
+                  onMouseDown={(event) => {
+                    if (!front) event.preventDefault();
+                  }}
+                  onClick={(event) => {
+                    if (front) return;
+                    event.preventDefault();
+                    goTo(index);
+                  }}
+                  className="group absolute top-1/2 left-1/2 block aspect-2/3 w-(--orbit-card) rounded-poster outline-offset-4 will-change-transform [backface-visibility:hidden]"
+                >
+                  {front && (
+                    <span className="sr-only">
+                      {movie.title}, xem chi tiết phim
+                    </span>
+                  )}
+                  <Sunlit
+                    className={cn(
+                      'size-full rounded-poster transition-[translate,box-shadow] duration-200 motion-safe:group-hover:-translate-y-1',
+                      front
+                        ? 'shadow-[0_26px_44px_-14px_rgb(9_26_45/0.65)] ring-3 ring-gold group-hover:shadow-[0_32px_52px_-16px_rgb(21_87_129/0.6)]'
+                        : 'shadow-[0_22px_36px_-14px_rgb(9_26_45/0.6)] ring-1 ring-white/40',
                     )}
-                    <Sunlit
-                      className={cn(
-                        'size-full rounded-poster transition-[translate,box-shadow] duration-200 motion-safe:group-hover:-translate-y-1',
-                        front
-                          ? 'shadow-[0_26px_44px_-14px_rgb(9_26_45/0.65)] ring-2 ring-cream group-hover:shadow-[0_32px_52px_-16px_rgb(21_87_129/0.6)]'
-                          : 'shadow-[0_22px_36px_-14px_rgb(9_26_45/0.6)] ring-1 ring-white/40',
-                      )}
-                    >
-                      <Poster
-                        movie={movie}
-                        loading={near ? 'eager' : 'lazy'}
-                        className="size-full"
-                      />
-                    </Sunlit>
-                  </Link>
-                );
-              })}
-            </div>
+                  >
+                    <Poster
+                      movie={movie}
+                      loading={near ? 'eager' : 'lazy'}
+                      className="size-full"
+                    />
+                  </Sunlit>
+                </Link>
+              );
+            })}
           </div>
+          {count > 1 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(ARROW_CLASS, 'right-3 xl:right-5')}
+              onClick={() => step(1)}
+              aria-label="Phim nổi bật tiếp theo"
+            >
+              <ChevronRight aria-hidden="true" className="size-5!" />
+            </Button>
+          )}
         </div>
 
-        <div
-          className={cn(
-            PANEL_CLASS,
-            'mx-auto mt-3 flex max-w-[880px] flex-col gap-4 md:flex-row md:items-end md:justify-between',
-          )}
-        >
-          <div
-            aria-live={autoplay ? 'off' : 'polite'}
-            aria-atomic="true"
-            className="min-w-0"
-          >
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-              <span className="font-semibold text-foreground">
-                {nowShowing ? 'Đang chiếu' : 'Sắp chiếu'}
-              </span>
-              <AgeRatingBadge rating={active.ageRating} />
-              <span>{formatDuration(active.durationMinutes)}</span>
-            </p>
-            <p className="mt-1 line-clamp-1 font-display text-[28px] leading-tight text-foreground md:text-[32px]">
-              {active.title}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 md:justify-end">
-            <div className="flex flex-wrap gap-2">
-              {nowShowing && (
-                <Button asChild>
-                  <Link to={`${detailPath}#showtimes`}>
-                    Đặt vé<span className="sr-only"> phim {active.title}</span>
-                  </Link>
-                </Button>
-              )}
-              <Button asChild variant="secondary">
-                <Link to={detailPath}>
-                  Chi tiết
-                  <span className="sr-only"> phim {active.title}</span>
-                </Link>
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setTrailerMovie(active);
-                  setTrailerOpen(true);
-                }}
-                aria-label={`Xem trailer phim ${active.title}`}
-                className="px-3 sm:px-4"
-              >
-                <Play aria-hidden="true" />
-                <span className="hidden sm:inline">Trailer</span>
-              </Button>
-            </div>
-
-            {count > 1 && (
-              <div className="flex items-center">
-                <p
-                  aria-hidden="true"
-                  className="mr-1 text-sm text-muted-foreground tabular-nums"
-                >
-                  {activeIndex + 1} / {count}
-                </p>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => step(-1)}
-                  aria-label="Phim nổi bật trước"
-                >
-                  <ChevronLeft aria-hidden="true" className="size-5!" />
-                </Button>
-                {!reduced && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setPaused((value) => !value)}
-                    aria-pressed={paused}
-                    aria-label="Tạm dừng tự chuyển"
+        <div className="mt-5">
+          <FeaturedPanel
+            movie={active}
+            next={count > 1 ? movies[(activeIndex + 1) % count] : undefined}
+            live={!autoplay}
+            onTrailer={() => {
+              setTrailerMovie(active);
+              setTrailerOpen(true);
+            }}
+            controls={
+              count > 1 && (
+                <div className="flex items-center gap-3">
+                  <p
+                    aria-hidden="true"
+                    className="text-sm font-semibold text-white tabular-nums"
                   >
-                    {paused ? (
-                      <Play aria-hidden="true" className="size-5!" />
-                    ) : (
-                      <Pause aria-hidden="true" className="size-5!" />
-                    )}
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => step(1)}
-                  aria-label="Phim nổi bật tiếp theo"
-                >
-                  <ChevronRight aria-hidden="true" className="size-5!" />
-                </Button>
-              </div>
-            )}
-          </div>
+                    {activeIndex + 1} / {count}
+                  </p>
+                  {!reduced && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="block h-1 w-28 overflow-hidden rounded-full bg-white/30 lg:w-36"
+                      >
+                        <span
+                          key={activeIndex}
+                          className="orbit-progress block size-full rounded-full bg-gold"
+                          style={{
+                            animationDuration: `${AUTOPLAY_MS}ms`,
+                            animationPlayState: autoplay ? 'running' : 'paused',
+                          }}
+                          onAnimationEnd={() => step(1)}
+                        />
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="rounded-full border border-white/50 text-white hover:border-white hover:bg-white/15 hover:text-white"
+                        onClick={() => setPaused((value) => !value)}
+                        aria-pressed={paused}
+                        aria-label="Tạm dừng tự chuyển"
+                      >
+                        {paused ? (
+                          <Play aria-hidden="true" />
+                        ) : (
+                          <Pause aria-hidden="true" />
+                        )}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )
+            }
+          />
         </div>
       </section>
 

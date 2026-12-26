@@ -73,7 +73,7 @@ async function list(
   };
 }
 
-async function featured(): Promise<MovieListItem[]> {
+async function featured(): Promise<MovieDetail[]> {
   const { data } = movieItemsResponseSchema.parse(
     await apiGet('/movies/featured'),
   );

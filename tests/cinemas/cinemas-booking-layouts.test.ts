@@ -319,7 +319,7 @@ describe.skipIf(!databaseUrl)(
         expect(data).toMatchObject({
           showtimeId: seededShowtime,
           movieId,
-          movieTitle: 'Mùa Hoa Đá',
+          movieTitle: 'Hexed: Thế Giới Phép Thuật',
           cinemaId: demoCinemaId,
           formatLabel: '2D',
           rows: ['A', 'B', 'C'],

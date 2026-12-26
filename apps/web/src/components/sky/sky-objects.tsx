@@ -38,22 +38,6 @@ const BALLOONS: (Placed & { color: string })[] = [
   },
 ];
 
-const PETALS: Placed[] = [
-  { top: '-6%', left: '18%', size: 10, delay: -2, duration: 22 },
-  { top: '-6%', left: '42%', size: 8, delay: -11, duration: 26 },
-  { top: '-6%', left: '67%', size: 11, delay: -6, duration: 20 },
-  { top: '-6%', left: '88%', size: 9, delay: -16, duration: 24 },
-  {
-    top: '-6%',
-    left: '30%',
-    size: 7,
-    delay: -19,
-    duration: 28,
-    wideOnly: true,
-  },
-  { top: '-6%', left: '78%', size: 8, delay: -8, duration: 30, wideOnly: true },
-];
-
 const STARS: Placed[] = [
   { top: '7%', left: '12%', size: 3, delay: 0, duration: 5 },
   { top: '14%', left: '27%', size: 2, delay: -2, duration: 6 },
@@ -163,28 +147,14 @@ export function SkyObjects({ mode }: { mode: SkyMode }) {
     );
   }
 
-  if (mode === 'dawn') {
-    return (
-      <>
-        {PETALS.map((petal) => (
-          <span
-            key={petal.left}
-            className={`sky-anim sky-petal absolute aspect-[4/3] motion-reduce:hidden ${visibility(petal)}`}
-            style={placement(petal)}
-          />
-        ))}
-      </>
-    );
-  }
-
   return (
     <>
-      <img
-        src="/images/sky/birds.webp"
-        alt=""
-        decoding="async"
-        className="sky-anim absolute bottom-[28%] left-[2%] w-[clamp(88px,10vw,152px)] opacity-70 motion-safe:animate-[sky-birds-glide_24s_ease-out_both]"
-      />
+      <span
+        className="sky-anim sky-float absolute w-[clamp(32px,4vw,42px)] opacity-80"
+        style={{ top: '37%', left: '3%', animationDuration: '9s' }}
+      >
+        <Balloon color="#f4b860" />
+      </span>
       {STARS.map((star) => (
         <span
           key={`${star.top}-${star.left}`}

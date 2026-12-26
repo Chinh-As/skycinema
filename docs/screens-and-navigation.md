@@ -24,7 +24,7 @@ Mục tiêu: thay các trang trống bằng giao diện mẫu có nội dung, đ
 | Đăng ký                                   | `/register`                                                  | Nút phụ, không cạnh tranh với hành động đặt vé                                               |
 | Avatar/tên sau đăng nhập                  | Mở menu: hồ sơ `/profile`, vé của tôi `/bookings`, đăng xuất | Đăng xuất là action; demo không tạo phiên thật                                               |
 | Quản trị/Vận hành                         | `/admin`                                                     | Trong sản phẩm thật chỉ hiện với admin/manager/staff; bản mẫu có menu xem trước riêng ghi rõ |
-| Footer “Phim”, “Lịch chiếu”, “Tra cứu vé” | Các route tương ứng ở trên                                   | Footer ngắn; không thêm hotline/địa chỉ giả như thông tin rạp thật                           |
+| Footer “Phim”, “Lịch chiếu”, “Tra cứu vé” | Các route tương ứng ở trên                                   | Kèm danh sách rạp, thông tin đồ án, 5 thành viên, nguồn TMDB; không thêm hotline/địa chỉ giả |
 | Nút trợ lý nổi góc phải                   | Mở panel chatbot, không chuyển trang                         | Panel có đóng, câu hỏi mẫu, trạng thái trả lời; câu trả lời demo được ghi rõ                 |
 
 Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở drawer, đóng khi chọn mục; Escape/overlay đóng và trả focus về nút mở. Không có hai lớp menu mở chồng nhau.
@@ -33,7 +33,8 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 
 ### 3.1. Trang chủ `/` — An, có khung
 
-- Hero có poster/hình phim, tiêu đề, mô tả ngắn, nhãn thể loại/thời lượng và nút **Đặt vé ngay** đến `/movies/demo-movie-01#showtimes` trong bản mẫu; bản thật dùng ID phim tương ứng.
+- Hero tràn viền với slogan “Mỗi bộ phim, một bầu trời”, nút **Đặt vé nhanh** cuộn tới form trong trang và nút **Xem lịch chiếu** đến `/showtimes`.
+- Vòng poster phim nổi bật, bên dưới là thanh thông tin của phim đang đứng giữa: thể loại, mô tả ngắn, suất gần nhất (bấm vào đến trang chọn ghế) hoặc ngày khởi chiếu, nút **Đặt vé** đến `/movies/:movieId#showtimes`.
 - Nút **Xem trailer** mở Dialog video; chưa có video thì hiển thị thông báo hoặc disable, không trỏ video rỗng. Video chỉ chạy sau thao tác người dùng và dừng khi đóng.
 - Thanh đặt nhanh: rạp → phim → suất; nút **Chọn ghế** đến `/showtimes/:showtimeId/seats` khi đã chọn đủ.
 - Hai tab **Đang chiếu / Sắp chiếu**, khoảng 6–8 card mẫu; card có poster, tuổi phân loại, tên, thời lượng, định dạng.

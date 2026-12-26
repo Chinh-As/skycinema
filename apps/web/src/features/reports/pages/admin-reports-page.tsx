@@ -257,22 +257,33 @@ export default function AdminReportsPage() {
           {data && data.series.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.series}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#d5e2f0" />
-                <XAxis dataKey="period" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis
+                  dataKey="period"
+                  tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
+                />
+                <YAxis
+                  tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
+                />
                 <Tooltip
+                  cursor={{ fill: 'var(--accent)', opacity: 0.5 }}
+                  contentStyle={{
+                    background: 'var(--card)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--foreground)',
+                  }}
                   formatter={(value) => formatPrice(Number(value ?? 0))}
                 />
                 <Bar
                   dataKey="revenueVnd"
                   name="Doanh thu"
-                  fill="#2056ae"
+                  fill="var(--chart-1)"
                   radius={[4, 4, 0, 0]}
                 />
                 <Bar
                   dataKey="comboRevenueVnd"
                   name="Combo"
-                  fill="#e4c271"
+                  fill="var(--chart-2)"
                   radius={[4, 4, 0, 0]}
                 />
               </BarChart>

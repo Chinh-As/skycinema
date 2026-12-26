@@ -29,7 +29,7 @@ Tuần 2: thay nguồn preview bằng Core BFF sau khi có hợp đồng endpoin
 
 ## Đồng bộ nền Sky của An — PR #5, c7f74ab
 
-- Đã đọc design.md, dùng SkyBand, page-container, Fraunces, token nền Sky, Badge/Button/Dialog/EmptyState và lib/format.ts của An. CSS riêng chỉ bố trí tính năng, không khai báo màu hex hay font riêng, không thêm animation riêng.
+- Đã đọc design.md, dùng SkyBand, page-container, font tiêu đề, token nền Sky, Badge/Button/Dialog/EmptyState và lib/format.ts của An. CSS riêng chỉ bố trí tính năng, không khai báo màu hex hay font riêng, không thêm animation riêng.
 - Bản local đã áp dụng frontend của An, giữ nguyên backend và phần Payment; chưa merge PR hoặc push. Hai placeholder payment được thay bằng route thật; các route của thành viên khác giữ theo bản An.
 - CustomerLayout của An remount khi đổi pathname. Kết quả demo được ghi trước điều hướng; nếu storage bị chặn thì chuyển snapshot mẫu đã kiểm tra schema qua navigation state. Đây chỉ là dữ liệu preview, không phải chứng cứ thanh toán thật.
-- E2E kiểm tra cả day/dawn/dusk, 360/768/1280px và chuyển trang khi storage không ghi được.
+- E2E kiểm tra cả day/night, 360/768/1280px và chuyển trang khi storage không ghi được.

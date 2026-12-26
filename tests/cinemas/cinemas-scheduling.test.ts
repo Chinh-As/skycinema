@@ -292,7 +292,7 @@ describe.skipIf(!databaseUrl)('Cinemas scheduling with PostgreSQL', () => {
         .send({ ...input, startsAtIso: '2040-01-04T12:00:00Z' })
         .expect(201);
       const url = path + '/' + data.id;
-      expect(data.endsAtIso).toBe('2040-01-04T13:38:00.000Z');
+      expect(data.endsAtIso).toBe('2040-01-04T13:43:00.000Z');
       await api('post', path)
         .send({ ...input, startsAtIso: '2040-01-04T15:00:00Z' })
         .expect(201);
@@ -312,10 +312,10 @@ describe.skipIf(!databaseUrl)('Cinemas scheduling with PostgreSQL', () => {
       const updated = await api('patch', url)
         .send({ startsAtIso: '2040-02-10T23:30:00+07:00' })
         .expect(200);
-      const endsAtIso = '2040-02-10T18:08:00.000Z'; // 01:08 on February 11 in Vietnam
+      const endsAtIso = '2040-02-10T18:13:00.000Z'; // 01:13 on February 11 in Vietnam
       expect(updated.body.data.endsAtIso).toBe(endsAtIso);
       await api('post', path)
-        .send({ ...input, startsAtIso: '2040-02-11T01:07:00+07:00' })
+        .send({ ...input, startsAtIso: '2040-02-11T01:12:00+07:00' })
         .expect(409);
       await api('post', path)
         .send({ ...input, startsAtIso: endsAtIso })

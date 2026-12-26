@@ -2,18 +2,11 @@
   var mode = 'day';
   try {
     var saved = localStorage.getItem('skycinema.sky-mode');
-    if (saved === 'dawn' || saved === 'dusk') mode = saved;
+    if (saved === 'night' || saved === 'dusk') mode = 'night';
   } catch {
     mode = 'day';
   }
   document.documentElement.setAttribute('data-sky', mode);
-  try {
-    if (localStorage.getItem('skycinema.motion') === 'paused') {
-      document.documentElement.setAttribute('data-motion', 'paused');
-    }
-  } catch {
-    document.documentElement.removeAttribute('data-motion');
-  }
   if (location.pathname === '/') {
     var wide = window.matchMedia('(min-width: 768px)').matches;
     var base = '/images/hero/hero-' + mode;

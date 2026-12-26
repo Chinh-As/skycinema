@@ -2,7 +2,7 @@ import { Play, Plus, Ticket } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Logo } from '../components/brand/logo';
-import { SkyModeOptions } from '../components/sky/sky-mode-options';
+import { ThemeSwitch, ThemeSwitchRow } from '../components/sky/theme-switch';
 import { AGE_RATINGS, AgeRatingBadge } from '../components/ui/age-rating-badge';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -116,7 +116,7 @@ export default function UiKit() {
                 {reducedMotion ? 'Bật' : 'Tắt'}
               </strong>
             </p>
-            <SkyModeOptions orientation="horizontal" className="w-72" />
+            <ThemeSwitch />
           </div>
         </div>
       </header>
@@ -130,7 +130,7 @@ export default function UiKit() {
             Bộ thành phần SkyCinema
           </h1>
           <p className="max-w-2xl text-base leading-7 text-muted-foreground">
-            Trang kiểm tra token, 3 chế độ trời và component nền. Dùng phím Tab
+            Trang kiểm tra token, 2 chế độ trời và component nền. Dùng phím Tab
             để xem vòng focus, Escape để đóng Dialog và Drawer.
           </p>
         </div>
@@ -585,7 +585,7 @@ export default function UiKit() {
         }
       >
         {drawerSide === 'left' ? (
-          <SkyModeOptions legendHidden={false} />
+          <ThemeSwitchRow titleClassName="font-display text-2xl" />
         ) : (
           <div className="grid gap-4">
             <Field label="Tên phim" required>
