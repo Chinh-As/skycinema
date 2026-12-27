@@ -338,6 +338,13 @@ export default function BookingDetailPage() {
               chưa check-in và được hoàn tiền giả lập toàn bộ. Đơn chưa thanh
               toán khi hủy sẽ giải phóng ghế ngay.
             </p>
+            <p>
+              Nếu rạp không thể phục vụ do sự cố, quản lý rạp sẽ hủy suất, vô
+              hiệu vé và hoàn toàn bộ tiền vé cùng combo, kể cả sát giờ chiếu
+              hoặc vé đã check-in. Giới hạn 60 phút chỉ áp dụng khi khách tự
+              hủy. Bạn sẽ nhận email thông báo; thanh toán/hoàn tiền hiện là mô
+              phỏng.
+            </p>
             {!cancelCheck.allowed && cancelCheck.reason && (
               <p className="pt-1 font-semibold text-status-draft">
                 {cancelCheck.reason}

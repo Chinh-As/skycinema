@@ -145,13 +145,25 @@ export async function renderNotificationEmail(
 
     case 'booking_cancelled': {
       const p = input.payload;
+      if (p.isRefundUpdate) {
+        const subject = `[SkyCinema] Đã hoàn tiền đơn ${p.bookingCode}`;
+        const text = `Đã hoàn tiền ${formatVnd(p.refundAmountVnd)} cho đơn ${p.bookingCode}.\nThanh toán và hoàn tiền hiện là mô phỏng, không chuyển tiền thật.`;
+        return {
+          subject,
+          text,
+          html: wrapLayout(
+            'Đã hoàn tiền',
+            `<p>Đã hoàn tiền <strong>${escapeHtml(formatVnd(p.refundAmountVnd))}</strong> cho đơn ${escapeHtml(p.bookingCode)}.</p><p>Thanh toán và hoàn tiền hiện là mô phỏng, không chuyển tiền thật.</p>`,
+          ),
+        };
+      }
       const subject = `[SkyCinema] Đã hủy đơn ${p.bookingCode}`;
-      const text = `Đơn đặt chỗ ${p.bookingCode} đã được hủy.\nSố tiền hoàn dự kiến: ${formatVnd(p.refundAmountVnd)}\nTrạng thái hoàn tiền: ${p.refundStatus}`;
+      const text = `Đơn đặt chỗ ${p.bookingCode} đã được hủy.\nSố tiền hoàn dự kiến: ${formatVnd(p.refundAmountVnd)}\nTrạng thái hoàn tiền: ${p.refundStatus}${p.reason ? '\nLý do: ' + p.reason : ''}`;
       const html = wrapLayout(
         `Đã hủy đơn · ${p.bookingCode}`,
         `<p>Đơn đặt chỗ <strong>${escapeHtml(p.bookingCode)}</strong> của bạn đã được hủy thành công.</p>
          <p><strong>Số tiền hoàn dự kiến:</strong> ${escapeHtml(formatVnd(p.refundAmountVnd))}</p>
-         <p><strong>Trạng thái hoàn tiền:</strong> ${escapeHtml(p.refundStatus)}</p>`,
+         <p><strong>Trạng thái hoàn tiền:</strong> ${escapeHtml(p.refundStatus)}</p>${p.reason ? `<p><strong>Lý do:</strong> ${escapeHtml(p.reason)}</p>` : ''}`,
       );
       return { subject, text, html };
     }
