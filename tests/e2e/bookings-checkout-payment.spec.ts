@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { showtimeSeatsResponseSchema } from '@skycinema/contracts';
 import { signPaymentCallback } from '@skycinema/contracts/payment-signature';
+import { formatPrice } from '../../apps/web/src/lib/format';
 
 const CORE_API_BASE =
   process.env.CORE_API_URL ?? 'http://localhost:3001/api/v1';
@@ -108,3 +110,171 @@ test.describe('Bookings End-to-End Weekly Flow (Spec 005)', () => {
     await expect(page.getByText(/TKT-/)).toBeVisible();
   });
 });
+
+for (const viewport of [
+  { width: 1280, height: 900 },
+  { width: 360, height: 800 },
+]) {
+  test(`khách đổi ghế từ checkout ở chiều rộng ${viewport.width}px`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize(viewport);
+    const showtimePath = '/showtimes/demo-showtime-01';
+    const seatsUrl = `${CORE_API_BASE}${showtimePath}/seats`;
+    const holdsUrl = `${CORE_API_BASE}${showtimePath}/holds`;
+    const seat = (code: string) =>
+      page.getByRole('button', { name: new RegExp(`^Ghế ${code},`) });
+    const summary = page.getByRole('complementary', {
+      name: 'Tóm tắt đặt chỗ',
+    });
+    const confirm = page
+      .getByRole('button', { name: 'Xác nhận đổi ghế', exact: true })
+      .filter({ visible: true })
+      .last();
+    const goToCheckout = page
+      .getByRole('button', {
+        name: /^(Giữ ghế & Tiếp tục|Đã giữ ghế · Tiếp tục|Tiếp tục)$/,
+      })
+      .filter({ visible: true })
+      .last();
+    const getMap = async () =>
+      showtimeSeatsResponseSchema.parse(
+        await (await page.request.get(seatsUrl)).json(),
+      ).data;
+    let competingHoldId: string | undefined;
+
+    try {
+      await page.goto(`${showtimePath}/seats`);
+      const { seats } = await getMap();
+      const seatData = (code: string) =>
+        seats.find((item) => item.code === code)!;
+      const price = (code: string) => seatData(code).priceVnd;
+      const increase = page.getByRole('button', {
+        name: 'Tăng số lượng vé Người lớn',
+        exact: true,
+      });
+      await increase.click();
+      await increase.click();
+      await seat('C2').click();
+      await seat('C3').click();
+      await goToCheckout.click();
+      await expect(
+        page.getByRole('heading', { name: 'Combo và thông tin', exact: true }),
+      ).toBeVisible();
+      const checkoutUrl = page.url();
+      const initialHold = (await getMap()).activeHold;
+      expect(initialHold).toBeTruthy();
+
+      await page.goBack();
+      await expect(seat('C2')).toHaveAttribute('aria-pressed', 'true');
+      await expect(seat('C3')).toHaveAttribute('aria-pressed', 'true');
+      await expect(
+        summary.getByText(formatPrice(price('C2') + price('C3')), {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await goToCheckout.click();
+      await expect(page).toHaveURL(checkoutUrl);
+      expect((await getMap()).activeHold).toEqual(initialHold);
+      await page
+        .getByRole('link', { name: 'Quay lại chọn ghế' })
+        .first()
+        .click();
+
+      await seat('C2').click();
+      await expect(seat('C2')).toHaveAccessibleName(/Bạn đang giữ/);
+      await expect(seat('C2')).toHaveClass(/border-highlight/);
+      await expect(seat('C2')).toHaveAttribute('aria-pressed', 'false');
+      await expect(
+        summary.getByText(formatPrice(price('C3')), { exact: true }).last(),
+      ).toBeVisible();
+      await expect(confirm).toBeDisabled();
+      await seat('C2').click();
+      await expect(seat('C2')).toHaveAttribute('aria-pressed', 'true');
+      await seat('C2').click();
+      await summary.getByRole('button', { name: 'Bỏ chọn ghế C3' }).click();
+      await expect(seat('C3')).toHaveAccessibleName(/Bạn đang giữ/);
+      await expect(
+        summary.getByText(formatPrice(0), { exact: true }),
+      ).toBeVisible();
+      await expect(confirm).toBeDisabled();
+      await seat('D3').click();
+      await seat('D2').click();
+      await expect(summary.getByText('2 / 8 chỗ')).toBeVisible();
+      await expect(
+        summary.getByText(formatPrice(price('D2') + price('D3')), {
+          exact: true,
+        }),
+      ).toBeVisible();
+      if (viewport.width === 360) {
+        const mobileTotal = page
+          .getByText(formatPrice(price('D2') + price('D3')), { exact: true })
+          .last();
+        await expect(mobileTotal).toBeInViewport();
+        expect(
+          await mobileTotal.evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBeLessThanOrEqual(0);
+        await expect(confirm).toBeInViewport({ ratio: 1 });
+      }
+
+      await page.route(
+        `**${showtimePath}/holds`,
+        async (route) => {
+          const competingHold = await request.post(holdsUrl, {
+            data: { seatIds: [seatData('D2').id] },
+          });
+          expect(competingHold.ok()).toBeTruthy();
+          competingHoldId = (await competingHold.json()).data.holdId;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const rejection = page.waitForResponse((response) =>
+        response.url().endsWith(`${showtimePath}/holds`),
+      );
+      await confirm.click();
+      expect((await rejection).status()).toBe(409);
+      await expect(seat('D2')).toHaveAttribute('aria-pressed', 'false');
+      await expect(seat('C2')).toHaveAccessibleName(/Bạn đang giữ/);
+      await expect(seat('C3')).toHaveAccessibleName(/Bạn đang giữ/);
+      expect((await getMap()).activeHold).toEqual(initialHold);
+
+      expect(
+        (
+          await request.delete(`${CORE_API_BASE}/holds/${competingHoldId}`)
+        ).ok(),
+      ).toBeTruthy();
+      competingHoldId = undefined;
+      await page.getByRole('button', { name: 'Làm mới sơ đồ' }).click();
+      await seat('D2').click();
+      await confirm.click();
+      await expect(page).toHaveURL(/\/checkout\/[0-9a-f-]+$/i);
+      expect(page.url()).not.toBe(checkoutUrl);
+      await page.goBack();
+      await expect(seat('D2')).toHaveAttribute('aria-pressed', 'true');
+      await expect(seat('D3')).toHaveAttribute('aria-pressed', 'true');
+      await expect(seat('C2')).toHaveAccessibleName(/Trống/);
+      await expect(seat('C3')).toHaveAccessibleName(/Trống/);
+      expect((await getMap()).activeHold?.seatIds.sort()).toEqual(
+        [seatData('D2').id, seatData('D3').id].sort(),
+      );
+      await page
+        .getByRole('button', { name: /^(Giải phóng ghế đang giữ|Bỏ giữ)$/ })
+        .filter({ visible: true })
+        .last()
+        .click();
+      await expect(seat('D2')).toHaveAccessibleName(/Trống/);
+      await expect(seat('D3')).toHaveAccessibleName(/Trống/);
+    } finally {
+      if (competingHoldId) {
+        await request.delete(`${CORE_API_BASE}/holds/${competingHoldId}`);
+      }
+      const activeHold = (await getMap()).activeHold;
+      if (activeHold)
+        await page.request.delete(
+          `${CORE_API_BASE}/holds/${activeHold.holdId}`,
+        );
+    }
+  });
+}
