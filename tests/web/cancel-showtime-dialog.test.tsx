@@ -10,12 +10,16 @@ import {
 } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ScheduleItem } from '@skycinema/contracts';
-const mocks = vi.hoisted(() => ({ cancel: vi.fn(), toast: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  cancelPreview: vi.fn(),
+  cancel: vi.fn(),
+  toast: vi.fn(),
+}));
 vi.mock(
   '../../apps/web/src/features/cinemas/admin/cinema-admin-layout',
   () => ({
     useCinemaAdmin: () => ({
-      schedule: { cancel: mocks.cancel },
+      schedule: { cancelPreview: mocks.cancelPreview, cancel: mocks.cancel },
       queryKey: ['cinemas-admin'],
     }),
   }),
@@ -33,6 +37,11 @@ const item = {
 } as ScheduleItem;
 describe('Incident cancellation confirmation', () => {
   beforeEach(() => {
+    mocks.cancelPreview.mockResolvedValue({
+      bookingCount: 2,
+      checkedInTickets: 1,
+      refundAmountVnd: 150000,
+    });
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
       configurable: true,
       value: function (this: HTMLDialogElement) {
@@ -65,6 +74,10 @@ describe('Incident cancellation confirmation', () => {
     });
     const close = mount(),
       button = screen.getByRole('button', { name: 'Xác nhận hủy suất' });
+    expect(await screen.findByText(/1 vé đã soát/)).toBeVisible();
+    expect(screen.getByText(/2 đơn bị ảnh hưởng/)).toHaveTextContent(
+      /150\.000/,
+    );
     expect(button).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Lý do sự cố'), {
       target: { value: 'Máy chiếu không hoạt động' },
@@ -84,6 +97,7 @@ describe('Incident cancellation confirmation', () => {
   it('keeps the reason and dialog visible on a failed cancellation request', async () => {
     mocks.cancel.mockRejectedValue(new Error('Không có quyền tại rạp này'));
     const close = mount();
+    await screen.findByText(/1 vé đã soát/);
     fireEvent.change(screen.getByLabelText('Lý do sự cố'), {
       target: { value: 'Máy chiếu không hoạt động' },
     });

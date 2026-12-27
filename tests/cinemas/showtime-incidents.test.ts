@@ -184,6 +184,10 @@ describe.skipIf(!databaseUrl)(
         })
       ).accessToken;
       await request(env.app)
+        .get(path + '-preview')
+        .set('Authorization', `Bearer ${customer}`)
+        .expect(403);
+      await request(env.app)
         .post(path)
         .set('Authorization', `Bearer ${customer}`)
         .send({ reason })
@@ -202,6 +206,15 @@ describe.skipIf(!databaseUrl)(
     it('cancels a started showtime, including checked-in tickets and the entire combo amount', async () => {
       const id = await show('started'),
         paid = await booking(id, 'confirmed', true);
+      const preview = await request(env.app)
+        .get(`/api/v1/admin/showtimes/${id}/cancel-preview`)
+        .set('Authorization', `Bearer ${env.testToken}`)
+        .expect(200);
+      expect(preview.body.data).toEqual({
+        bookingCount: 1,
+        checkedInTickets: 1,
+        refundAmountVnd: 150000,
+      });
       const response = await request(env.app)
         .post(`/api/v1/admin/showtimes/${id}/cancel`)
         .set('Authorization', `Bearer ${env.testToken}`)
