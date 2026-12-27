@@ -8,7 +8,14 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import {
+  MemoryRouter,
+  Route,
+  RouterProvider,
+  Routes,
+  createMemoryRouter,
+  useLocation,
+} from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LookupBookingSummary } from '@skycinema/contracts';
 import type { BookingRecord } from '../../apps/web/src/features/bookings/bookings-logic';
@@ -62,7 +69,9 @@ vi.mock('../../apps/web/src/features/bookings/bookings-api', () => ({
 }));
 
 import BookingDetailPage from '../../apps/web/src/features/bookings/pages/booking-detail-page';
-import TicketLookupPage from '../../apps/web/src/features/bookings/pages/ticket-lookup-page';
+import TicketLookupPage, {
+  ticketLookupAction,
+} from '../../apps/web/src/features/bookings/pages/ticket-lookup-page';
 
 function bookingRecord(overrides: Partial<BookingRecord> = {}): BookingRecord {
   return {
@@ -161,13 +170,31 @@ function renderBookingDetail() {
 }
 
 function renderLookup() {
-  return render(
-    <MemoryRouter initialEntries={['/lookup']}>
-      <Routes>
-        <Route path="/lookup" element={<TicketLookupPage />} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/lookup',
+        Component: TicketLookupPage,
+        action: ticketLookupAction,
+      },
+      {
+        path: '/bookings/:bookingId',
+        element: <div>Booking detail route</div>,
+      },
+    ],
+    { initialEntries: ['/lookup'] },
   );
+  const view = render(<RouterProvider router={router} />);
+  return { ...view, router };
+}
+
+function fillLookup(code: string, email: string) {
+  fireEvent.change(screen.getByLabelText(/Mã đặt chỗ/), {
+    target: { value: code },
+  });
+  fireEvent.change(screen.getByLabelText(/Email đặt vé/), {
+    target: { value: email },
+  });
 }
 
 describe('BookingDetailPage', () => {
@@ -469,15 +496,83 @@ describe('TicketLookupPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tra cứu vé/ }));
 
     expect(
-      screen.getByText('Email đặt vé không đúng định dạng.'),
+      await screen.findByText('Email đặt vé không đúng định dạng.'),
     ).toBeInTheDocument();
     expect(bookingMocks.lookupGuestBooking).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Email đặt vé/)).toHaveFocus(),
+    );
+  });
+
+  it('focuses the first invalid field and keeps the typed values', async () => {
+    renderLookup();
+    fillLookup('ab', 'guest@example.com');
+    fireEvent.click(screen.getByRole('button', { name: /Tra cứu vé/ }));
+
+    expect(
+      await screen.findByText(
+        'Vui lòng nhập mã đặt chỗ (VD: SKC-20261220-8F2K).',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Mã đặt chỗ/)).toHaveFocus();
+    expect(screen.getByLabelText(/Email đặt vé/)).toHaveValue(
+      'guest@example.com',
+    );
+    expect(bookingMocks.lookupGuestBooking).not.toHaveBeenCalled();
+  });
+
+  it('shows a pending state and ignores repeated submits until the lookup settles', async () => {
+    let resolveLookup: (value: LookupBookingSummary) => void = () => undefined;
+    bookingMocks.lookupGuestBooking.mockReturnValue(
+      new Promise<LookupBookingSummary>((resolve) => {
+        resolveLookup = resolve;
+      }),
+    );
+
+    const { router } = renderLookup();
+    fillLookup(bookingCode, 'guest@example.com');
+    fireEvent.click(screen.getByRole('button', { name: /Tra cứu vé/ }));
+
+    expect(await screen.findByText('Đang tra cứu…')).toBeInTheDocument();
+    fireEvent.submit(
+      screen.getByRole('button', { name: /Đang tra cứu/ }).closest('form')!,
+    );
+    expect(bookingMocks.lookupGuestBooking).toHaveBeenCalledTimes(1);
+
+    resolveLookup(lookupSummary);
+    expect(
+      await screen.findByRole('heading', { name: 'Thông tin vé hợp lệ' }),
+    ).toBeInTheDocument();
+    expect(bookingMocks.lookupGuestBooking).toHaveBeenCalledTimes(1);
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
+  });
+
+  it('hides the previous result and shows an error when a later lookup fails', async () => {
+    bookingMocks.lookupGuestBooking
+      .mockResolvedValueOnce(lookupSummary)
+      .mockRejectedValueOnce(new Error('Không tìm thấy thông tin vé phù hợp.'));
+
+    renderLookup();
+    fillLookup(bookingCode, 'guest@example.com');
+    fireEvent.click(screen.getByRole('button', { name: /Tra cứu vé/ }));
+    expect(
+      await screen.findByRole('heading', { name: 'Thông tin vé hợp lệ' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Tra cứu vé/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Không tìm thấy thông tin vé phù hợp.',
+    );
+    expect(
+      screen.queryByRole('heading', { name: 'Thông tin vé hợp lệ' }),
+    ).toBeNull();
   });
 
   it('looks up a valid booking and renders the summary with a detail link', async () => {
     bookingMocks.lookupGuestBooking.mockResolvedValue(lookupSummary);
 
-    renderLookup();
+    const { router } = renderLookup();
 
     fireEvent.change(screen.getByLabelText(/Mã đặt chỗ/), {
       target: { value: `  ${bookingCode}  ` },
@@ -503,6 +598,10 @@ describe('TicketLookupPage', () => {
     expect(
       screen.getByRole('link', { name: /Xem chi tiết vé & mã QR/ }),
     ).toHaveAttribute('href', `/bookings/${bookingId}`);
+    expect(screen.getByText(/ng\*\*\*@example\.com/)).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/lookup');
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
   });
 
   it('shows an error alert on failure and clears the state on reset', async () => {
