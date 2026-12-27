@@ -659,6 +659,12 @@ describe.skipIf(!databaseUrl)('Cinemas scheduling with PostgreSQL', () => {
         .returning('id');
       const url = path + '/' + screening.id;
       await api('patch', url, other).send({ status: 'started' }).expect(404);
+      const overdue = async () =>
+        (
+          await api('get', path + '?status=overdue&pageSize=100').expect(200)
+        ).body.data.map((s: { id: string }) => s.id);
+      expect(await overdue()).toContain(screening.id);
+      await api('get', url + '/cancel-preview', other).expect(404);
       const late = await api('patch', url)
         .send({ status: 'started' })
         .expect(409);
@@ -669,6 +675,7 @@ describe.skipIf(!databaseUrl)('Cinemas scheduling with PostgreSQL', () => {
       const end = await api('patch', url)
         .send({ status: 'completed' })
         .expect(200);
+      expect(await overdue()).not.toContain(screening.id);
       expect(end.body.data).toMatchObject({
         status: 'completed',
         capacityAtSale: 2,

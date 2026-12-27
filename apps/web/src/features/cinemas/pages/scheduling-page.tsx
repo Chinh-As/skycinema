@@ -247,6 +247,7 @@ function Management({
                 onChange={(e) => updateFilters({ status: e.target.value })}
               >
                 <option value="">Tất cả</option>
+                <option value="overdue">Quá giờ cần đối soát</option>
                 {Object.entries(statuses).map(([key, label]) => (
                   <option key={key} value={key}>
                     {label}

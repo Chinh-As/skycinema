@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { SeatEventBus } from '../../services/core/src/modules/bookings/seat-stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   cinemaRoomSeatsResponseSchema,
@@ -317,7 +318,14 @@ describe.skipIf(!databaseUrl)(
       it('resizes future sales and protects held and booked seats', async () => {
         const trx = await database.transaction();
         try {
-          const guest = request.agent(createApp({ database: trx }));
+          const seatEventBus = new SeatEventBus();
+          const onLayout = vi.fn();
+          seatEventBus.subscribe(seededShowtime, (e) => {
+            if (!e.changedSeats.length) onLayout(e.showtimeId);
+          });
+          const guest = request.agent(
+            createApp({ database: trx, seatEventBus }),
+          );
           const url = root + demoRoomPath + '/seats';
           const auth = 'Bearer ' + env.testToken;
           const {
@@ -361,7 +369,9 @@ describe.skipIf(!databaseUrl)(
             })
             .expect(201);
           await save(true).expect(409);
+          expect(onLayout).not.toHaveBeenCalled();
           const changed = await save(false).expect(200);
+          expect(onLayout).toHaveBeenCalledExactlyOnceWith(seededShowtime);
           expect(changed.body.data.capacity).toBe(layout.capacity + 1);
           expect(
             await trx('cinema_report_showtimes')
@@ -394,6 +404,9 @@ describe.skipIf(!databaseUrl)(
             changed.body.data.version,
             false,
           ).expect(200);
+          expect(onLayout).toHaveBeenCalledTimes(2);
+          await applyMaintenance(closed.body.data.version, false).expect(200);
+          expect(onLayout).toHaveBeenCalledTimes(2);
           expect(closed.body.data.sellableCapacity).toBe(
             layout.sellableCapacity,
           );

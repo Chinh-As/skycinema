@@ -111,6 +111,42 @@ test.describe('Bookings End-to-End Weekly Flow (Spec 005)', () => {
   });
 });
 
+test('guest can retry a failed payment request without recreating the booking', async ({
+  page,
+}) => {
+  let bookings = 0;
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      request.url().endsWith('/api/v1/bookings')
+    )
+      bookings++;
+  });
+  await page.route(
+    '**/api/v1/bookings/*/payments',
+    (route) =>
+      route.fulfill({ status: 503, json: { code: 'PAYMENT_UNAVAILABLE' } }),
+    { times: 1 },
+  );
+  await page.goto('/showtimes/demo-showtime-01/seats');
+  await page
+    .getByRole('button', { name: 'Tăng số lượng vé Người lớn', exact: true })
+    .click();
+  await page.getByRole('button', { name: /Ghế A7,/ }).click();
+  await page.getByRole('button', { name: /Giữ ghế/i }).click();
+  await page.getByLabel(/Họ và tên/i).fill('Khách kiểm thử');
+  await page.getByLabel(/Email/i).fill('retry@example.com');
+  await page.getByLabel(/Số điện thoại/i).fill('0901234567');
+  const submit = page.getByRole('button', { name: /Thanh toán/i });
+  await submit.click();
+  const order = page.getByRole('link', { name: /Xem đơn SKC-/ });
+  await expect(order).toBeVisible();
+  const code = (await order.innerText()).split(' ').at(-1)!;
+  await submit.click();
+  await expect(page).toHaveURL(new RegExp('/payments\\?bookingRef=' + code));
+  expect(bookings).toBe(1);
+});
+
 for (const viewport of [
   { width: 1280, height: 900 },
   { width: 360, height: 800 },
@@ -124,7 +160,7 @@ for (const viewport of [
     const seatsUrl = `${CORE_API_BASE}${showtimePath}/seats`;
     const holdsUrl = `${CORE_API_BASE}${showtimePath}/holds`;
     const seat = (code: string) =>
-      page.getByRole('button', { name: new RegExp(`^Ghế ${code},`) });
+      page.getByRole('button', { name: new RegExp(`^Ghế ${code}(?: VIP)?,`) });
     const summary = page.getByRole('complementary', {
       name: 'Tóm tắt đặt chỗ',
     });

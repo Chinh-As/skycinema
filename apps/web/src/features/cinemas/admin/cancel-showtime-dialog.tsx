@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ScheduleItem } from '@skycinema/contracts';
 import { cancelShowtimeRequestSchema } from '@skycinema/contracts';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast-context';
-import { formatDate, formatTime } from '@/lib/format';
+import { formatDate, formatTime, formatPrice } from '@/lib/format';
 import { useCinemaAdmin } from './cinema-admin-layout';
 
 export function CancelShowtimeDialog({
@@ -20,6 +20,13 @@ export function CancelShowtimeDialog({
     { toast } = useToast();
   const [reason, setReason] = useState(''),
     [confirmed, setConfirmed] = useState(false);
+  const preview = useQuery({
+    queryKey: [...queryKey, 'cancel-preview', item.id],
+    queryFn: () => schedule.cancelPreview(item.id),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
   const valid = cancelShowtimeRequestSchema.safeParse({ reason });
   const mutation = useMutation({
     mutationFn: () => schedule.cancel(item.id, reason.trim()),
@@ -46,7 +53,13 @@ export function CancelShowtimeDialog({
   });
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (valid.success && confirmed && !mutation.isPending) mutation.mutate();
+    if (
+      !preview.isFetching &&
+      valid.success &&
+      confirmed &&
+      !mutation.isPending
+    )
+      mutation.mutate();
   }
   return (
     <Dialog
@@ -63,6 +76,34 @@ export function CancelShowtimeDialog({
           <br />
           {formatDate(item.startsAtIso)} · {formatTime(item.startsAtIso)}
         </p>
+        {preview.isPending ? (
+          <p role="status">Đang tính số đơn và số tiền hoàn…</p>
+        ) : preview.isError ? (
+          <p role="alert">
+            Chưa lấy được số liệu. Hãy kiểm tra đơn và vé trước khi hủy.{' '}
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void preview.refetch()}
+            >
+              Thử lại
+            </Button>
+          </p>
+        ) : (
+          <div className="space-y-1 rounded-control border border-destructive/40 p-3">
+            <p>
+              {preview.data.bookingCount} đơn bị ảnh hưởng · Dự kiến hoàn{' '}
+              {formatPrice(preview.data.refundAmountVnd)}
+            </p>
+            <strong className="text-destructive">
+              {preview.data.checkedInTickets} vé đã soát sẽ bị vô hiệu
+            </strong>
+            <p>
+              Số liệu có thể thay đổi đến lúc xác nhận. Nếu suất đã chiếu xong,
+              hãy đóng cửa sổ này và xác nhận đã chiếu.
+            </p>
+          </div>
+        )}
         <p>
           Thao tác sẽ dừng bán và check-in, hủy các đơn, vô hiệu cả vé đã
           check-in. Đơn đã thanh toán được hoàn toàn bộ tiền vé và combo, kể cả
@@ -93,7 +134,7 @@ export function CancelShowtimeDialog({
         </label>
         <p className="text-muted-foreground">
           Email thông báo được xếp hàng gửi. Nếu Payment tạm lỗi, hệ thống sẽ
-          thử lại hoàn tiền; theo dõi tại Quản lý đặt chỗ.
+          thử lại hoàn tiền. Theo dõi tại Quản lý đặt chỗ.
         </p>
         {mutation.error && (
           <p role="alert" className="text-destructive">
@@ -113,7 +154,7 @@ export function CancelShowtimeDialog({
             type="submit"
             variant="danger"
             loading={mutation.isPending}
-            disabled={!valid.success || !confirmed}
+            disabled={preview.isFetching || !valid.success || !confirmed}
           >
             Xác nhận hủy suất
           </Button>

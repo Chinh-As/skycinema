@@ -178,7 +178,7 @@ export function createAppWithLifecycle({
     '/api/v1/admin/reports',
     createReportsRouter(createKnexReportsRepository(database), database),
   );
-  app.use('/api/v1/cinemas', createCinemasRouter(database));
+  app.use('/api/v1/cinemas', createCinemasRouter(database, seatEventBus));
   app.use('/api/v1/showtimes', createShowtimeLayoutRouter(database));
   app.use('/api/v1', createMoviesRouter(database));
   app.use('/api/v1/admin', createAdminMoviesRouter(database, resolvedAuthRepo));

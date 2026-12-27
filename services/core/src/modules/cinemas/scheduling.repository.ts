@@ -125,7 +125,13 @@ export async function listScreenings(
   if (cinemaId) q.where('c.id', cinemaId);
   if (movieId) q.where('m.id', movieId);
   if (format) q.where('s.format', format);
-  if (status) q.where('s.status', status);
+  if (status === 'overdue')
+    q.whereIn('s.status', ['draft', 'on_sale', 'started']).where(
+      's.ends_at',
+      '<=',
+      db.fn.now(),
+    );
+  else if (status) q.where('s.status', status);
   if (date) {
     const start = new Date(date + 'T00:00:00+07:00');
     q.where('s.starts_at', '>=', start).where(
@@ -152,6 +158,31 @@ export async function listScreenings(
     );
   const page = await paginate(q.orderBy(['s.starts_at', 's.id']), filters);
   return { ...page, data: page.data.map(dto) };
+}
+export async function previewCancellation(
+  db: Knex,
+  id: string,
+  cinemas?: string[],
+) {
+  const q = db('showtimes as s')
+    .join('rooms as r', 's.room_id', 'r.id')
+    .where('s.id', id);
+  if (cinemas) q.whereIn('r.cinema_id', cinemas);
+  // Keep ticket counts separate so multiple tickets never multiply the order total.
+  const row = found(
+    await q
+      .select(
+        db.raw(`(select count(*) from bookings b where b.showtime_id=s.id::text and b.status in ('confirmed','pending_payment')) as orders,
+    (select count(*) from tickets t join bookings b on b.id=t.booking_id where b.showtime_id=s.id::text and b.status='confirmed' and t.status='used') as used,
+    (select coalesce(sum(b.total_vnd),0) from bookings b where b.showtime_id=s.id::text and b.status='confirmed') as amount`),
+      )
+      .first<{ orders: string; used: string; amount: string }>(),
+  );
+  return {
+    bookingCount: Number(row.orders),
+    checkedInTickets: Number(row.used),
+    refundAmountVnd: Number(row.amount),
+  };
 }
 async function read(db: Knex, id: string) {
   return dto(found(await screenings(db).where('s.id', id).first()));

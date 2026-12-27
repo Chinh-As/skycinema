@@ -4,6 +4,7 @@ import type { Knex } from 'knex';
 import { ZodError } from 'zod';
 import {
   adminScheduleQuerySchema,
+  cancellationPreviewSchema,
   cancelShowtimeRequestSchema,
   cancelShowtimeResponseSchema,
   MAX_CINEMA_UNIT_PRICE,
@@ -24,6 +25,7 @@ import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
 import {
   paginate,
   listScreenings,
+  previewCancellation,
   createScreening,
   editScreening,
   savePrices,
@@ -131,6 +133,18 @@ export function createSchedulingRouter(db: Knex, seatEventBus?: SeatEventBus) {
       ),
     });
   });
+  router.get(
+    '/admin/showtimes/:id/cancel-preview',
+    ...operator,
+    async (req, res) => {
+      const { id } = scheduleIdSchema.parse(req.params);
+      res.json(
+        cancellationPreviewSchema.parse({
+          data: await previewCancellation(db, id, scope(req)),
+        }),
+      );
+    },
+  );
   router.post('/admin/showtimes/:id/cancel', ...operator, async (req, res) => {
     const { id } = scheduleIdSchema.parse(req.params);
     const { reason } = cancelShowtimeRequestSchema.parse(req.body);

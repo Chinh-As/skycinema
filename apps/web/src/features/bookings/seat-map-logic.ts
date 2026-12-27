@@ -89,6 +89,7 @@ export interface TicketTypeOption {
   isStudent: boolean;
   unitSize: 1 | 2;
   priceVnd: number;
+  hasPriceRange?: boolean;
 }
 
 export type TicketQuantities = Record<TicketCategory, number>;
@@ -150,15 +151,14 @@ export function seatUnitPriceVnd(seat: SeatItem, isStudent: boolean): number {
 export function buildTicketTypeOptions(
   seats: readonly SeatItem[],
 ): TicketTypeOption[] {
-  const single =
-    seats.find((seat) => seat.seatCount === 1 && seat.type === 'standard') ??
-    seats.find((seat) => seat.seatCount === 1);
-  const couple = seats.find((seat) => seat.seatCount === 2);
   const options: TicketTypeOption[] = [];
   for (const id of TICKET_CATEGORY_ORDER) {
     const meta = TICKET_CATEGORY_META[id];
-    const sample = meta.seatGroup === 'couple' ? couple : single;
-    if (!sample) continue;
+    const prices = seats
+      .filter((seat) => getSeatGroupKind(seat) === meta.seatGroup)
+      .map((seat) => seatUnitPriceVnd(seat, meta.isStudent));
+    if (!prices.length) continue;
+    const minimum = Math.min(...prices);
     options.push({
       id,
       label: ticketLabels[id],
@@ -166,7 +166,8 @@ export function buildTicketTypeOptions(
       seatGroup: meta.seatGroup,
       isStudent: meta.isStudent,
       unitSize: meta.seatGroup === 'couple' ? 2 : 1,
-      priceVnd: seatUnitPriceVnd(sample, meta.isStudent),
+      priceVnd: minimum,
+      hasPriceRange: prices.some((price) => price !== minimum),
     });
   }
   return options;

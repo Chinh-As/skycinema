@@ -18,6 +18,7 @@ import {
   fetchBookingById,
   retryBookingRefund,
 } from '../bookings-api';
+import { usePaymentDeadline } from '../use-payment-deadline';
 import { canCancelBooking } from '../bookings-logic';
 import { ticketCategoryLabel } from '../seat-map-logic';
 import { BoardingPassTicket } from '../components/boarding-pass-ticket';
@@ -85,6 +86,11 @@ export default function BookingDetailPage() {
     retry: false,
   });
 
+  const paymentWindow = usePaymentDeadline(
+    bookingQuery.data,
+    bookingQuery.dataUpdatedAt,
+    bookingQuery.refetch,
+  );
   if (bookingQuery.isPending) {
     return (
       <>
@@ -152,24 +158,18 @@ export default function BookingDetailPage() {
   const booking = bookingQuery.data;
   // eslint-disable-next-line react-hooks/purity
   const nowMs = Date.now();
-  const parsedServerNowMs = booking.serverNowIso
-    ? Date.parse(booking.serverNowIso)
-    : Number.NaN;
-  const referenceNowMs = Number.isNaN(parsedServerNowMs)
-    ? nowMs
-    : parsedServerNowMs;
+  const referenceNowMs = nowMs + paymentWindow.offset;
   const cancelCheck = canCancelBooking(booking, referenceNowMs);
-  const holdExpiresMs = booking.holdExpiresAtIso
-    ? Date.parse(booking.holdExpiresAtIso)
-    : Number.NaN;
   const canRetryPayment =
-    booking.status === 'pending_payment' &&
-    booking.visibility === 'full' &&
-    !Number.isNaN(holdExpiresMs) &&
-    holdExpiresMs > referenceNowMs;
+    booking.visibility === 'full' && paymentWindow.isOpen();
 
   const handleContinuePayment = async () => {
-    if (!canRetryPayment || paymentStartingRef.current) return;
+    if (
+      !canRetryPayment ||
+      !paymentWindow.isOpen() ||
+      paymentStartingRef.current
+    )
+      return;
     paymentStartingRef.current = true;
     setIsPaying(true);
     try {
@@ -396,6 +396,13 @@ export default function BookingDetailPage() {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-3">
+            {booking.status === 'pending_payment' &&
+              booking.visibility === 'full' &&
+              !canRetryPayment && (
+                <p role="status">
+                  Đã hết thời gian thanh toán. Vui lòng kiểm tra trạng thái đơn.
+                </p>
+              )}
             {canRetryPayment && (
               <Button
                 type="button"

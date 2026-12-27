@@ -1,5 +1,6 @@
 import {
   adminScheduleQuerySchema,
+  cancellationPreviewSchema,
   cancelShowtimeRequestSchema,
   cancelShowtimeResponseSchema,
   adminScheduleListSchema,
@@ -46,6 +47,22 @@ function json(description: string, schema: z.ZodType) {
 }
 
 export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
+  registry.registerPath({
+    method: 'get',
+    path: '/api/v1/admin/showtimes/{id}/cancel-preview',
+    tags: ['Cinemas'],
+    summary:
+      'Xem số đơn, số vé đã soát và tổng tiền dự kiến hoàn trước khi hủy suất',
+    security: [{ bearerAuth: [] }],
+    request: { params: scheduleIdSchema },
+    responses: {
+      200: json('Ước tính tại thời điểm xem', cancellationPreviewSchema),
+      400: json('Mã suất không hợp lệ', errorSchema),
+      401: json('Chưa đăng nhập', errorSchema),
+      403: json('Không đủ quyền', errorSchema),
+      404: json('Không tìm thấy suất trong phạm vi rạp', errorSchema),
+    },
+  });
   registry.registerPath({
     method: 'post',
     path: '/api/v1/admin/showtimes/{id}/cancel',

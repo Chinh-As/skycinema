@@ -72,7 +72,7 @@ describe('SeatMap component (T059)', () => {
     },
   );
 
-  it('shows only single and couple seat types without prices and renders standard/vip identically', () => {
+  it('shows per-seat prices, VIP labels and student fares before selection', () => {
     const props = {
       rows: ['A'],
       selectedIds: [],
@@ -93,17 +93,35 @@ describe('SeatMap component (T059)', () => {
     );
     expect(screen.getByText('Ghế đơn')).toBeVisible();
     expect(screen.getByText('Ghế đôi (2 chỗ)')).toBeVisible();
-    expect(screen.queryByText(/Thường|VIP|\d\.\d{3}/)).toBeNull();
+    expect(screen.getByText(/Thường · 80\.000/)).toBeVisible();
+    expect(screen.getByText(/Đôi .*190\.000/)).toBeVisible();
     const standardSeat = screen.getByRole('button', { name: /A1, Ghế đơn/ });
     expect(standardSeat.className).not.toContain('border-t-highlight');
     rerender(
       <SeatMap
         {...props}
-        seats={[{ ...regular, type: 'vip', priceVnd: 115_000 }]}
+        seats={[
+          {
+            ...regular,
+            type: 'vip',
+            priceVnd: 115_000,
+            studentPriceVnd: 70_000,
+          },
+        ]}
       />,
     );
-    const vipSeat = screen.getByRole('button', { name: /A1, Ghế đơn/ });
-    expect(vipSeat.className).toBe(standardSeat.className);
+    const vipSeat = screen.getByRole('button', { name: /A1 VIP, Ghế đơn/ });
+    expect(vipSeat).toHaveTextContent('A1 VIP');
+    expect(vipSeat).toHaveAccessibleName(/VIP.*115\.000.*HSSV-U22 70\.000/);
+    const options = buildTicketTypeOptions([
+      { ...regular, type: 'vip', priceVnd: 115_000, studentPriceVnd: 80_000 },
+      regular,
+    ]);
+    expect(options[0]).toMatchObject({ priceVnd: 80_000, hasPriceRange: true });
+    expect(options[1]).toMatchObject({
+      priceVnd: 80_000,
+      hasPriceRange: false,
+    });
     expect(screen.queryByText('Ghế đôi (2 chỗ)')).toBeNull();
   });
 

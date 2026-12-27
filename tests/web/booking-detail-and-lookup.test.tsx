@@ -395,6 +395,29 @@ describe('BookingDetailPage', () => {
     });
   });
 
+  it('stops both retry actions when the server hold elapses on the open page', async () => {
+    bookingMocks.fetchBookingById.mockResolvedValue(
+      bookingRecord({
+        status: 'pending_payment',
+        visibility: 'full',
+        serverNowIso: '2031-01-01T00:00:00.000Z',
+        holdExpiresAtIso: '2031-01-01T00:00:00.500Z',
+      }),
+    );
+    renderBookingDetail();
+    await screen.findByRole('button', { name: 'Thanh toán ngay' });
+    await screen.findByText(
+      /Đã hết thời gian thanh toán/,
+      {},
+      { timeout: 2000 },
+    );
+    expect(
+      screen.queryAllByRole('button', {
+        name: /Thanh toán ngay|Tiếp tục thanh toán/,
+      }),
+    ).toHaveLength(0);
+    expect(bookingMocks.createBookingPayment).not.toHaveBeenCalled();
+  });
   it.each(['Thanh toán ngay', 'Tiếp tục thanh toán'])(
     '%s creates a new payment attempt instead of opening the failed transaction',
     async (buttonName) => {

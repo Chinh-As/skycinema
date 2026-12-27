@@ -106,6 +106,13 @@ http://localhost:3001/api/v1/showtimes/00000000-0000-4000-8000-000000000704/seat
 
 Core lấy sơ đồ trực tiếp qua repository khi nhận UUID. Nếu cấu hình `CINEMAS_API_BASE_URL`, Core gọi API theo URL đó. Dùng nguyên UUID tìm được trong phản hồi khi gọi API giữ ghế. Ghế đôi có một UUID, `seatCount: 2` và giá cho cả cặp. Seed `006` cấp ngày tương lai trong lần tạo suất mẫu đầu tiên và giữ nguyên dữ liệu khi chạy lại.
 
+## Đối soát lịch và giá
+
+- Chọn **Quá giờ cần đối soát** trong bộ lọc trạng thái hoặc gọi `GET /api/v1/admin/showtimes?status=overdue`. Kiểm tra đơn và vé trước khi xác nhận đã chiếu. Bộ lọc hỗ trợ phân trang, chọn rạp và ngày.
+- Khi rạp không thể phục vụ, mở **Hủy do sự cố**. `GET /api/v1/admin/showtimes/{id}/cancel-preview` trả `bookingCount`, `checkedInTickets` và `refundAmountVnd` trong `data`. Admin và Manager có quyền trên rạp được xem. Nếu số liệu không tải được, kiểm tra lại đơn trước khi quyết định. Chỉ sau khi xác nhận, ứng dụng mới gửi `POST /api/v1/admin/showtimes/{id}/cancel` với `reason`. Xem [sơ đồ CSDL và vòng đời hoàn tiền](../../../../../docs/database/cinemas.md#sự-cố-rạp-và-hoàn-tiền).
+- Khi thay đổi sơ đồ đang bán, khách nhận sự kiện `seat_delta` rỗng và tải lại sơ đồ sau khi giao dịch lưu thành công. Trang khách cũng đồng bộ định kỳ để khôi phục khi mất thông báo.
+- Suất dùng bảng giá cũ vẫn giữ mức thường, VIP và đôi. Với bảng bốn mức, cả hai hạng đơn dùng giá theo nhóm khách. Giá đôi là giá cả cặp. Giá HSSV-U22 nằm trong `studentPriceVnd` khi đã cấu hình.
+
 ## Suất chiếu, bảng giá và combo
 
 Các đường dẫn sau dùng tiền tố `/api/v1`. Danh sách có `page`, `pageSize` (tối đa 100), trả `data` và `pagination`. Xem [schema chung](../../../../../packages/contracts/src/scheduling.ts) và [hướng dẫn giao diện](../../../../../apps/web/src/features/cinemas/README.md).
@@ -116,7 +123,7 @@ Các đường dẫn sau dùng tiền tố `/api/v1`. Danh sách có `page`, `pa
 | GET         | /admin/showtimes             | Lọc như lịch công khai, thêm status, gồm cả bản nháp và suất cũ |
 | POST        | /admin/showtimes             | Tạo bản nháp từ movieId, roomId, format và startsAtIso          |
 | PATCH       | /admin/showtimes/{id}        | Sửa một hoặc nhiều trường của bản nháp, hoặc chỉ gửi status     |
-| PUT         | /admin/showtimes/{id}/prices | Admin đặt đủ ba giá VND cho bản nháp                            |
+| PUT         | /admin/showtimes/{id}/prices | Admin đặt giá vé VND cho bản nháp                               |
 | GET         | /showtimes                   | Lịch công khai cho An                                           |
 | GET         | /combos?cinemaId=UUID        | Combo đang bán của rạp hoạt động cho Thái                       |
 | GET, POST   | /admin/combos                | Liệt kê theo cinemaId hoặc tạo combo                            |
@@ -139,7 +146,7 @@ Tạo suất với thời gian còn trống. Ví dụ sau dùng phim và phòng 
 2. GET `/api/v1/showtimes?date=2030-03-15&format=2D&fromTime=19:00&toTime=21:00`. Có thể thêm movieId và cinemaId. Lọc theo giờ Việt Nam, gồm mốc đầu và loại mốc cuối. Dùng id của suất để chuyển sang `/showtimes/{id}/seats`. Tắt nút đặt nếu onlineBookingClosed bằng true.
 3. GET `/api/v1/combos?cinemaId=00000000-0000-4000-8000-000000000401`. Ví dụ tạo combo bằng POST quản trị với `{"cinemaId":"00000000-0000-4000-8000-000000000401","code":"FAMILY","name":"Combo gia đình","priceVnd":150000}`. Để ngừng bán, PATCH `{"isActive":false}`. Khi tạo đơn, phía đặt chỗ cần kiểm tra lại combo còn bán đúng rạp và chụp giá từ server.
 
-Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ bản nháp được phép hủy. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế khả dụng và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá.
+Giờ kết thúc bằng giờ bắt đầu cộng thời lượng phim. Khoảng chiếu liền nhau hợp lệ. PostgreSQL từ chối trùng phòng kể cả khi nhiều yêu cầu đến cùng lúc (409). Chỉ hủy nháp bằng PATCH. Nếu rạp gặp sự cố, xem quy trình dưới đây. Mở bán cần phim, phòng và rạp hoạt động, phòng có ghế khả dụng và đủ giá, còn hơn 15 phút trước suất. Mở bán chốt lịch, sức chứa và giá.
 
 - Khi tạo, sửa hoặc mở bán, Core đối chiếu ngày bắt đầu suất theo giờ Việt Nam với `releaseDate` từ danh sách phim. Có thể bán vé trước ngày khởi chiếu cho suất diễn ra từ ngày khởi chiếu. Suất sớm hơn bị từ chối với 400 `BEFORE_RELEASE`.
 - `GET /api/v1/admin/showtimes` kèm `serverNowIso` và `salesCutoffMs` để giao diện tính thời gian thao tác. Core kiểm tra lại khi nhận PATCH. Chỉ bắt đầu trong khoảng từ giờ chiếu đến trước giờ kết thúc. Trước giờ cho phép trả 409 `TOO_EARLY`, bắt đầu muộn trả 409 `SHOWTIME_ENDED`. Nếu phòng còn suất đang chiếu, trả 409 `ROOM_IN_USE`.

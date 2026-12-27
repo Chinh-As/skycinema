@@ -111,9 +111,12 @@ const handleCinemaError: ErrorRequestHandler = (
   next(error);
 };
 
-export function createCinemasRouter(db: Knex) {
+export function createCinemasRouter(
+  db: Knex,
+  seatEventBus?: import('../bookings/seat-stream').SeatEventBus,
+) {
   const router = Router();
-  const cinemas = createCinemasRepository(db);
+  const cinemas = createCinemasRepository(db, seatEventBus);
   router.use(
     requireAuth,
     requireRole('admin', 'manager'),

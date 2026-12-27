@@ -1,3 +1,4 @@
+import type { SeatEventBus } from '../bookings/seat-stream';
 import type { Knex } from 'knex';
 import { screeningDuration } from './screening-duration';
 import {
@@ -253,7 +254,7 @@ async function checkDeactivation(trx: Knex, cinemaId: string, roomId?: string) {
   if (await active.first('s.id')) throw new CinemaInUse();
 }
 
-export function createCinemasRepository(db: Knex) {
+export function createCinemasRepository(db: Knex, seatEventBus?: SeatEventBus) {
   const cinema = (database: Knex, cinemaId: string) =>
     database<CinemaRow>('cinemas').where({ id: cinemaId });
   const rooms = (database: Knex, cinemaId: string) =>
@@ -332,8 +333,13 @@ export function createCinemasRepository(db: Knex) {
         readSnapshot,
       );
     },
-    saveRoomSeats(cinemaId: string, roomId: string, input: SaveRoomSeats) {
-      return db.transaction(async (trx) => {
+    async saveRoomSeats(
+      cinemaId: string,
+      roomId: string,
+      input: SaveRoomSeats,
+    ) {
+      let affected: { id: string }[] = [];
+      const layout = await db.transaction(async (trx) => {
         const current = await roomLayout(trx, cinemaId, roomId, true);
         if (!current) return undefined;
         if (current.locked && !input.confirmPublishedChanges)
@@ -437,7 +443,9 @@ export function createCinemasRepository(db: Knex) {
                   'LAYOUT_LOCKED',
                   'Suất đang bán chưa có giá cho loại ghế mới.',
                 );
-              await future.update({ adjusted_capacity: next.sellableCapacity });
+              affected = await future
+                .update({ adjusted_capacity: next.sellableCapacity })
+                .returning('id');
             }
           }
           await trx('rooms')
@@ -449,6 +457,21 @@ export function createCinemasRepository(db: Knex) {
         }
         return roomLayout(trx, cinemaId, roomId);
       });
+      // Publish after commit. An empty delta invalidates the entire layout,
+      // including removed seats, without exceeding PostgreSQL NOTIFY limits.
+      if (seatEventBus && affected.length) {
+        const serverNowIso = new Date().toISOString();
+        await Promise.allSettled(
+          affected.map(({ id }) =>
+            seatEventBus.publish({
+              showtimeId: id,
+              serverNowIso,
+              changedSeats: [],
+            }),
+          ),
+        );
+      }
+      return layout;
     },
     getShowtimeSeatLayout(
       showtimeId: string,

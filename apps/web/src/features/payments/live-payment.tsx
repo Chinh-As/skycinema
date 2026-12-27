@@ -1,10 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { BoardingPassQrGraphic } from '../bookings/components/boarding-pass-qr';
 import { HoldCountdownCard } from '../bookings/components/hold-countdown-card';
-import {
-  computeRemainingHoldSeconds,
-  computeServerClockOffsetMs,
-} from '../bookings/seat-map-logic';
+import { usePaymentDeadline } from '../bookings/use-payment-deadline';
 import { simulateBookingPayment } from '../bookings/bookings-api';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation } from 'react-router';
@@ -21,13 +18,13 @@ export default function LivePayment({ reference }: { reference: string }) {
   const { accessToken } = useAuth();
   const { pathname } = useLocation();
   const queryClient = useQueryClient();
-  const serverClockOffsetMsRef = useRef(0);
   const invalidatedBookingIdRef = useRef<string | null>(null);
   const query = useQuery({
     queryKey: ['live-payment', reference, Boolean(accessToken)],
     queryFn: async ({ signal }) => {
       const options = { signal, accessToken };
       const booking = await fetchBookingById(reference, options);
+      const receivedAt = Date.now();
       const transaction =
         booking.status === 'pending_payment' && booking.paymentTransactionRef
           ? await fetchBookingPaymentStatus(
@@ -36,7 +33,7 @@ export default function LivePayment({ reference }: { reference: string }) {
               options,
             )
           : null;
-      return { booking, transaction };
+      return { booking, transaction, receivedAt };
     },
     retry: false,
     gcTime: 0,
@@ -49,21 +46,16 @@ export default function LivePayment({ reference }: { reference: string }) {
         : 3000,
   });
   const [now, setNow] = useState(Date.now);
-  const serverNowIso = query.data?.booking.serverNowIso ?? undefined;
-  const expires = query.data?.booking.holdExpiresAtIso;
-  const deadline = expires ? Date.parse(expires) : 0;
+  const paymentWindow = usePaymentDeadline(
+    query.data?.booking,
+    query.data?.receivedAt ?? 0,
+    query.refetch,
+  );
+  const { deadline } = paymentWindow;
   const waiting = query.data?.transaction?.status === 'pending';
   const currentBookingId = query.data?.booking.bookingId;
   const currentShowtimeId = query.data?.booking.showtimeId;
   const currentStatus = query.data?.booking.status;
-  useEffect(() => {
-    if (serverNowIso) {
-      serverClockOffsetMsRef.current = computeServerClockOffsetMs(
-        serverNowIso,
-        Date.now(),
-      );
-    }
-  }, [serverNowIso]);
   useEffect(() => {
     if (
       currentBookingId &&
@@ -88,19 +80,18 @@ export default function LivePayment({ reference }: { reference: string }) {
     // Sync the countdown immediately so a fresh deadline never renders stale.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setNow(Date.now());
-    if (deadline > 0 && Date.now() + serverClockOffsetMsRef.current >= deadline)
-      return;
+    if (deadline > 0 && Date.now() >= deadline) return;
     const timer = setInterval(() => {
       const current = Date.now();
       setNow(current);
-      if (deadline > 0 && current + serverClockOffsetMsRef.current >= deadline)
-        clearInterval(timer);
+      if (deadline > 0 && current >= deadline) clearInterval(timer);
     }, 1000);
     return () => clearInterval(timer);
   }, [waiting, deadline]);
   const simulation = useMutation({
     mutationFn: async (status: 'succeeded' | 'failed') => {
       const current = query.data;
+      if (!paymentWindow.isOpen()) throw Error('Đã hết hạn thanh toán');
       if (!current?.transaction) throw Error('Thiếu giao dịch');
       await simulateBookingPayment(
         current.booking.bookingId,
@@ -207,50 +198,57 @@ export default function LivePayment({ reference }: { reference: string }) {
           )}
           {waiting && deadline > 0 && (
             <HoldCountdownCard
-              remainingSeconds={computeRemainingHoldSeconds(
-                booking.holdExpiresAtIso,
-                // eslint-disable-next-line react-hooks/refs
-                now + serverClockOffsetMsRef.current,
-              )}
-              isExpired={expired}
+              remainingSeconds={
+                paymentWindow.isOpen()
+                  ? Math.max(0, Math.ceil((deadline - now) / 1000))
+                  : 0
+              }
+              isExpired={expired || !paymentWindow.isOpen()}
               subtitle="Trang tự cập nhật khi có kết quả thanh toán."
               className="rounded-control border border-border"
             />
           )}
-          {waiting && transaction?.gateway === 'momo_sandbox' && (
-            <div className="space-y-3">
-              <p>
-                MoMo Sandbox — giao dịch thử nghiệm, không sử dụng tiền thật.
-                Trang tự kiểm tra kết quả từ máy chủ.
-              </p>
-              {transaction.gatewayCheckoutUrl &&
-              (() => {
-                try {
-                  const url = new URL(transaction.gatewayCheckoutUrl);
-                  return (
-                    url.origin === 'https://test-payment.momo.vn' &&
-                    !url.username &&
-                    !url.password
-                  );
-                } catch {
-                  return false;
-                }
-              })() ? (
-                <Button asChild>
-                  <a href={transaction.gatewayCheckoutUrl} rel="noreferrer">
-                    Mở MoMo Sandbox
-                  </a>
-                </Button>
-              ) : (
-                <p role="status">Đang khởi tạo giao dịch MoMo Sandbox…</p>
-              )}
-            </div>
-          )}
+          {waiting &&
+            paymentWindow.isOpen() &&
+            transaction?.gateway === 'momo_sandbox' && (
+              <div className="space-y-3">
+                <p>
+                  MoMo Sandbox — giao dịch thử nghiệm, không sử dụng tiền thật.
+                  Trang tự kiểm tra kết quả từ máy chủ.
+                </p>
+                {transaction.gatewayCheckoutUrl &&
+                (() => {
+                  try {
+                    const url = new URL(transaction.gatewayCheckoutUrl);
+                    return (
+                      url.origin === 'https://test-payment.momo.vn' &&
+                      !url.username &&
+                      !url.password
+                    );
+                  } catch {
+                    return false;
+                  }
+                })() ? (
+                  <Button asChild>
+                    <a
+                      href={transaction.gatewayCheckoutUrl}
+                      rel="noreferrer"
+                      onClick={(event) => {
+                        if (!paymentWindow.isOpen()) event.preventDefault();
+                      }}
+                    >
+                      Mở MoMo Sandbox
+                    </a>
+                  </Button>
+                ) : (
+                  <p role="status">Đang khởi tạo giao dịch MoMo Sandbox…</p>
+                )}
+              </div>
+            )}
           {waiting &&
             transaction?.gateway !== 'momo_sandbox' &&
             booking.canSimulatePayment &&
-            // eslint-disable-next-line react-hooks/refs
-            deadline > now + serverClockOffsetMsRef.current && (
+            paymentWindow.isOpen() && (
               <div className="space-y-3">
                 <p>Thanh toán thử nghiệm, không trừ tiền.</p>
                 <div className="flex flex-wrap gap-3">

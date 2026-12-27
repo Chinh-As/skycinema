@@ -73,7 +73,14 @@ export const scheduleQuerySchema = cinemasListQuerySchema.extend({
   toTime: time.optional(),
 });
 export const adminScheduleQuerySchema = scheduleQuerySchema.extend({
-  status: status.optional(),
+  status: z.union([status, z.literal('overdue')]).optional(),
+});
+export const cancellationPreviewSchema = z.object({
+  data: z.object({
+    bookingCount: z.int().nonnegative(),
+    checkedInTickets: z.int().nonnegative(),
+    refundAmountVnd: z.int().nonnegative(),
+  }),
 });
 export const scheduleIdSchema = z.object({ id });
 export const cancelShowtimeRequestSchema = z.strictObject({

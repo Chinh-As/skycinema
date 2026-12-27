@@ -1,7 +1,15 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { formatPrice } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { seatStatusLabel, type SeatItem } from '../seat-map-logic';
+
+function seatPrices(seat: SeatItem) {
+  const adult = formatPrice(seat.priceVnd);
+  return seat.studentPriceVnd != null && seat.studentPriceVnd !== seat.priceVnd
+    ? `Người lớn ${adult} · HSSV-U22 ${formatPrice(seat.studentPriceVnd)}`
+    : adult;
+}
 
 const heldByMeClasses = 'border-2 border-highlight bg-card text-highlight';
 
@@ -28,6 +36,19 @@ export function SeatMap({
 }: SeatMapProps) {
   const selectedSet = new Set(selectedIds);
   const heldSet = new Set(heldIds);
+  const pricing = new Map<string, string>();
+  for (const seat of seats) {
+    const type =
+      seat.seatCount === 2
+        ? 'Đôi (2 chỗ)'
+        : seat.type === 'vip'
+          ? 'VIP'
+          : 'Thường';
+    pricing.set(
+      [type, seat.priceVnd, seat.studentPriceVnd].join('/'),
+      type + ' · ' + seatPrices(seat),
+    );
+  }
   const hasSingle = seats.some((seat) => seat.seatCount === 1);
   const hasCouple = seats.some((seat) => seat.seatCount === 2);
 
@@ -36,6 +57,16 @@ export function SeatMap({
       aria-label="Sơ đồ chọn ghế"
       className="min-w-0 space-y-6 rounded-panel border border-border bg-card p-5 shadow-panel sm:p-6"
     >
+      <ul
+        aria-label="Giá theo loại ghế"
+        className="flex flex-wrap justify-center gap-2 text-xs font-semibold tabular-nums"
+      >
+        {Array.from(pricing, ([key, label]) => (
+          <li key={key} className="rounded-control bg-accent px-3 py-2">
+            {label}
+          </li>
+        ))}
+      </ul>
       <div className="space-y-2 pt-1">
         <div className="mx-auto max-w-lg">
           <svg
@@ -143,9 +174,9 @@ export function SeatMap({
                       ? 'min-h-11 min-w-[112px] px-2'
                       : 'min-h-11 min-w-[50px] px-1';
 
-                    const accessibleLabel = `Ghế ${seat.code}, ${
-                      isCouple ? 'Ghế đôi (2 chỗ)' : 'Ghế đơn'
-                    }, ${seatStatusLabel(status, isSelected)}`;
+                    const seatLabel =
+                      seat.type === 'vip' ? seat.code + ' VIP' : seat.code;
+                    const accessibleLabel = `Ghế ${seatLabel}, ${isCouple ? 'Ghế đôi (2 chỗ)' : 'Ghế đơn'}, ${seatStatusLabel(status, isSelected)}, ${seatPrices(seat)}`;
 
                     return (
                       <button
@@ -155,6 +186,7 @@ export function SeatMap({
                         disabled={disabled || isUnavailable}
                         aria-pressed={isSelected}
                         aria-label={accessibleLabel}
+                        title={accessibleLabel}
                         onClick={() => onToggleSeat(seat.id)}
                         className={cn(
                           'inline-flex shrink-0 items-center justify-center rounded-t-xl rounded-b-control border text-sm font-semibold tabular-nums motion-safe:transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] disabled:opacity-95',
@@ -162,7 +194,14 @@ export function SeatMap({
                           stateClasses,
                         )}
                       >
-                        <span>{seat.code}</span>
+                        <span>
+                          {seat.code}{' '}
+                          {seat.type === 'vip' && (
+                            <span className="block text-[10px] font-bold leading-3">
+                              VIP
+                            </span>
+                          )}
+                        </span>
                       </button>
                     );
                   })}

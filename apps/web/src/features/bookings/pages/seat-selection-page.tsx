@@ -118,7 +118,8 @@ export default function SeatSelectionPage() {
     enabled: showtimeId.trim().length > 0,
     staleTime: 0,
     refetchOnMount: 'always',
-    refetchInterval: stream.isConnected ? false : SEAT_MAP_POLL_INTERVAL_MS,
+    // Recover missed layout notifications even if the socket stayed open.
+    refetchInterval: stream.isConnected ? 60_000 : SEAT_MAP_POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
     retry: false,
   });

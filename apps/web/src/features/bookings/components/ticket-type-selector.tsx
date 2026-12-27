@@ -86,6 +86,7 @@ export function TicketTypeSelector({
                     {option.label}
                   </p>
                   <p className="mt-1 text-sm font-semibold text-highlight tabular-nums">
+                    {option.hasPriceRange && 'Từ '}
                     {formatPrice(option.priceVnd)}
                   </p>
                 </div>
