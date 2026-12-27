@@ -26,6 +26,12 @@ export const movieQueries = {
       queryKey: movieKeys.featured(),
       queryFn: () => moviesApi.featured(),
     }),
+  genres: () =>
+    queryOptions({
+      queryKey: movieKeys.genres(),
+      queryFn: () => moviesApi.genres(),
+      staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
+    }),
   detail: (movieId: string) =>
     queryOptions({
       queryKey: movieKeys.detail(movieId),
@@ -44,6 +50,12 @@ export const showtimeQueries = {
     queryOptions({
       queryKey: showtimeKeys.dates(),
       queryFn: () => showtimesApi.listDates(),
+      staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
+    }),
+  movies: () =>
+    queryOptions({
+      queryKey: showtimeKeys.movies(),
+      queryFn: () => showtimesApi.listMovies(),
       staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
     }),
   cinemas: () =>

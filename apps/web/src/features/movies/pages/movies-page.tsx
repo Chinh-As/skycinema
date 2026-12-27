@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router';
 import { SkyBand } from '../../../components/sky/sky-band';
 import { Button } from '../../../components/ui/button';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { Pagination } from '../../../components/ui/pagination';
+import { Select } from '../../../components/ui/select';
 import { Tabs, tabPanelProps } from '../../../components/ui/tabs';
 import { useDemoState } from '../../../hooks/use-demo-state';
 import { useReducedMotion } from '../../../hooks/use-reduced-motion';
@@ -18,7 +19,9 @@ import {
   CLEARED_FILTERS,
   hasActiveFilters,
   parseMovieFilters,
+  SORT_OPTIONS,
   type MovieFilters as Filters,
+  type MovieSort,
 } from '../movie-filters';
 import { movieListParams, MOVIES_PAGE_SIZE } from '../queries';
 import type { ReleaseState } from '../types';
@@ -38,6 +41,7 @@ export default function MoviesPage() {
   );
   const demo = useDemoState();
   const reduced = useReducedMotion();
+  const sortId = useId();
   const resultsRef = useRef<HTMLDivElement>(null);
   const previousPage = useRef(filters.page);
 
@@ -172,11 +176,37 @@ export default function MoviesPage() {
             variant="display"
             className="gap-5 sm:gap-10"
           />
-          <p role="status" className="sr-only">
-            {query.data && !query.isPlaceholderData
-              ? `Tìm thấy ${query.data.total} phim`
-              : ''}
-          </p>
+          <div className="mt-5 flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-3 md:mt-6">
+            <p role="status" className="text-[15px] text-muted-foreground">
+              {query.data && !query.isPlaceholderData
+                ? `Tìm thấy ${query.data.total} phim`
+                : ''}
+            </p>
+            <div className="flex items-center gap-3">
+              <label
+                htmlFor={sortId}
+                className="text-sm font-semibold whitespace-nowrap text-foreground"
+              >
+                Sắp xếp
+              </label>
+              <Select
+                id={sortId}
+                value={filters.sort ?? ''}
+                onChange={(event) =>
+                  update({
+                    sort: (event.target.value || null) as MovieSort | null,
+                  })
+                }
+                wrapperClassName="w-52"
+              >
+                {SORT_OPTIONS[filters.releaseState].map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
           {TABS.map((tab) => {
             const selected = tab.value === filters.releaseState;
             return (
@@ -185,7 +215,7 @@ export default function MoviesPage() {
                 {...tabPanelProps(TAB_ID, tab.value)}
                 hidden={!selected}
                 aria-busy={selected && query.isFetching}
-                className="pt-6 focus-visible:outline-offset-4 md:pt-8"
+                className="pt-5 focus-visible:outline-offset-4 md:pt-6"
               >
                 {selected && renderResults()}
               </div>

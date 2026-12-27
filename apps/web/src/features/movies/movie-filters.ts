@@ -19,25 +19,47 @@ export const TIME_SLOTS = [
   { value: 'late', label: 'Khuya (từ 22:00)', fromHour: 22, toHour: 24 },
 ] as const;
 
+export const MOVIE_SORTS = ['newest', 'title'] as const;
+export type MovieSort = (typeof MOVIE_SORTS)[number];
+
+export const SORT_OPTIONS: Record<
+  ReleaseState,
+  readonly { value: MovieSort | ''; label: string }[]
+> = {
+  'now-showing': [
+    { value: '', label: 'Nổi bật' },
+    { value: 'newest', label: 'Mới khởi chiếu' },
+    { value: 'title', label: 'Tên A–Z' },
+  ],
+  'coming-soon': [
+    { value: '', label: 'Khởi chiếu sớm nhất' },
+    { value: 'title', label: 'Tên A–Z' },
+  ],
+};
+
 export type TimeSlot = (typeof TIME_SLOTS)[number]['value'];
 
 export type MovieFilters = {
   q: string;
+  genreId: string | null;
   cinemaId: string | null;
   date: string | null;
   format: ShowtimeFormat | null;
   timeSlot: TimeSlot | null;
   releaseState: ReleaseState;
+  sort: MovieSort | null;
   page: number;
 };
 
 const PARAMS = {
   q: 'q',
+  genreId: 'genre',
   cinemaId: 'cinema',
   date: 'date',
   format: 'format',
   timeSlot: 'slot',
   releaseState: 'tab',
+  sort: 'sort',
   page: 'page',
 } as const satisfies Record<keyof MovieFilters, string>;
 
@@ -62,12 +84,24 @@ export function timeSlotOfHour(hour: number): TimeSlot {
   );
 }
 
+function resolveSort(sort: MovieSort | null, releaseState: ReleaseState) {
+  return SORT_OPTIONS[releaseState].some(({ value }) => value === sort)
+    ? sort
+    : null;
+}
+
 export function parseMovieFilters(params: URLSearchParams): MovieFilters {
+  const genreId = params.get(PARAMS.genreId);
+  const releaseState =
+    params.get(PARAMS.releaseState) === 'coming-soon'
+      ? 'coming-soon'
+      : 'now-showing';
   const cinemaId = params.get(PARAMS.cinemaId);
   const date = params.get(PARAMS.date);
   const page = Number(params.get(PARAMS.page));
   return {
     q: (params.get(PARAMS.q) ?? '').trim().slice(0, MAX_QUERY_LENGTH),
+    genreId: genreId && ID_PATTERN.test(genreId) ? genreId : null,
     cinemaId: cinemaId && ID_PATTERN.test(cinemaId) ? cinemaId : null,
     date: date && DATE_PATTERN.test(date) ? date : null,
     format: pickAllowed(params.get(PARAMS.format), SHOWTIME_FORMATS),
@@ -75,10 +109,11 @@ export function parseMovieFilters(params: URLSearchParams): MovieFilters {
       params.get(PARAMS.timeSlot),
       TIME_SLOTS.map((slot) => slot.value),
     ),
-    releaseState:
-      params.get(PARAMS.releaseState) === 'coming-soon'
-        ? 'coming-soon'
-        : 'now-showing',
+    releaseState,
+    sort: resolveSort(
+      pickAllowed(params.get(PARAMS.sort), MOVIE_SORTS),
+      releaseState,
+    ),
     page: Number.isInteger(page) && page >= 1 && page <= MAX_PAGE ? page : 1,
   };
 }
@@ -93,12 +128,14 @@ export function applyFilterChanges(
 
   const values: Record<keyof MovieFilters, string | null> = {
     q: merged.q || null,
+    genreId: merged.genreId,
     cinemaId: merged.cinemaId,
     date: merged.date,
     format: merged.format,
     timeSlot: merged.timeSlot,
     releaseState:
       merged.releaseState === 'coming-soon' ? merged.releaseState : null,
+    sort: resolveSort(merged.sort, merged.releaseState),
     page: merged.page > 1 ? String(merged.page) : null,
   };
 
@@ -113,6 +150,7 @@ export function applyFilterChanges(
 export function hasActiveFilters(filters: MovieFilters) {
   return Boolean(
     filters.q ||
+    filters.genreId ||
     filters.cinemaId ||
     filters.date ||
     filters.format ||
@@ -122,6 +160,7 @@ export function hasActiveFilters(filters: MovieFilters) {
 
 export const CLEARED_FILTERS = {
   q: '',
+  genreId: null,
   cinemaId: null,
   date: null,
   format: null,

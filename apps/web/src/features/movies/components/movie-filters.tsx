@@ -2,6 +2,7 @@ import { Field } from '../../../components/ui/field';
 import { Select } from '../../../components/ui/select';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/utils';
+import { useGenres } from '../hooks/use-movies';
 import { useCinemas, useShowtimeDates } from '../hooks/use-showtimes';
 import {
   dateOptionLabel,
@@ -27,6 +28,7 @@ export function MovieFilters({
   canClear,
   className,
 }: MovieFiltersProps) {
+  const genres = useGenres();
   const cinemas = useCinemas();
   const dates = useShowtimeDates();
 
@@ -35,7 +37,7 @@ export function MovieFilters({
       role="group"
       aria-labelledby="movie-filters-title"
       className={cn(
-        'grid grid-cols-2 items-end gap-x-3 gap-y-4 md:gap-x-4 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]',
+        'grid grid-cols-2 items-end gap-x-3 gap-y-4 md:gap-x-4 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]',
         className,
       )}
     >
@@ -53,6 +55,28 @@ export function MovieFilters({
       >
         Xóa bộ lọc
       </Button>
+
+      <Field label="Thể loại" className="col-span-2 lg:col-span-1">
+        {(control) => (
+          <Select
+            {...control}
+            value={filters.genreId ?? ''}
+            disabled={genres.isPending}
+            onChange={(event) =>
+              onChange({ genreId: event.target.value || null })
+            }
+          >
+            <option value="">
+              {genres.isPending ? 'Đang tải…' : 'Tất cả thể loại'}
+            </option>
+            {genres.data?.map((genre) => (
+              <option key={genre.id} value={genre.id}>
+                {genre.name}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
 
       <Field label="Rạp">
         {(control) => (

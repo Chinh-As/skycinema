@@ -11,6 +11,7 @@ import type {
   Cinema,
   NextShowtime,
   ShowtimeFormat,
+  ShowtimeMovie,
   ShowtimeWithMovie,
 } from '../types';
 
@@ -74,6 +75,7 @@ function toShowtime(row: ScheduleItem): ShowtimeWithMovie {
     roomName: row.roomName,
     format: row.format,
     startsAt: row.startsAtIso,
+    endsAt: row.endsAtIso,
     priceFrom: row.minPriceVnd ?? 0,
     prices: row.prices,
     soldOut: false,
@@ -104,6 +106,23 @@ async function listDates(): Promise<string[]> {
   return [
     ...new Set((await loadAll()).map((row) => toDateKey(row.startsAtIso))),
   ];
+}
+
+async function listMovies(): Promise<ShowtimeMovie[]> {
+  const movies = new Map<string, ShowtimeMovie>();
+  for (const { movieId, movieTitle, startsAtIso } of await loadAll()) {
+    const movie = movies.get(movieId) ?? {
+      id: movieId,
+      title: movieTitle,
+      dates: [],
+    };
+    const date = toDateKey(startsAtIso);
+    if (!movie.dates.includes(date)) movie.dates.push(date);
+    movies.set(movieId, movie);
+  }
+  return [...movies.values()].sort((a, b) =>
+    a.title.localeCompare(b.title, 'vi'),
+  );
 }
 
 async function list(params: ShowtimeListParams): Promise<ShowtimeWithMovie[]> {
@@ -141,4 +160,10 @@ async function nextForMovie(movieId: string): Promise<NextShowtime | null> {
   }
 }
 
-export const showtimesApi = { list, listCinemas, listDates, nextForMovie };
+export const showtimesApi = {
+  list,
+  listCinemas,
+  listDates,
+  listMovies,
+  nextForMovie,
+};

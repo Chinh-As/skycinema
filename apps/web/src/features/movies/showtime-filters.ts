@@ -13,6 +13,7 @@ export const SHOWTIME_VIEWS = ['movie', 'cinema'] as const;
 export type ShowtimeView = (typeof SHOWTIME_VIEWS)[number];
 
 export type ShowtimeFilters = {
+  movieId: string | null;
   cinemaId: string | null;
   date: string | null;
   format: ShowtimeFormat | null;
@@ -21,6 +22,7 @@ export type ShowtimeFilters = {
 };
 
 const PARAMS = {
+  movieId: 'movie',
   cinemaId: 'cinema',
   date: 'date',
   format: 'format',
@@ -29,9 +31,11 @@ const PARAMS = {
 } as const satisfies Record<keyof ShowtimeFilters, string>;
 
 export function parseShowtimeFilters(params: URLSearchParams): ShowtimeFilters {
+  const movieId = params.get(PARAMS.movieId);
   const cinemaId = params.get(PARAMS.cinemaId);
   const date = params.get(PARAMS.date);
   return {
+    movieId: movieId && ID_PATTERN.test(movieId) ? movieId : null,
     cinemaId: cinemaId && ID_PATTERN.test(cinemaId) ? cinemaId : null,
     date: date && DATE_PATTERN.test(date) ? date : null,
     format: pickAllowed(params.get(PARAMS.format), SHOWTIME_FORMATS),

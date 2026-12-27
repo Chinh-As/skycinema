@@ -152,15 +152,17 @@ export function FeaturedPanel({
               <span className="sr-only"> phim {movie.title}</span>
             </Link>
           </Button>
-          <Button
-            variant="outline"
-            onClick={onTrailer}
-            aria-label={`Xem trailer phim ${movie.title}`}
-            className={ON_DARK}
-          >
-            <Play aria-hidden="true" />
-            Trailer
-          </Button>
+          {movie.trailerUrl && (
+            <Button
+              variant="outline"
+              onClick={onTrailer}
+              aria-label={`Xem trailer phim ${movie.title}`}
+              className={ON_DARK}
+            >
+              <Play aria-hidden="true" />
+              Trailer
+            </Button>
+          )}
         </div>
       </div>
 

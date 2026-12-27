@@ -4,9 +4,10 @@ import { Select } from '../../../components/ui/select';
 import { cn } from '../../../lib/utils';
 import { useCinemas } from '../hooks/use-showtimes';
 import { SHOWTIME_FORMATS, TIME_SLOTS, type TimeSlot } from '../movie-filters';
-import type { ShowtimeFormat } from '../types';
+import type { ShowtimeFormat, ShowtimeMovie } from '../types';
 
 export type ShowtimeFilterValue = {
+  movieId?: string | null;
   cinemaId: string | null;
   format: ShowtimeFormat | null;
   timeSlot?: TimeSlot | null;
@@ -16,6 +17,7 @@ type ShowtimeFilterBarProps = {
   value: ShowtimeFilterValue;
   onChange: (changes: Partial<ShowtimeFilterValue>) => void;
   formats?: readonly ShowtimeFormat[];
+  movies?: readonly ShowtimeMovie[];
   showTimeSlot?: boolean;
   onClear?: () => void;
   canClear?: boolean;
@@ -26,6 +28,7 @@ export function ShowtimeFilterBar({
   value,
   onChange,
   formats = SHOWTIME_FORMATS,
+  movies,
   showTimeSlot = false,
   onClear,
   canClear = false,
@@ -38,11 +41,32 @@ export function ShowtimeFilterBar({
       className={cn(
         'grid grid-cols-2 items-end gap-x-3 gap-y-4 md:gap-x-4',
         showTimeSlot
-          ? 'lg:grid-cols-[repeat(3,minmax(0,13rem))_auto]'
+          ? 'lg:grid-cols-[minmax(0,18rem)_repeat(3,minmax(0,13rem))_auto]'
           : 'sm:grid-cols-[repeat(2,minmax(0,13rem))]',
         className,
       )}
     >
+      {movies && (
+        <Field label="Phim" className="col-span-2 lg:col-span-1">
+          {(control) => (
+            <Select
+              {...control}
+              value={value.movieId ?? ''}
+              onChange={(event) =>
+                onChange({ movieId: event.target.value || null })
+              }
+            >
+              <option value="">Tất cả phim</option>
+              {movies.map((movie) => (
+                <option key={movie.id} value={movie.id}>
+                  {movie.title}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      )}
+
       <Field label="Rạp">
         {(control) => (
           <Select

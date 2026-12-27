@@ -35,7 +35,7 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 
 - Hero tràn viền với slogan “Mỗi bộ phim, một bầu trời”, nút **Đặt vé nhanh** cuộn tới form trong trang và nút **Xem lịch chiếu** đến `/showtimes`.
 - Vòng poster phim nổi bật, bên dưới là thanh thông tin của phim đang đứng giữa: thể loại, mô tả ngắn, suất gần nhất (bấm vào đến trang chọn ghế) hoặc ngày khởi chiếu, nút **Đặt vé** đến `/movies/:movieId#showtimes`.
-- Nút **Xem trailer** mở Dialog video; chưa có video thì hiển thị thông báo hoặc disable, không trỏ video rỗng. Video chỉ chạy sau thao tác người dùng và dừng khi đóng.
+- Nút **Xem trailer** mở Dialog video; phim chưa có trailer thì ẩn nút, không trỏ video rỗng. Video chỉ chạy sau thao tác người dùng và dừng khi đóng.
 - Thanh đặt nhanh: rạp → phim → suất; nút **Chọn ghế** đến `/showtimes/:showtimeId/seats` khi đã chọn đủ.
 - Hai tab **Đang chiếu / Sắp chiếu**, khoảng 6–8 card mẫu; card có poster, tuổi phân loại, tên, thời lượng, định dạng.
 - Bấm poster/tên hoặc **Chi tiết** đến `/movies/:movieId`; nút **Đặt vé** đến phần lịch chiếu của phim. Phim sắp chiếu chưa mở bán chỉ có chi tiết/trailer, không tạo suất giả.
@@ -43,7 +43,7 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 
 ### 3.2. Danh sách phim `/movies` — An, có khung
 
-- Ô tìm tên có autocomplete, tab đang/sắp chiếu, bộ lọc rạp/ngày/định dạng/khung giờ và nút **Xóa bộ lọc**.
+- Ô tìm tên có autocomplete, tab đang/sắp chiếu, bộ lọc thể loại/rạp/ngày/định dạng/khung giờ, nút **Xóa bộ lọc**, số phim tìm được và ô **Sắp xếp**.
 - Grid poster 2 cột mobile nếu đủ chỗ, tăng dần ở tablet/desktop; phân trang phía dưới. Autocomplete là danh sách chọn được bằng bàn phím.
 - Chọn gợi ý hoặc card đến `/movies/:movieId`; đặt vé đến phần lịch chiếu của phim.
 - Bộ lọc lưu trên query string để refresh/back không mất ngữ cảnh, ví dụ `/movies?cinema=demo-cinema-01&date=2026-12-20` trong fixture. Không dùng query string để cấp quyền hoặc xác nhận thanh toán.
@@ -52,13 +52,14 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 ### 3.3. Chi tiết phim `/movies/:id` — An, có khung
 
 - Poster, tên, phân loại tuổi, thể loại, thời lượng, ngày khởi chiếu, mô tả và trailer; chưa có thông tin thì hiển thị rõ thay vì bịa.
-- Section `id="showtimes"`: chọn ngày/rạp/định dạng, nhóm các giờ chiếu theo rạp; mỗi nút giờ có phòng/định dạng/giá từ nếu có dữ liệu.
+- Dưới nhãn tuổi có câu giải thích; có tên gốc nếu khác tên phim; bấm thể loại đến `/movies` đã lọc sẵn.
+- Section `id="showtimes"`: chọn ngày/rạp/định dạng, nhóm các giờ chiếu theo rạp; mỗi nút giờ có giờ kết thúc dự kiến/phòng/định dạng/giá từ nếu có dữ liệu. Ngày phim không có suất hiện mờ.
 - **Chọn ghế** hoặc nút giờ chiếu đến `/showtimes/:showtimeId/seats`; hết bán/hết chỗ thì disable và có nhãn.
 - **Quay lại danh sách** đến `/movies` và giữ bộ lọc nếu đi từ danh sách. ID không tồn tại có thông báo, không render trang trắng.
 
 ### 3.4. Lịch chiếu `/showtimes` — An hiển thị, Việt cung cấp dữ liệu; thêm
 
-- Bộ lọc giống yêu cầu đề, nhóm suất theo phim hoặc rạp, hiển thị poster nhỏ/tên/ngày/giờ/định dạng.
+- Bộ lọc giống yêu cầu đề, thêm lọc theo phim; nhóm suất theo phim hoặc rạp, hiển thị poster nhỏ/tên/ngày/giờ/định dạng.
 - Tên phim đến chi tiết; nút giờ đến trang chọn ghế. Có empty/loading/error state.
 - UI do An sở hữu; không tạo logic sửa lịch hoặc bảng suất thứ hai ở mô-đun phim.
 

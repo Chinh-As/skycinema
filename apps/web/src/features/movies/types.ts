@@ -54,6 +54,12 @@ export type Cinema = {
   name: string;
 };
 
+export type ShowtimeMovie = {
+  id: string;
+  title: string;
+  dates: string[];
+};
+
 export type ShowtimeFormat = '2D' | '3D' | 'IMAX';
 
 export type Showtime = {
@@ -63,6 +69,7 @@ export type Showtime = {
   roomName: string;
   format: ShowtimeFormat;
   startsAt: string;
+  endsAt?: string;
   priceFrom: number;
   prices?: ScheduleItem['prices'];
   soldOut: boolean;

@@ -127,6 +127,20 @@ describe('featured movie panel', () => {
     expect(apiGet).not.toHaveBeenCalled();
   });
 
+  it('offers the trailer only when the movie has one', () => {
+    renderPanel({ ...movie, nextShowtime: null });
+    expect(screen.queryByRole('button', { name: /Xem trailer/ })).toBeNull();
+    cleanup();
+    renderPanel({
+      ...movie,
+      nextShowtime: null,
+      trailerUrl: 'https://www.youtube.com/watch?v=mWjLTxrXsxk',
+    });
+    expect(
+      screen.getByRole('button', { name: /Xem trailer/ }),
+    ).toBeInTheDocument();
+  });
+
   it('shows the wide image, then the poster, then generated art', () => {
     const { container } = renderPanel({
       ...movie,
