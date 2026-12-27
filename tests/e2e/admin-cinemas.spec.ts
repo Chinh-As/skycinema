@@ -302,7 +302,9 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await expect(
     page.getByRole('heading', { level: 1, name: 'Chọn ghế' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Tăng số lượng vé HSSV-U22' }).click();
+  await page
+    .getByRole('button', { name: 'Tăng số lượng vé HSSV-U22', exact: true })
+    .click();
   await page.getByRole('button', { name: /Ghế A1,/ }).click();
   for (const width of [360, 768]) {
     await page.setViewportSize({ width, height: 800 });
