@@ -1,6 +1,5 @@
 import { BoardingPassQrGraphic } from './boarding-pass-qr';
 import { Plane, ShieldAlert } from 'lucide-react';
-import { Link } from 'react-router';
 import {
   AGE_RATINGS,
   AgeRatingBadge,
@@ -18,7 +17,6 @@ import type { BookingStatus } from '../bookings-logic';
 import { BookingStatusBadge } from './booking-status-badge';
 
 export interface BoardingPassTicketProps {
-  bookingId: string;
   bookingCode: string;
   ticketCode: string | null;
   status: BookingStatus;
@@ -56,6 +54,8 @@ export interface BoardingPassTicketProps {
     qrPayload: string;
     status: 'valid' | 'used' | 'voided';
   }[];
+  onContinuePayment?: () => void;
+  isPaying?: boolean;
 }
 
 function normalizeAgeRating(rating: string): AgeRating {
@@ -65,7 +65,6 @@ function normalizeAgeRating(rating: string): AgeRating {
 }
 
 export function BoardingPassTicket({
-  bookingId,
   bookingCode,
   ticketCode,
   status,
@@ -84,6 +83,8 @@ export function BoardingPassTicket({
   visibility = 'masked',
   qrPayload,
   tickets,
+  onContinuePayment,
+  isPaying = false,
 }: BoardingPassTicketProps) {
   const isConfirmed =
     status === 'confirmed' && Boolean(ticketCode && qrPayload);
@@ -254,13 +255,15 @@ export function BoardingPassTicket({
                   ? 'Vé QR chỉ phát hành sau khi thanh toán thành công.'
                   : 'Đơn đã hủy hoặc hết hạn giữ ghế nên mã vé không còn hiệu lực.'}
               </p>
-              {status === 'pending_payment' && (
-                <Button asChild size="sm" className="min-h-11 sm:min-h-9">
-                  <Link
-                    to={`/payments?bookingId=${encodeURIComponent(bookingId)}`}
-                  >
-                    Thanh toán ngay
-                  </Link>
+              {status === 'pending_payment' && onContinuePayment && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="min-h-11 sm:min-h-9"
+                  loading={isPaying}
+                  onClick={onContinuePayment}
+                >
+                  Thanh toán ngay
                 </Button>
               )}
             </div>
