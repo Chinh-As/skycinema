@@ -450,7 +450,7 @@ export function seatStatusLabel(
     case 'available':
       return 'Trống';
     case 'held_by_me':
-      return 'Đang chọn';
+      return 'Bạn đang giữ';
     case 'held_by_other':
       return 'Đang được giữ';
     case 'sold':

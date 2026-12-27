@@ -161,6 +161,8 @@ export default function SeatSelectionPage() {
             getServerNowMs(),
           ),
         );
+      } else {
+        dispatch({ type: 'unavailableSeatsPruned', seats: data.seats });
       }
       return;
     }
@@ -185,6 +187,7 @@ export default function SeatSelectionPage() {
   }, [seatMapQuery.data, seatMapQuery.isPlaceholderData]);
 
   const activeSeats = seatMapQuery.data?.seats ?? [];
+  const hasActiveHold = holdSession !== null && remainingSeconds > 0;
   const selectionMatchesHold =
     holdSession !== null &&
     holdSession.seatIds.length === selectedIds.length &&
@@ -314,18 +317,7 @@ export default function SeatSelectionPage() {
       return;
 
     const currentData = seatMapQuery.data;
-    if (
-      holdSession &&
-      remainingSeconds > 0 &&
-      currentData &&
-      holdSession.seatIds.length === selectedIds.length &&
-      holdSession.seatIds.every(
-        (id) =>
-          selectedIds.includes(id) &&
-          activeStudentSeatIds.includes(id) ===
-            (holdSession.studentSeatIds ?? []).includes(id),
-      )
-    ) {
+    if (hasActiveHold && currentData && selectionMatchesHold) {
       proceedToCheckout(currentData, holdSession);
       return;
     }
@@ -423,7 +415,7 @@ export default function SeatSelectionPage() {
       dispatch({ type: 'switchDialogClosed' });
       return;
     }
-    if (holdSession && remainingSeconds > 0) {
+    if (hasActiveHold) {
       dispatch({
         type: 'switchDialogOpened',
         pendingShowtimeId: targetShowtimeId,
@@ -642,9 +634,12 @@ export default function SeatSelectionPage() {
               rows={data.rows}
               seats={activeSeats}
               selectedIds={selectedIds}
-              heldIds={holdSession?.seatIds ?? []}
+              heldIds={hasActiveHold ? holdSession.seatIds : []}
               disabled={
-                salesClosed || availabilityStale || requestedTicketUnits <= 0
+                isSubmitting ||
+                salesClosed ||
+                availabilityStale ||
+                requestedTicketUnits <= 0
               }
               conflictMessage={conflictMessage}
               onToggleSeat={handleToggleSeat}
@@ -656,7 +651,8 @@ export default function SeatSelectionPage() {
             studentSeatIds={activeStudentSeatIds}
             seats={activeSeats}
             selectedIds={selectedIds}
-            holdSession={holdSession}
+            hasActiveHold={hasActiveHold}
+            selectionMatchesHold={selectionMatchesHold}
             remainingSeconds={remainingSeconds}
             isSubmitting={isSubmitting}
             isSalesClosed={salesClosed}

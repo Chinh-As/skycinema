@@ -3,6 +3,8 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { seatStatusLabel, type SeatItem } from '../seat-map-logic';
 
+const heldByMeClasses = 'border-2 border-highlight bg-card text-highlight';
+
 interface SeatMapProps {
   rows: readonly string[];
   seats: readonly SeatItem[];
@@ -111,14 +113,18 @@ export function SeatMap({
                   className="grid auto-cols-[minmax(50px,max-content)] grid-rows-1 items-center gap-1.5 sm:gap-2"
                 >
                   {rowSeats.map((seat) => {
-                    const isSelected =
-                      selectedSet.has(seat.id) || heldSet.has(seat.id);
+                    const isSelected = selectedSet.has(seat.id);
                     const isSold = seat.status === 'sold';
                     const isHeldByOther = seat.status === 'held_by_other';
                     const isMaintenanceUnavailable =
                       seat.status === 'unavailable';
                     const isUnavailable =
                       isSold || isHeldByOther || isMaintenanceUnavailable;
+                    const status = isUnavailable
+                      ? seat.status
+                      : heldSet.has(seat.id)
+                        ? 'held_by_me'
+                        : 'available';
                     const isCouple = seat.seatCount === 2;
 
                     const stateClasses = isSelected
@@ -129,7 +135,9 @@ export function SeatMap({
                           ? 'cursor-not-allowed border-dashed border-field/70 bg-locked text-locked-foreground'
                           : isHeldByOther
                             ? 'cursor-not-allowed border-status-draft/50 bg-status-draft-soft text-status-draft'
-                            : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
+                            : status === 'held_by_me'
+                              ? cn(heldByMeClasses, 'hover:bg-accent')
+                              : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
 
                     const sizeClasses = isCouple
                       ? 'min-h-11 min-w-[112px] px-2'
@@ -137,7 +145,7 @@ export function SeatMap({
 
                     const accessibleLabel = `Ghế ${seat.code}, ${
                       isCouple ? 'Ghế đôi (2 chỗ)' : 'Ghế đơn'
-                    }, ${seatStatusLabel(seat.status, isSelected)}`;
+                    }, ${seatStatusLabel(status, isSelected)}`;
 
                     return (
                       <button
@@ -190,6 +198,16 @@ export function SeatMap({
               className="inline-block size-6 rounded-t-lg rounded-b-sm border border-primary bg-primary"
             />
             <span>Đang chọn</span>
+          </span>
+          <span className="inline-flex items-center gap-2 text-muted-foreground">
+            <span
+              aria-hidden="true"
+              className={cn(
+                'inline-block size-6 rounded-t-lg rounded-b-sm',
+                heldByMeClasses,
+              )}
+            />
+            <span>{seatStatusLabel('held_by_me', false)}</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
