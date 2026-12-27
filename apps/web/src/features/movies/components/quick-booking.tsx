@@ -2,7 +2,6 @@ import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { ArrowRight, Clapperboard, Clock, MapPin } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
-import { useBalloonClearance } from '../../../hooks/use-balloon-clearance';
 import {
   formatDayMonth,
   formatDuration,
@@ -91,8 +90,6 @@ export function QuickBooking({
 }) {
   const navigate = useNavigate();
   const ids = useId();
-  const sectionRef = useRef<HTMLElement>(null);
-  useBalloonClearance(sectionRef);
   const [cinemaId, setCinemaId] = useState('');
   const [movieId, setMovieId] = useState('');
   const [showtimeId, setShowtimeId] = useState('');
@@ -198,7 +195,6 @@ export function QuickBooking({
     <section
       id={id}
       aria-labelledby={`${ids}-title`}
-      ref={sectionRef}
       className={cn('relative z-20 scroll-mt-40', className)}
     >
       <h2
@@ -218,6 +214,7 @@ export function QuickBooking({
           className="booking-balloon sky-anim pointer-events-none absolute right-5 bottom-[calc(100%-14px)] z-10 w-[72px] motion-safe:animate-[balloon-bob_5.6s_ease-in-out_infinite] md:right-10 md:w-24 lg:right-[5.5%] lg:bottom-[calc(100%-16px)] lg:w-[124px]"
         />
         <form
+          data-may-avoid
           onSubmit={handleSubmit}
           aria-describedby={`${ids}-hint`}
           className="sky-glass grid gap-1 rounded-[30px] p-3 md:grid-cols-2 md:gap-2 lg:min-h-[120px] lg:grid-cols-[1fr_1.12fr_1.12fr_auto] lg:items-center lg:gap-0 lg:rounded-[44px] lg:px-5"

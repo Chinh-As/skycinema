@@ -47,7 +47,7 @@ describe('Live public-only assistant (T054)', () => {
     vi.stubGlobal('fetch', fetchSpy);
 
     const answer = await assistantApi.ask('Đặt vé giúp tôi');
-    expect(answer.segments.map((s) => s.text).join('')).toContain(
+    expect(answer.lead.map((s) => s.text).join('')).toContain(
       'không đặt, giữ chỗ',
     );
 
