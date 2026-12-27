@@ -32,6 +32,8 @@ interface PaymentRow {
   currency: 'VND';
   status: PaymentTransactionResponse['data']['status'];
   expires_at: Date | string;
+  gateway: 'simulator' | 'momo_sandbox';
+  gateway_checkout_url: string | null;
 }
 export type PaymentService = ReturnType<typeof createPaymentService>;
 export function createPaymentService(options: {
@@ -41,6 +43,7 @@ export function createPaymentService(options: {
   now?: () => Date;
   gateway?: PaymentGatewayAdapter;
   maxWebhookAttempts?: number;
+  provider?: 'simulator' | 'momo_sandbox';
 }) {
   const now = options.now ?? (() => new Date());
   const gateway = options.gateway ?? new SimulatorGatewayAdapter();
@@ -56,6 +59,8 @@ export function createPaymentService(options: {
         currency: row.currency,
         status: row.status,
         checkoutUrl: url.toString(),
+        gateway: row.gateway,
+        gatewayCheckoutUrl: row.gateway_checkout_url ?? null,
         expiresAtIso: new Date(row.expires_at).toISOString(),
       },
     };
@@ -91,6 +96,15 @@ export function createPaymentService(options: {
         return { fresh: false, response: (await this.get(previous.id))! };
       }
       const expires = new Date(input.expiresAtIso);
+      if (
+        options.provider === 'momo_sandbox' &&
+        (input.amountVnd < 1000 || input.amountVnd > 50_000_000)
+      )
+        throw new PaymentError(
+          400,
+          'INVALID_MOMO_AMOUNT',
+          'MoMo Sandbox hỗ trợ số tiền từ 1.000 đến 50.000.000 đ.',
+        );
       if (expires <= at || expires.getTime() > at.getTime() + 5 * 60000)
         throw new PaymentError(
           400,
@@ -110,6 +124,10 @@ export function createPaymentService(options: {
           currency: input.currency,
           description: input.description,
           status: 'pending',
+          gateway: options.provider ?? 'simulator',
+          gateway_phase: options.provider === 'momo_sandbox' ? 'init' : 'done',
+          gateway_next_attempt_at:
+            options.provider === 'momo_sandbox' ? at : null,
           expires_at: expires,
           created_at: at,
           updated_at: at,
@@ -216,6 +234,12 @@ export function createPaymentService(options: {
           );
         }
         const amountVnd = params.input.amountVnd ?? payment.amount_vnd;
+        if (payment.gateway === 'momo_sandbox' && amountVnd < 1000)
+          throw new PaymentError(
+            400,
+            'INVALID_MOMO_REFUND_AMOUNT',
+            'MoMo yêu cầu số tiền hoàn tối thiểu 1.000 đ.',
+          );
         if (amountVnd <= 0 || amountVnd > payment.amount_vnd) {
           throw new PaymentError(
             400,
@@ -232,6 +256,9 @@ export function createPaymentService(options: {
           amount_vnd: amountVnd,
           reason: params.input.reason,
           status: 'pending' as const,
+          gateway_phase: payment.gateway === 'momo_sandbox' ? 'init' : 'done',
+          gateway_next_attempt_at:
+            payment.gateway === 'momo_sandbox' ? at : null,
           failure_code: null,
           completed_at: null,
           created_at: at,
@@ -242,6 +269,23 @@ export function createPaymentService(options: {
       });
 
       const { payment, refund: stableRefund, fresh } = refund;
+      if (payment.gateway === 'momo_sandbox') {
+        return {
+          fresh,
+          response: paymentRefundResponseSchema.parse({
+            data: {
+              refundId: stableRefund.id,
+              paymentId: payment.id,
+              amountVnd: stableRefund.amount_vnd,
+              reason: stableRefund.reason,
+              status: stableRefund.status,
+              completedAtIso: stableRefund.completed_at
+                ? new Date(stableRefund.completed_at).toISOString()
+                : null,
+            },
+          }),
+        };
+      }
       if (stableRefund.status === 'succeeded') {
         return {
           fresh: false,

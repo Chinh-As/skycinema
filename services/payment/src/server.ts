@@ -1,6 +1,7 @@
 import pino from 'pino';
 import { startGracefulServer, startTelemetry } from '@skycinema/service-kit';
-import { createAppWithLifecycle } from './app';
+import { createAppWithLifecycle, configuredMomoService } from './app';
+import { startMomoWorker } from './modules/momo/service';
 import { env } from './config';
 import { db } from './db';
 import {
@@ -10,6 +11,15 @@ import {
 
 const logger = pino({ level: env.LOG_LEVEL });
 const telemetryPromise = startTelemetry({ serviceName: 'skycinema-payment' });
+const momoService = configuredMomoService();
+const momoWorker = momoService
+  ? startMomoWorker(momoService, () =>
+      logger.error(
+        { code: 'MOMO_WORKER_ERROR' },
+        'MoMo worker retained jobs for recovery',
+      ),
+    )
+  : null;
 
 const worker =
   env.PAYMENT_CALLBACK_ENABLED === 'true'
@@ -50,10 +60,14 @@ startGracefulServer({
   port: env.PORT,
   logger,
   setDraining,
-  shutdownTimeoutMs: env.PAYMENT_CALLBACK_TIMEOUT_MS + 10_000,
+  shutdownTimeoutMs: Math.max(
+    env.PAYMENT_CALLBACK_TIMEOUT_MS + 10_000,
+    momoWorker ? env.MOMO_TIMEOUT_MS * 2 + 15_000 : 0,
+  ),
   onShutdown: async () => {
     const telemetry = await telemetryPromise;
     await worker?.stop();
+    await momoWorker?.stop();
     await closeRateLimitStore();
     await telemetry.shutdown();
     await db.destroy();

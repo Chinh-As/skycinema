@@ -22,6 +22,44 @@ import {
 } from '@skycinema/contracts';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/payments/momo/ipn',
+  summary:
+    'MoMo Sandbox notification authenticated by HMAC signature, not browser return parameters',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({
+            partnerCode: z.string(),
+            orderId: z.string().uuid(),
+            requestId: z.string().uuid(),
+            amount: z.number().int().min(1000).max(50000000),
+            transId: z.union([
+              z.number().int().nonnegative(),
+              z.string().regex(/^\d{1,20}$/),
+            ]),
+            resultCode: z.number().int(),
+            responseTime: z.number().int().nonnegative(),
+            orderInfo: z.string(),
+            orderType: z.string(),
+            payType: z.string(),
+            extraData: z.string(),
+            message: z.string(),
+            signature: z.string().regex(/^[a-f0-9]{64}$/i),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    204: { description: 'Notification accepted, no content' },
+    401: { description: 'Invalid payload or signature' },
+    400: { description: 'Request ID mismatch' },
+    500: { description: 'Unable to persist notification; provider must retry' },
+  },
+});
 
 function toOpenApiSchemaComponent(schema: z.ZodType) {
   const json = z.toJSONSchema(schema) as Record<string, unknown>;
@@ -56,7 +94,7 @@ registry.registerComponent('securitySchemes', 'CoreServiceSecret', {
 registry.registerPath({
   method: 'post',
   path: '/api/v1/payments/transactions',
-  summary: 'Core creates a simulated payment transaction',
+  summary: 'Core creates a payment transaction using the configured gateway',
   security: [{ CoreServiceSecret: [] }],
   request: {
     body: {

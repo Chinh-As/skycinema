@@ -138,6 +138,47 @@ describe('Payment production config', () => {
   });
 });
 
+describe('MoMo Sandbox configuration', () => {
+  const momo = {
+    ...paymentProd,
+    PAYMENT_GATEWAY: 'momo_sandbox',
+    PAYMENT_SIMULATION_ENABLED: 'false',
+    PAYMENT_CALLBACK_ENABLED: 'true',
+    PAYMENT_CALLBACK_URL:
+      'https://core.example/api/v1/internal/bookings/payment-callback',
+    MOMO_PARTNER_CODE: 'test-partner',
+    MOMO_ACCESS_KEY: 'test-access',
+    MOMO_SECRET_KEY: 'test-secret',
+    MOMO_IPN_URL: 'https://payment.example/api/v1/payments/momo/ipn',
+  };
+  it('keeps simulator as the default and accepts complete Sandbox config', () => {
+    expect(parsePaymentEnv(paymentProd).PAYMENT_GATEWAY).toBe('simulator');
+    expect(parsePaymentEnv(momo).PAYMENT_GATEWAY).toBe('momo_sandbox');
+  });
+  it.each([
+    'MOMO_PARTNER_CODE',
+    'MOMO_ACCESS_KEY',
+    'MOMO_SECRET_KEY',
+    'MOMO_IPN_URL',
+  ] as const)('rejects missing %s', (key) => {
+    expect(() => parsePaymentEnv({ ...momo, [key]: '' })).toThrow(key);
+  });
+  it('requires callbacks, disables simulation and enforces public HTTPS IPN path', () => {
+    expect(() =>
+      parsePaymentEnv({ ...momo, PAYMENT_SIMULATION_ENABLED: 'true' }),
+    ).toThrow('PAYMENT_SIMULATION_ENABLED');
+    expect(() =>
+      parsePaymentEnv({ ...momo, PAYMENT_CALLBACK_ENABLED: 'false' }),
+    ).toThrow('PAYMENT_CALLBACK_ENABLED');
+    expect(() =>
+      parsePaymentEnv({ ...momo, MOMO_IPN_URL: 'http://localhost:3002/wrong' }),
+    ).toThrow('MOMO_IPN_URL');
+    expect(() => parsePaymentEnv({ ...momo, MOMO_TIMEOUT_MS: '5000' })).toThrow(
+      'MOMO_TIMEOUT_MS',
+    );
+  });
+});
+
 describe('Notification production config', () => {
   it('accepts strong secrets and a 64-hex payload key', () => {
     expect(parseNotificationEnv(notificationProd).ENABLE_API_DOCS).toBe(false);
