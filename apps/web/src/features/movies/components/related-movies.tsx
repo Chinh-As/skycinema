@@ -1,6 +1,6 @@
 import { useRelatedMovies } from '../hooks/use-movies';
 import type { MovieLinkState } from './movie-card';
-import { MovieGrid } from './movie-grid';
+import { MovieListing } from './movie-listing-card';
 
 export function RelatedMovies({
   movieId,
@@ -13,21 +13,14 @@ export function RelatedMovies({
   if (!movies?.length) return null;
 
   return (
-    <section
-      aria-labelledby="related-movies"
-      className="mt-10 border-t border-border pt-8 md:mt-12"
-    >
+    <section aria-labelledby="related-movies" className="mt-12 md:mt-14">
       <h2
         id="related-movies"
-        className="mb-6 font-display text-[34px] leading-tight text-foreground md:text-[38px]"
+        className="mb-5 font-display text-[30px] leading-tight text-foreground md:text-[36px]"
       >
         Phim cùng thể loại
       </h2>
-      <MovieGrid
-        movies={movies}
-        linkState={linkState}
-        className="md:grid-cols-4"
-      />
+      <MovieListing movies={movies.slice(0, 4)} linkState={linkState} />
     </section>
   );
 }

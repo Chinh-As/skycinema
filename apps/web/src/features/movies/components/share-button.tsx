@@ -16,8 +16,10 @@ function canOpenShareSheet() {
 
 export function ShareButton({
   movie,
+  className,
 }: {
   movie: Pick<MovieDetail, 'id' | 'title'>;
+  className?: string;
 }) {
   const { toast } = useToast();
   const [manualOpen, setManualOpen] = useState(false);
@@ -48,7 +50,12 @@ export function ShareButton({
 
   return (
     <>
-      <Button size="lg" variant="secondary" onClick={() => void share()}>
+      <Button
+        size="lg"
+        variant="secondary"
+        onClick={() => void share()}
+        className={className}
+      >
         <Share2 aria-hidden="true" />
         Chia sẻ
       </Button>
