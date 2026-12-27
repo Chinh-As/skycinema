@@ -148,11 +148,14 @@ export const routes: RouteObject[] = [
       {
         path: 'lookup',
         handle: { title: 'Tra cứu vé' } satisfies RouteHandle,
-        lazy: async () => ({
-          Component: (
-            await import('./features/bookings/pages/ticket-lookup-page')
-          ).default,
-        }),
+        lazy: async () => {
+          const module =
+            await import('./features/bookings/pages/ticket-lookup-page');
+          return {
+            Component: module.default,
+            action: module.ticketLookupAction,
+          };
+        },
       },
       {
         path: 'bookings',

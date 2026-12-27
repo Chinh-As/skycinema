@@ -424,5 +424,147 @@ describe.skipIf(!pgUrl && !requirePg)(
       expect(mismatchAck.accepted).toBe(true);
       expect(mismatchAck.refundStatus).toBe('refunded');
     });
+
+    it('supports cancelling pending_payment and 2 consecutive book -> pay -> cancel cycles on the same seat', async () => {
+      const now = new Date();
+      const startsAt = new Date(now.getTime() + 3 * 60 * 60_000);
+      const showtimeId = `st-cycle-${randomUUID()}`;
+      const actor = { type: 'user' as const, id: 'user-cycle' };
+
+      // Round 0: pending_payment -> cancel immediately (refundStatus: 'none')
+      const pendingHoldId = randomUUID();
+      const pendingBookingId = randomUUID();
+      createdHoldIds.push(pendingHoldId);
+      createdBookingIds.push(pendingBookingId);
+      await db('seat_holds').insert({
+        id: pendingHoldId,
+        showtime_id: showtimeId,
+        holder_type: 'user',
+        user_id: actor.id,
+        status: 'converted',
+        created_at: now,
+        expires_at: new Date(now.getTime() + 5 * 60_000),
+      });
+      await db('bookings').insert({
+        id: pendingBookingId,
+        seat_hold_id: pendingHoldId,
+        booking_code: `SKC-P-${randomUUID().slice(0, 8).toUpperCase()}`,
+        showtime_id: showtimeId,
+        customer_name: 'Cycle User',
+        customer_email: 'cycle@skycinema.vn',
+        customer_phone: '0901234567',
+        status: 'pending_payment',
+        seats_subtotal_vnd: 75_000,
+        combos_subtotal_vnd: 0,
+        total_vnd: 75_000,
+        refund_status: 'none',
+        hold_expires_at: new Date(now.getTime() + 5 * 60_000),
+        created_at: now,
+        updated_at: now,
+      });
+      await db('booking_seats').insert({
+        id: randomUUID(),
+        booking_id: pendingBookingId,
+        showtime_id: showtimeId,
+        seat_id: 'seat-A1',
+        seat_code: 'A1',
+        seat_type: 'standard',
+        seat_count: 1,
+        unit_price_vnd: 75_000,
+        is_active: true,
+      });
+
+      const pendingCancel = await cancelBookingAtomic(db, {
+        bookingId: pendingBookingId,
+        showtimeStartsAt: startsAt,
+        actor,
+      });
+      expect(pendingCancel.refundStatus).toBe('none');
+      expect(pendingCancel.refundAmountVnd).toBe(0);
+      expect(pendingCancel.releasedSeats?.seatIds).toEqual(['seat-A1']);
+
+      // Round 1 & 2: Book seat-A1 -> Pay -> Cancel -> Rebook seat-A1 -> Pay -> Cancel
+      const ticketCodes: string[] = [];
+      for (const round of [1, 2]) {
+        const holdId = randomUUID();
+        const bookingId = randomUUID();
+        const bookingCode = `SKC-C${round}-${randomUUID().slice(0, 8).toUpperCase()}`;
+        const txId = randomUUID();
+        createdHoldIds.push(holdId);
+        createdBookingIds.push(bookingId);
+
+        await db('seat_holds').insert({
+          id: holdId,
+          showtime_id: showtimeId,
+          holder_type: 'user',
+          user_id: actor.id,
+          status: 'converted',
+          created_at: now,
+          expires_at: new Date(now.getTime() + 5 * 60_000),
+        });
+        await db('bookings').insert({
+          id: bookingId,
+          seat_hold_id: holdId,
+          booking_code: bookingCode,
+          showtime_id: showtimeId,
+          customer_name: 'Cycle User',
+          customer_email: 'cycle@skycinema.vn',
+          customer_phone: '0901234567',
+          status: 'pending_payment',
+          seats_subtotal_vnd: 75_000,
+          combos_subtotal_vnd: 0,
+          total_vnd: 75_000,
+          refund_status: 'none',
+          hold_expires_at: new Date(now.getTime() + 5 * 60_000),
+          created_at: now,
+          updated_at: now,
+        });
+        await db('booking_seats').insert({
+          id: randomUUID(),
+          booking_id: bookingId,
+          showtime_id: showtimeId,
+          seat_id: 'seat-A1',
+          seat_code: 'A1',
+          seat_type: 'standard',
+          seat_count: 1,
+          unit_price_vnd: 75_000,
+          is_active: true,
+        });
+
+        const paid = await handlePaymentCallbackAtomic(db, {
+          paymentEventId: randomUUID(),
+          paymentTransactionId: txId,
+          bookingRef: bookingCode,
+          status: 'succeeded',
+          amountVnd: 75_000,
+          confirmedAtIso: now.toISOString(),
+        });
+        expect(paid.bookingStatus).toBe('confirmed');
+
+        const [ticket] = await db('tickets').where({ booking_id: bookingId });
+        expect(ticket.status).toBe('valid');
+        ticketCodes.push(String(ticket.ticket_code));
+
+        const cancelled = await cancelBookingAtomic(db, {
+          bookingId,
+          showtimeStartsAt: startsAt,
+          actor,
+        });
+        expect(cancelled.bookingStatus).toBe('cancelled');
+        expect(cancelled.refundStatus).toBe('pending');
+        expect(cancelled.releasedSeats?.seatIds).toEqual(['seat-A1']);
+
+        const [voidedTicket] = await db('tickets').where({ id: ticket.id });
+        expect(voidedTicket.status).toBe('voided');
+      }
+
+      expect(ticketCodes[0]).not.toBe(ticketCodes[1]);
+      const activeRows = await db('booking_seats').where({
+        showtime_id: showtimeId,
+        seat_id: 'seat-A1',
+        is_active: true,
+      });
+      expect(activeRows).toHaveLength(0);
+    });
   },
 );

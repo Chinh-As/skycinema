@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { cancelBookingAtomic } from '../services/core/src/modules/bookings/booking-cancellation.repository';
 import { BookingCancellationService } from '../services/core/src/modules/bookings/booking-cancellation.service';
 
-function database(options: { checkedIn?: boolean } = {}) {
+function database(options: { checkedIn?: boolean; status?: string } = {}) {
   const updates: Array<{ table: string; values: unknown }> = [];
   const inserts: Array<{ table: string; values: unknown }> = [];
   const booking = {
     id: 'booking-1',
     booking_code: 'SKY-BOOKING-1',
     customer_email: 'customer@example.com',
-    status: 'confirmed',
+    status: options.status ?? 'confirmed',
     total_vnd: 300000,
     payment_transaction_ref: 'payment-1',
     refund_status: 'none',
@@ -119,6 +119,46 @@ describe('atomic booking cancellation', () => {
       bookingCode: 'SKY-BOOKING-1',
       refundAmountVnd: 300000,
       refundStatus: 'pending',
+    });
+  });
+
+  it('cancels pending_payment booking immediately with refundStatus none and frees seats without refund outbox', async () => {
+    const { db, updates, inserts } = database({ status: 'pending_payment' });
+    const result = await cancelBookingAtomic(db, {
+      bookingId: 'booking-1',
+      showtimeStartsAt: new Date('2026-12-22T10:10:00.000Z'),
+      actor: { type: 'user', id: 'customer-1' },
+    });
+
+    expect(result).toMatchObject({
+      bookingId: 'booking-1',
+      bookingStatus: 'cancelled',
+      refundStatus: 'none',
+      refundAmountVnd: 0,
+      refundId: null,
+      releasedSeats: { showtimeId: 'show-1', seatIds: ['A1'] },
+    });
+    expect(updates).toEqual([
+      expect.objectContaining({
+        table: 'bookings',
+        values: expect.objectContaining({
+          status: 'cancelled',
+          refund_status: 'none',
+        }),
+      }),
+      expect.objectContaining({
+        table: 'booking_seats',
+        values: { is_active: false },
+      }),
+    ]);
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]).toMatchObject({
+      table: 'booking_status_history',
+      values: {
+        from_status: 'pending_payment',
+        to_status: 'cancelled',
+        actor_id: 'customer-1',
+      },
     });
   });
 
@@ -278,5 +318,21 @@ describe('BookingCancellationService RBAC and refund fallback', () => {
       { reason: 'booking_cancelled', amountVnd: 250_000 },
       expect.any(String),
     );
+  });
+
+  it('rejects retryRefund for unpaid cancelled bookings with refundStatus none', async () => {
+    const userCtx = {
+      auth: { userId: 'customer-1', role: 'user' as const, cinemaIds: [] },
+      guestSessionHash: null,
+      lookupBookingIds: [],
+      primaryActor: null,
+    };
+    const { service, paymentServiceClient } = makeService(
+      makeBooking({ status: 'cancelled', refundStatus: 'none' }),
+    );
+    await expect(
+      service.retryRefund('booking-1', userCtx),
+    ).rejects.toMatchObject({ status: 409, code: 'CANCELLATION_NOT_ALLOWED' });
+    expect(paymentServiceClient.refundTransaction).not.toHaveBeenCalled();
   });
 });

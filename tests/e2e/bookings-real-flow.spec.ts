@@ -97,6 +97,39 @@ test.describe('Spec 007 Real Seat Map, Hold, Booking & Ticket Lookup Flow', () =
       },
     );
 
+    await page.route(`**/api/v1/holds/${HOLD_ID}`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            holdId: HOLD_ID,
+            showtimeId: SHOWTIME_ID,
+            movieId: 'movie-1',
+            movieTitle: 'Đào, Phở và Piano',
+            ageRating: 'T13',
+            formatLabel: '2D Phụ đề',
+            cinemaId: 'cinema-1',
+            cinemaName: 'SkyCinema Nguyễn Trãi',
+            roomName: 'Phòng 03',
+            startsAtIso: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+            seats: [
+              {
+                id: 'seat-A1',
+                code: 'A1',
+                type: 'standard',
+                seatCount: 1,
+                unitPriceVnd: 75_000,
+              },
+            ],
+            seatsSubtotalVnd: 75_000,
+            expiresAtIso: holdExpiresAtIso,
+            serverNowIso: new Date().toISOString(),
+          },
+        }),
+      });
+    });
+
     await page.route('**/api/v1/bookings/lookup', async (route) => {
       await route.fulfill({
         status: 200,
@@ -133,13 +166,14 @@ test.describe('Spec 007 Real Seat Map, Hold, Booking & Ticket Lookup Flow', () =
     });
     await expect(unavailableBtn).toBeDisabled();
 
-    // Select A1 and create hold
-    await page.getByRole('button', { name: '1', exact: true }).click();
+    // Select A1 and create hold -> redirects directly to /checkout/:holdId
+    await page
+      .getByRole('button', { name: 'Tăng số lượng vé Người lớn' })
+      .click();
     await page.getByRole('button', { name: /Ghế A1.*Trống/i }).click();
     await page.getByRole('button', { name: /Giữ ghế/i }).click();
-    await expect(
-      page.getByRole('button', { name: 'Đã giữ ghế · Tiếp tục' }),
-    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/checkout/${HOLD_ID}$`));
+    await expect(page.getByText('Thời gian giữ ghế còn lại')).toBeVisible();
 
     // Lookup ticket by code + email
     await page.goto('/lookup');

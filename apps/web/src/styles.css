@@ -1541,3 +1541,63 @@ dialog.ui-assistant {
     }
   }
 }
+
+@keyframes hold-clock-second {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hold-clock-minute {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hold-clock-urgent {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.9;
+  }
+}
+
+.hold-clock-second-hand {
+  transform-box: view-box;
+  transform-origin: 22px 22px;
+  animation: hold-clock-second 60s linear infinite;
+}
+
+.hold-clock-minute-hand {
+  transform-box: view-box;
+  transform-origin: 22px 22px;
+  animation: hold-clock-minute 300s linear infinite;
+}
+
+.hold-clock-urgent {
+  animation: hold-clock-urgent 1.6s ease-in-out infinite;
+}
+
+.hold-clock-paused .hold-clock-second-hand,
+.hold-clock-paused .hold-clock-minute-hand,
+.hold-clock-paused.hold-clock-urgent {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hold-clock-second-hand,
+  .hold-clock-minute-hand,
+  .hold-clock-urgent {
+    animation: none;
+  }
+}
