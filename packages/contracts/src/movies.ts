@@ -33,6 +33,8 @@ export const FEATURED_RANK_MAX = 20;
 export const MOVIE_PAGE_SIZE_MAX = 100;
 export const MOVIE_SUGGESTION_LIMIT = 6;
 export const RELATED_MOVIE_LIMIT = 4;
+export const LOW_SEATS_RATIO = 0.1;
+export const SEAT_AVAILABILITIES = ['low', 'sold-out'] as const;
 export const MOVIE_GENRES_MAX = 5;
 
 const id = z.uuid();
@@ -209,6 +211,33 @@ export const movieListResponseSchema = z.object({
   data: z.array(movieSchema),
   pagination: paginationSchema,
 });
+export const showtimeOptionsSchema = z.object({
+  dates: z.array(z.iso.date()),
+  cinemas: z.array(z.object({ id: z.uuid(), name: z.string() })),
+  movies: z.array(
+    z.object({
+      id: z.uuid(),
+      title: z.string(),
+      dates: z.array(z.iso.date()),
+    }),
+  ),
+});
+export const showtimeOptionsResponseSchema = z.object({
+  data: showtimeOptionsSchema,
+});
+export const seatAvailabilityQuerySchema = z.object({
+  cinemaId: z.uuid().optional(),
+  movieId: z.uuid().optional(),
+  date: z.iso.date().optional(),
+});
+export const seatAvailabilityResponseSchema = z.object({
+  data: z.array(
+    z.object({
+      showtimeId: z.uuid(),
+      availability: z.enum(SEAT_AVAILABILITIES),
+    }),
+  ),
+});
 export const movieItemsResponseSchema = z.object({
   data: z.array(movieSchema),
 });
@@ -233,6 +262,9 @@ export type AdminMovieDto = z.infer<typeof adminMovieSchema>;
 export type NextShowtimeDto = z.infer<typeof nextShowtimeSchema>;
 export type GenreDto = z.infer<typeof genreSchema>;
 export type AdminGenreDto = z.infer<typeof adminGenreSchema>;
+export type ShowtimeOptionsDto = z.infer<typeof showtimeOptionsSchema>;
+export type SeatAvailabilityQuery = z.infer<typeof seatAvailabilityQuerySchema>;
+export type SeatAvailability = (typeof SEAT_AVAILABILITIES)[number];
 export type AdminMovieSort = (typeof ADMIN_MOVIE_SORTS)[number];
 export type AdminMovieCondition = (typeof ADMIN_MOVIE_CONDITIONS)[number];
 export type MovieSort = (typeof MOVIE_SORTS)[number];

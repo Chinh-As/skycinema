@@ -18,6 +18,9 @@ import {
   movieResponseSchema,
   movieSuggestQuerySchema,
   movieUpdateSchema,
+  seatAvailabilityQuerySchema,
+  seatAvailabilityResponseSchema,
+  showtimeOptionsResponseSchema,
 } from '@skycinema/contracts';
 
 type PathConfig = Parameters<OpenAPIRegistry['registerPath']>[0];
@@ -56,6 +59,27 @@ export function registerMoviesOpenApi(registry: OpenAPIRegistry) {
       summary: 'Gợi ý autocomplete (tối đa 6 phim)',
       request: { query: movieSuggestQuerySchema },
       responses: { 200: json('Gợi ý', movieItemsResponseSchema), 400: invalid },
+    },
+    {
+      method: 'get',
+      path: '/api/v1/movies/showtime-options',
+      summary: 'Ngày, rạp và phim đang có suất, dùng cho bộ lọc',
+      responses: {
+        200: json('Lựa chọn của bộ lọc', showtimeOptionsResponseSchema),
+      },
+    },
+    {
+      method: 'get',
+      path: '/api/v1/movies/seat-availability',
+      summary: 'Các suất sắp hết chỗ hoặc đã hết chỗ',
+      request: { query: seatAvailabilityQuerySchema },
+      responses: {
+        200: json(
+          'Chỉ gồm suất sắp hết hoặc đã hết chỗ',
+          seatAvailabilityResponseSchema,
+        ),
+        400: invalid,
+      },
     },
     {
       method: 'get',

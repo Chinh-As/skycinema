@@ -130,9 +130,20 @@ function availableSeats(db: Knex) {
     .whereRaw('seat.room_id = s.room_id AND seat.is_available');
 }
 
-function openShowtimes(
+function unsoldSeats(db: Knex) {
+  return availableSeats(db).whereNotExists(
+    db('booking_seats as bs')
+      .join('bookings as b', 'b.id', 'bs.booking_id')
+      .select(db.raw('1'))
+      .where({ 'bs.is_active': true, 'b.status': 'confirmed' })
+      .whereRaw('bs.showtime_id = s.id::text AND bs.seat_id = seat.id::text'),
+  );
+}
+
+export function openShowtimes(
   db: Knex,
   { cinemaId, date, format, timeSlot }: ShowtimeFilters = {},
+  cutoffMs = ONLINE_SALES_CUTOFF_MS,
 ) {
   const local = `(s.starts_at AT TIME ZONE '${VN_TIME_ZONE}')`;
   const showtimes = db('showtimes as s')
@@ -143,9 +154,7 @@ function openShowtimes(
       'r.is_active': true,
       'c.is_active': true,
     })
-    .whereRaw("s.starts_at > now() + ? * interval '1 millisecond'", [
-      ONLINE_SALES_CUTOFF_MS,
-    ])
+    .whereRaw("s.starts_at > now() + ? * interval '1 millisecond'", [cutoffMs])
     .whereExists(availableSeats(db))
     .whereNotExists(unpricedSeats(db));
   if (cinemaId) showtimes.andWhere('r.cinema_id', cinemaId);
@@ -188,7 +197,9 @@ async function loadNextShowtimes(
   const rows = await openShowtimes(db, filters)
     .whereIn('s.movie_id', movieIds)
     .distinctOn('s.movie_id')
-    .orderBy(['s.movie_id', 's.starts_at', 's.id'])
+    .orderByRaw('s.movie_id, EXISTS ? DESC, s.starts_at, s.id', [
+      unsoldSeats(db),
+    ])
     .select<
       { movie_id: string; id: string; starts_at: Date; cinema_name: string }[]
     >('s.movie_id', 's.id', 's.starts_at', 'c.name as cinema_name');

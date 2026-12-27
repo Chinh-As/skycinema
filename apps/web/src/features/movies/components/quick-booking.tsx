@@ -64,6 +64,7 @@ function showtimeOption(showtime: ShowtimeWithMovie): PickerOption {
     : showtime.soldOut
       ? 'Hết chỗ'
       : null;
+  const seats = showtime.almostFull ? 'Sắp hết chỗ, ' : '';
   return {
     id: showtime.id,
     text: formatTime(showtime.startsAt),
@@ -74,7 +75,7 @@ function showtimeOption(showtime: ShowtimeWithMovie): PickerOption {
           {formatTime(showtime.startsAt)}
         </span>
         <span className="block text-[13px] leading-5 text-muted-foreground">
-          {blocked ?? `${showtime.format}, ${showtime.roomName}`}
+          {blocked ?? `${seats}${showtime.format}, ${showtime.roomName}`}
         </span>
       </>
     ),

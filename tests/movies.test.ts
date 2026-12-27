@@ -13,6 +13,8 @@ import {
   movieListResponseSchema,
   movieResponseSchema,
   scheduleListSchema,
+  seatAvailabilityResponseSchema,
+  showtimeOptionsResponseSchema,
 } from '@skycinema/contracts';
 import { createApp } from '../services/core/src/app';
 import {
@@ -827,6 +829,60 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         { showtime_id: id, seat_type: 'standard', price_vnd: 75_000 },
         { showtime_id: id, seat_type: 'vip', price_vnd: 95_000 },
       ]);
+      return id;
+    }
+
+    async function takeSeats(
+      showtimeId: string,
+      seats: { id: string; code: string; seat_type: string }[],
+      status: 'held' | 'confirmed' | 'pending_payment',
+      expiresInMs = 60_000,
+    ) {
+      const guest = randomUUID().replaceAll('-', '').repeat(2);
+      const createdAt = new Date(Date.now() - 3_600_000);
+      const expiresAt = new Date(Date.now() + expiresInMs);
+      const [hold] = await database('seat_holds')
+        .insert({
+          showtime_id: showtimeId,
+          holder_type: 'guest',
+          guest_session_hash: guest,
+          status: status === 'held' ? 'active' : 'converted',
+          created_at: createdAt,
+          expires_at: expiresAt,
+        })
+        .returning('id');
+      const items = seats.map((seat) => ({
+        showtime_id: showtimeId,
+        seat_id: seat.id,
+        seat_code: seat.code,
+        seat_type: seat.seat_type,
+        seat_count: seat.seat_type === 'couple' ? 2 : 1,
+        unit_price_vnd: 75_000,
+      }));
+      if (status === 'held') {
+        await database('seat_hold_items').insert(
+          items.map((item) => ({ ...item, hold_id: hold.id })),
+        );
+        return;
+      }
+      const [booking] = await database('bookings')
+        .insert({
+          booking_code: `TEST-${randomUUID().slice(0, 8)}`,
+          seat_hold_id: hold.id,
+          showtime_id: showtimeId,
+          guest_session_hash: guest,
+          customer_name: 'Khách thử',
+          customer_email: 'khach@sky.test',
+          customer_phone: '0900000000',
+          seats_subtotal_vnd: 75_000,
+          total_vnd: 75_000,
+          status,
+          hold_expires_at: expiresAt,
+        })
+        .returning('id');
+      await database('booking_seats').insert(
+        items.map((item) => ({ ...item, booking_id: booking.id })),
+      );
     }
 
     async function movieIds(query: Record<string, string>) {
@@ -956,6 +1012,145 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
       expect(await nextOf({ format: '2D' })).toMatchObject({
         startsAtIso: new Date(`${tomorrow}T20:30:00+07:00`).toISOString(),
       });
+    });
+
+    it('lists filter options that match the public schedule', async () => {
+      const response = await request(app)
+        .get('/api/v1/movies/showtime-options')
+        .expect(200);
+      const { data } = showtimeOptionsResponseSchema.parse(response.body);
+      const rows: { movieId: string; cinemaId: string; startsAtIso: string }[] =
+        [];
+      for (let page = 1; ; page += 1) {
+        const schedule = scheduleListSchema.parse(
+          (
+            await request(app)
+              .get('/api/v1/showtimes')
+              .query({ page: String(page), pageSize: '100' })
+              .expect(200)
+          ).body,
+        );
+        rows.push(...schedule.data);
+        if (page * 100 >= schedule.pagination.total) break;
+      }
+      const dayOf = (iso: string) =>
+        new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(0, 10);
+      const unique = (values: string[]) => [...new Set(values)].sort();
+      expect(data.dates).toEqual(
+        unique(rows.map((row) => dayOf(row.startsAtIso))),
+      );
+      expect(data.cinemas.map((cinema) => cinema.id).sort()).toEqual(
+        unique(rows.map((row) => row.cinemaId)),
+      );
+      expect(
+        data.movies
+          .flatMap(({ id, dates }) => dates.map((date) => `${id} ${date}`))
+          .sort(),
+      ).toEqual(
+        unique(rows.map((row) => `${row.movieId} ${dayOf(row.startsAtIso)}`)),
+      );
+    });
+
+    it('reports showtimes that are nearly full or sold out', async () => {
+      const fullCinemaId = randomUUID();
+      const roomId = randomUUID();
+      await database('cinemas').insert({
+        id: fullCinemaId,
+        code: 'FULL-CINEMA',
+        name: 'Rạp đông khách',
+        address: 'Địa chỉ kiểm thử',
+      });
+      await database('rooms').insert({
+        id: roomId,
+        cinema_id: fullCinemaId,
+        code: 'FULL',
+        name: 'Phòng 10 chỗ',
+      });
+      const seats = await database('seats')
+        .insert([
+          ...Array.from({ length: 8 }, (_, index) => ({
+            room_id: roomId,
+            code: `A${index + 1}`,
+            row_label: 'A',
+            column_number: index + 1,
+            seat_type: 'standard',
+          })),
+          {
+            room_id: roomId,
+            code: 'B1-B2',
+            row_label: 'B',
+            column_number: 1,
+            seat_type: 'couple',
+          },
+        ])
+        .returning(['id', 'code', 'seat_type']);
+      const day = dayFromNow(3);
+      const full = await addShowtime(roomId, movie(2), '2D', `${day}T09:00`);
+      const later = await addShowtime(
+        roomId,
+        movie(2),
+        '2D',
+        `${dayFromNow(6)}T09:00`,
+      );
+      await database('price_rules').insert(
+        [full, later].map((showtime_id) => ({
+          showtime_id,
+          seat_type: 'couple',
+          price_vnd: 150_000,
+        })),
+      );
+      const [a7, a8] = seats.slice(6, 8);
+      const availability = async (query: Record<string, string> = {}) => {
+        const response = await request(app)
+          .get('/api/v1/movies/seat-availability')
+          .query({ cinemaId: fullCinemaId, ...query })
+          .expect(200);
+        return seatAvailabilityResponseSchema.parse(response.body).data;
+      };
+      const low = [{ showtimeId: full, availability: 'low' }];
+      const nextShowtimeId = async () => {
+        const response = await request(app)
+          .get('/api/v1/movies')
+          .query({ cinemaId: fullCinemaId })
+          .expect(200);
+        return movieListResponseSchema.parse(response.body).data[0]
+          ?.nextShowtime?.id;
+      };
+
+      expect(await availability()).toEqual([]);
+      await takeSeats(full, [...seats.slice(0, 6), seats[8]], 'confirmed');
+      await takeSeats(full, [a7], 'held', -1_000);
+      await database('seat_hold_items').update({ is_active: false });
+      await takeSeats(full, [a7], 'pending_payment', -1_000);
+      expect(await availability()).toEqual([]);
+
+      await takeSeats(full, [a8], 'held');
+      expect(await availability()).toEqual(low);
+      await database('booking_seats')
+        .where({ seat_id: a7.id })
+        .update({ is_active: false });
+      await takeSeats(full, [a7], 'held');
+      expect(await availability()).toEqual(low);
+      expect(await nextShowtimeId()).toBe(full);
+
+      await takeSeats(full, [a7, a8], 'confirmed');
+      expect(await availability()).toEqual([
+        { showtimeId: full, availability: 'sold-out' },
+      ]);
+      expect(await availability({ movieId: movie(2), date: day })).toHaveLength(
+        1,
+      );
+      expect(await availability({ movieId: movie(3) })).toEqual([]);
+      expect(await availability({ date: dayFromNow(6) })).toEqual([]);
+      expect(await nextShowtimeId()).toBe(later);
+
+      await request(app)
+        .get('/api/v1/movies/seat-availability?date=hom-nay')
+        .expect(400);
+      await database('cinemas')
+        .where({ id: fullCinemaId })
+        .update({ is_active: false });
+      expect(await availability()).toEqual([]);
     });
 
     it('returns null as nearest showtime when the cinema is closed', async () => {
