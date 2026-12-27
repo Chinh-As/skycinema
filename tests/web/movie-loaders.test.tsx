@@ -19,6 +19,7 @@ import {
   moviesLoader,
   revalidateOnPathChange,
 } from '../../apps/web/src/features/movies/loaders';
+import { ToastProvider } from '../../apps/web/src/components/ui/toast';
 import MovieDetailPage, {
   ErrorBoundary,
 } from '../../apps/web/src/features/movies/pages/movie-detail-page';
@@ -119,7 +120,9 @@ function renderApp(path = '/') {
   );
   render(
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ToastProvider>
+        <RouterProvider router={router} />
+      </ToastProvider>
     </QueryClientProvider>,
   );
   return router;
