@@ -18,6 +18,7 @@ export interface ComboItem {
 }
 
 export interface BookingSeatLine {
+  isStudent?: boolean;
   code: string;
   type: SeatType;
   priceVnd: number;
@@ -254,6 +255,7 @@ export function bookingStatusMeta(status: BookingStatus): {
 }
 
 export interface LiveHoldSeatItem {
+  isStudent?: boolean;
   id: string;
   code: string;
   seatType: 'STANDARD' | 'VIP' | 'COUPLE';
@@ -474,6 +476,7 @@ export function mapBookingDetailToRecord(
     seats: detail.seats.map((s) => ({
       code: s.seatCode,
       type: s.seatType,
+      isStudent: s.isStudent,
       priceVnd: s.unitPriceVnd,
       seatCount: s.seatCount,
     })),

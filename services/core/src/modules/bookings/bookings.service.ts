@@ -106,12 +106,14 @@ export class BookingsService {
     rawSeatIds: readonly string[],
     actor: BookingActor,
     expectedTicketCount?: number,
+    studentSeatIds?: string[],
   ): Promise<CreateSeatHoldResponse['data']> {
     return this.seatHolds.holdSeats(
       showtimeId,
       rawSeatIds,
       actor,
       expectedTicketCount,
+      studentSeatIds,
     );
   }
 

@@ -1,3 +1,4 @@
+import { readDefaultPrices, physicalRates } from './default-prices';
 import type { Knex } from 'knex';
 import { screeningDuration } from './screening-duration';
 import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
@@ -53,7 +54,7 @@ function screenings(db: Knex) {
     .join('cinemas as c', 'c.id', 'r.cinema_id')
     .joinRaw(
       `cross join lateral (
-    select min(p.price_vnd) filter (where types.sellable) as lowest,
+    select min(least(p.price_vnd,p.student_price_vnd)) filter (where types.sellable) as lowest,
            bool_or(types.sellable) and bool_and(coalesce(p.price_vnd between 1 and ?,false)) as complete
     from (select seat_type, bool_or(is_available) as sellable
           from seats where room_id=s.room_id group by seat_type) types
@@ -74,7 +75,9 @@ function screenings(db: Knex) {
       cinemaName: 'c.name',
       format: 's.format',
       status: 's.status',
-      capacityAtSale: 's.capacity_at_sale',
+      capacityAtSale: db.raw(
+        'coalesce(s.adjusted_capacity,s.capacity_at_sale)',
+      ),
       startsAtIso: 's.starts_at',
       endsAtIso: 's.ends_at',
       minPriceVnd: 'ticket.lowest',
@@ -82,7 +85,13 @@ function screenings(db: Knex) {
     .select(
       db.raw(
         `(s.status <> 'on_sale' or s.starts_at <= now() + ? * interval '1 millisecond') as "onlineBookingClosed",
- coalesce((select jsonb_object_agg(p.seat_type,p.price_vnd) from price_rules p where p.showtime_id=s.id),'{}') as prices`,
+ coalesce((select case when bool_or(p.student_price_vnd is not null)
+then jsonb_build_object(
+'adult',max(p.price_vnd) filter(where p.seat_type='standard'),
+'adultCouple',max(p.price_vnd) filter(where p.seat_type='couple'),
+'student',max(p.student_price_vnd) filter(where p.seat_type='standard'),
+'studentCouple',max(p.student_price_vnd) filter(where p.seat_type='couple'))
+else jsonb_object_agg(p.seat_type,p.price_vnd) end from price_rules p where p.showtime_id=s.id),'{}') as prices`,
         [ONLINE_SALES_CUTOFF_MS],
       ),
     );
@@ -161,7 +170,12 @@ async function lockScreening(db: Knex, id: string, scope?: string[]) {
   }>('s.*');
   return found(row);
 }
-async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
+async function fields(
+  db: Knex,
+  input: ShowtimeInput,
+  scope?: string[],
+  opening = false,
+) {
   const rooms = db('rooms as r')
     .join('cinemas as c', 'c.id', 'r.cinema_id')
     .where({ 'r.id': input.roomId, 'r.is_active': true, 'c.is_active': true });
@@ -173,8 +187,14 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
   );
   const movie = found(
     await db('movies')
-      .where({ id: input.movieId, status: 'active' })
+      .where({ id: input.movieId })
+      .where(function () {
+        this.where({ status: 'active' }).orWhere(function () {
+          this.where({ status: 'draft' }).whereNotNull('tmdb_id');
+        });
+      })
       .first(
+        'status',
         'duration_minutes',
         db.raw(
           "release_date <= (?::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS released",
@@ -183,6 +203,11 @@ async function fields(db: Knex, input: ShowtimeInput, scope?: string[]) {
       )
       .forShare(),
   );
+  if (opening && movie.status !== 'active')
+    throw new ScheduleError(
+      'MOVIE_NOT_ACTIVE',
+      'Cần kích hoạt phim trong quản lý phim trước khi mở bán.',
+    );
   if (!movie.released)
     throw new ScheduleError(
       'BEFORE_RELEASE',
@@ -215,9 +240,7 @@ export function createScreening(
   return db.transaction(async (trx) => {
     const { cinemaId, screening } = await fields(trx, input, scope);
     const [row] = await trx('showtimes').insert(screening).returning('id');
-    const defaults = await trx('cinema_default_prices')
-      .where({ cinema_id: cinemaId })
-      .first<PriceSheet>('standard', 'vip', 'couple');
+    const defaults = await readDefaultPrices(trx, cinemaId);
     if (defaults) await writePrices(trx, row.id, defaults);
     return read(trx, row.id);
   });
@@ -314,6 +337,7 @@ export function editScreening(
           ...input,
         },
         scope,
+        'status' in input && input.status === 'on_sale',
       );
       if (
         old.room_id !== screening.room_id &&
@@ -342,17 +366,19 @@ export function savePrices(db: Knex, id: string, prices: PriceSheet) {
   });
 }
 async function writePrices(trx: Knex, id: string, prices: PriceSheet) {
+  const { student, student_couple, ...rates } = physicalRates(prices);
   await trx('price_rules')
     .insert(
-      Object.entries(prices).map(([seat_type, price_vnd]) => ({
+      Object.entries(rates).map(([seat_type, price_vnd]) => ({
         showtime_id: id,
         seat_type,
         price_vnd,
+        student_price_vnd: seat_type === 'couple' ? student_couple : student,
         updated_at: trx.fn.now(),
       })),
     )
     .onConflict(['showtime_id', 'seat_type'])
-    .merge(['price_vnd', 'updated_at']);
+    .merge(['price_vnd', 'student_price_vnd', 'updated_at']);
 }
 export const comboColumns = {
   id: 'id',

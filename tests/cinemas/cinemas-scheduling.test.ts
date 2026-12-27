@@ -181,6 +181,135 @@ describe.skipIf(!databaseUrl)('Cinemas scheduling with PostgreSQL', () => {
       ).toBe(2);
     });
 
+    it('allows scheduling an imported TMDB draft but requires activation for sale', async () => {
+      const trx = await database.transaction();
+      try {
+        const film = await trx('movies').where({ status: 'draft' }).first('id');
+        await trx('movies')
+          .where({ id: film.id })
+          .update({ tmdb_id: 21001001 });
+        const client = request(createApp({ database: trx }));
+        const films = await client
+          .get(path + '/films?pageSize=100')
+          .set('Authorization', manager)
+          .expect(200);
+        expect(films.body.data).toContainEqual(
+          expect.objectContaining({
+            id: film.id,
+            status: 'draft',
+            tmdbId: 21001001,
+          }),
+        );
+        const res = await client
+          .post(path)
+          .set('Authorization', manager)
+          .send({
+            ...input,
+            movieId: film.id,
+            startsAtIso: '2043-11-20T12:00:00Z',
+          })
+          .expect(201);
+        const url = path + '/' + res.body.data.id;
+        await client
+          .put(url + '/prices')
+          .set('Authorization', adminToken)
+          .send(prices)
+          .expect(200);
+        const open = () =>
+          client
+            .patch(url)
+            .set('Authorization', manager)
+            .send({ status: 'on_sale' });
+        await open().expect(409);
+        await trx('movies').where({ id: film.id }).update({ status: 'active' });
+        await open().expect(200);
+      } finally {
+        await trx.rollback();
+      }
+    });
+    it('prices a mixed booking by ticket category and persists the student pair on checkout', async () => {
+      const room = await createRoom(demoCinemaId, 'TICKET-RATES');
+      const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';
+      const layout = await api('put', url, adminToken)
+        .send({
+          version: 0,
+          seats: ['standard', 'vip', 'couple', 'couple'].map((type, i) => ({
+            row: 'A',
+            col: i + 1,
+            type,
+          })),
+        })
+        .expect(200);
+      const [adult, student, pair, adultPair] = layout.body.data.seats.map(
+        (s: { id: string }) => s.id,
+      );
+      const show = await api('post', path)
+        .send({
+          ...input,
+          roomId: room.id,
+          startsAtIso: '2042-09-20T12:00:00Z',
+        })
+        .expect(201);
+      const adminUrl = path + '/' + show.body.data.id;
+      const rates = {
+        adult: 92000,
+        adultCouple: 180000,
+        student: 59000,
+        studentCouple: 115000,
+      };
+      await api('put', adminUrl + '/prices', adminToken)
+        .send({ ...rates, studentCouple: 0 })
+        .expect(400);
+      await api('put', adminUrl + '/prices', adminToken)
+        .send(rates)
+        .expect(200);
+      const sale = await api('patch', adminUrl)
+        .send({ status: 'on_sale' })
+        .expect(200);
+      expect(sale.body.data).toMatchObject({
+        prices: rates,
+        minPriceVnd: 59000,
+      });
+      const guest = request.agent(createApp({ database }));
+      const base = '/api/v1/showtimes/' + show.body.data.id;
+      for (const studentSeatIds of [[pair], [adult, adult]])
+        await guest
+          .post(base + '/holds')
+          .send({ seatIds: [adult], studentSeatIds })
+          .expect(400);
+      const hold = await guest
+        .post(base + '/holds')
+        .send({
+          seatIds: [adult, student, pair, adultPair],
+          studentSeatIds: [student, pair],
+          expectedTicketCount: 6,
+        })
+        .expect(201);
+      expect(hold.body.data.subtotalVnd).toBe(446000);
+      const state = await guest.get(base + '/seats').expect(200);
+      expect(state.body.data.activeHold.studentSeatIds.sort()).toEqual(
+        [student, pair].sort(),
+      );
+      const order = await guest
+        .post('/api/v1/bookings')
+        .send({
+          holdId: hold.body.data.holdId,
+          customerName: 'Nguyễn An',
+          customerPhone: '0901234567',
+          customerEmail: 'an@example.com',
+          combos: [],
+        })
+        .expect(201);
+      expect(order.body.data.seatsSubtotalVnd).toBe(446000);
+      expect(order.body.data.seats).toContainEqual(
+        expect.objectContaining({
+          seatId: pair,
+          isStudent: true,
+          seatCount: 2,
+          unitPriceVnd: 115000,
+        }),
+      );
+    });
     it('lets only admins save valid positions for a room in the specified cinema', async () => {
       const room = await createRoom(demoCinemaId, 'LAYOUT');
       const url = root + '/' + demoCinemaId + '/rooms/' + room.id + '/seats';

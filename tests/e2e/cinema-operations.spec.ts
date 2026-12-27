@@ -54,7 +54,12 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
       });
     });
     const cinemaId = '00000000-0000-4000-8000-000000000401';
-    const prices = { standard: 82000, vip: 97000, couple: 190000 };
+    const prices = {
+      adult: 82000,
+      adultCouple: 160000,
+      student: 65000,
+      studentCouple: 120000,
+    };
     async function openAs(role: string, path: string) {
       await page.context().clearCookies();
       await page.goto(path);
@@ -69,9 +74,14 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
       name: 'Thiết lập giá mặc định',
     });
     await configure.click();
-    await page.getByLabel('Thường (VND)').fill(String(prices.standard));
-    await page.getByLabel('VIP (VND)').fill(String(prices.vip));
-    await page.getByLabel('Đôi (cả cặp) (VND)').fill(String(prices.couple));
+    await page.getByLabel('Người lớn (VND)').fill(String(prices.adult));
+    await page
+      .getByLabel('Người lớn đôi (VND)')
+      .fill(String(prices.adultCouple));
+    await page.getByLabel('HSSV-U22 (VND)').fill(String(prices.student));
+    await page
+      .getByLabel('HSSV-U22 đôi (VND)')
+      .fill(String(prices.studentCouple));
     await page.getByRole('button', { name: 'Lưu giá mặc định' }).click();
     await expect(configure).toBeVisible();
     const day = (offset: number) =>
@@ -139,7 +149,7 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
     const tx = paymentTransactionResponseSchema.parse(
       await json(await request.post(bookingUrl + '/payments', { headers })),
     ).data;
-    expect(tx.amountVnd).toBe(prices.standard);
+    expect(tx.amountVnd).toBe(prices.adult);
     expect((await read()).canSimulatePayment).toBe(true);
     expect(
       (
@@ -182,10 +192,13 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
       'admin',
       '/admin/rooms/' + show.roomId + '/seats?cinemaId=' + cinemaId,
     );
-    await page.getByRole('button', { name: 'Bảo trì ghế' }).click();
-    await expect(page.getByRole('button', { name: 'Thêm hàng' })).toHaveCount(
-      0,
-    );
+    await page
+      .getByRole('button', { name: 'Sửa sức chứa và trạng thái ghế' })
+      .click();
+    await expect(page.getByLabel('Sức chứa (chỗ)')).toHaveValue('10');
+    await expect(
+      page.getByRole('button', { name: 'Bảo trì', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: /Hàng A, ô 1,/ }).click();
     await page.getByRole('button', { name: 'Lưu sơ đồ' }).click();
     await dialog.getByRole('button', { name: 'Xác nhận' }).click();
@@ -197,7 +210,7 @@ test('manager opens a new show, customer pays, staff checks in, manager complete
       }),
     );
     expect(reportsSummaryResponseSchema.parse(summary).data.kpis).toMatchObject(
-      { ticketsSold: 1, revenueVnd: prices.standard, occupancyRatePct: 10 },
+      { ticketsSold: 1, revenueVnd: prices.adult, occupancyRatePct: 10 },
     );
   } finally {
     if (child.connected) child.disconnect();

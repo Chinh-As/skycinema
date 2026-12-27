@@ -93,12 +93,18 @@ export function createSchedulingRouter(db: Knex) {
   router.get('/admin/showtimes/films', ...operator, async (req, res) => {
     const q = db('movies')
       .select(
+        'tmdb_id as tmdbId',
+        'status',
         'id',
         'title',
         'duration_minutes as durationMinutes',
         db.raw(`to_char(release_date, 'YYYY-MM-DD') as "releaseDate"`),
       )
-      .where({ status: 'active' })
+      .where(function () {
+        this.where({ status: 'active' }).orWhere(function () {
+          this.where({ status: 'draft' }).whereNotNull('tmdb_id');
+        });
+      })
       .orderBy(['title', 'id']);
     res.json(await paginate(q, cinemasListQuerySchema.parse(req.query)));
   });

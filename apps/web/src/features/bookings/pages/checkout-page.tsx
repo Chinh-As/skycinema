@@ -217,6 +217,7 @@ export default function CheckoutPage() {
               ? 'COUPLE'
               : 'STANDARD') as 'STANDARD' | 'VIP' | 'COUPLE',
           priceVnd: s.unitPriceVnd,
+          isStudent: s.isStudent,
         })),
         ticketSubtotalVnd: holdQuery.data.seatsSubtotalVnd,
         expiresAtIso: holdQuery.data.expiresAtIso,
@@ -492,8 +493,20 @@ export default function CheckoutPage() {
   const activeRoomName = effectiveHold?.roomName ?? booking!.roomName;
   const activeStartsAtIso = effectiveHold?.startsAtIso ?? booking!.startsAtIso;
   const activeSeatCodes = effectiveHold
-    ? effectiveHold.seats.map((s) => s.code)
-    : booking!.seats.map((s) => s.code);
+    ? effectiveHold.seats.map(
+        (s) =>
+          s.code +
+          ' · ' +
+          (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
+          (s.seatType === 'COUPLE' ? ' đôi' : ''),
+      )
+    : booking!.seats.map(
+        (s) =>
+          s.code +
+          ' · ' +
+          (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
+          (s.seatCount === 2 ? ' đôi' : ''),
+      );
   const activeSeatsSubtotalVnd =
     effectiveHold?.ticketSubtotalVnd ?? booking!.seatsSubtotalVnd;
   const activeCodeLabel = effectiveHold
