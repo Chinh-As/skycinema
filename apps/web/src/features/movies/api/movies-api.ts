@@ -42,9 +42,7 @@ function toSearch(values: Record<string, string | number | null | undefined>) {
   return search.toString();
 }
 
-async function list(
-  params: MovieListParams,
-): Promise<Paginated<MovieListItem>> {
+async function list(params: MovieListParams): Promise<Paginated<MovieDetail>> {
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 8;
   if (params.cinemaId && !uuid.safeParse(params.cinemaId).success) {

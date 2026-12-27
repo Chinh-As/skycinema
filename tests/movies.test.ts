@@ -149,6 +149,7 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         .whereNot({ status: 'active' })
         .pluck<string[]>('title');
       expect(hidden.length).toBeGreaterThan(0);
+      expect(requests[0]?.instructions).toContain('"bookable":true');
       for (const title of hidden) {
         expect(requests[0]?.instructions).not.toContain(title);
       }

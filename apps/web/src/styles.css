@@ -119,6 +119,7 @@
   --footer-ridge: url('/images/footer/footer-ridge-day.svg');
   --booking-sky: url('/images/sky/booking-sky-day-1280.webp');
   --booking-balloon: url('/images/sky/balloon-day.webp');
+  --may-balloon: url('/images/assistant/may-balloon-day.webp');
   --glass-from: rgb(255 255 255 / 0.66);
   --glass-to: rgb(226 240 251 / 0.5);
   --glass-line: rgb(255 255 255 / 0.95);
@@ -180,6 +181,7 @@
   --footer-ridge: url('/images/footer/footer-ridge-night.svg');
   --booking-sky: url('/images/sky/booking-sky-night-1280.webp');
   --booking-balloon: url('/images/sky/balloon-night.webp');
+  --may-balloon: url('/images/assistant/may-balloon-night.webp');
   --glass-from: rgb(32 66 108 / 0.7);
   --glass-to: rgb(18 42 76 / 0.72);
   --glass-line: rgb(190 219 250 / 0.6);
@@ -907,15 +909,6 @@ dialog.ui-assistant {
   }
 }
 
-@keyframes balloon-flame {
-  from {
-    transform: scale(0.9, 0.82);
-  }
-  to {
-    transform: scale(1.06, 1.14);
-  }
-}
-
 @keyframes assistant-dot {
   0%,
   100% {
@@ -1043,22 +1036,143 @@ dialog.ui-assistant {
     54% 0 / 200px 100% no-repeat;
 }
 
-@media (max-width: 639px) {
-  .assistant-balloon {
-    transition:
-      translate 220ms ease-out,
-      visibility 220ms;
-  }
+.assistant-sky {
+  background:
+    var(--cloud-01) -40px 100% / 260px auto no-repeat,
+    var(--cloud-02) calc(100% + 60px) 88% / 250px auto no-repeat,
+    linear-gradient(
+      to bottom,
+      var(--page-top),
+      var(--page-bottom) 72%,
+      var(--card)
+    );
+}
 
-  [data-balloon='aside'] .assistant-balloon {
-    visibility: hidden;
-    translate: 88px 0;
+.assistant-sky::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 40%;
+  background: linear-gradient(to bottom, transparent, var(--card));
+  pointer-events: none;
+}
+
+@keyframes invite-in {
+  from {
+    opacity: 0;
+    translate: 10px 4px;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+.may-balloon {
+  background: var(--may-balloon) center / contain no-repeat;
+}
+
+.assistant-balloon {
+  --may-gap: 12px;
+
+  right: var(--may-gap);
+  translate: 0 var(--may-y, calc(66.67dvh - 50%));
+  transition: translate 750ms cubic-bezier(0.45, 0.05, 0.25, 1);
+}
+
+@media (min-width: 640px) {
   .assistant-balloon {
+    --may-gap: 24px;
+  }
+}
+
+.assistant-balloon[data-pose='tucked'] {
+  translate: calc(32% + var(--may-gap)) var(--may-y);
+}
+
+.assistant-balloon[data-pose='hidden'] {
+  visibility: hidden;
+  translate: calc(100% + var(--may-gap) + 24px) var(--may-y);
+  transition:
+    translate 250ms ease-in,
+    visibility 250ms;
+}
+
+.may-tilt {
+  filter: drop-shadow(0 8px 10px rgb(16 47 80 / 0.26));
+  rotate: 0deg;
+  scale: 1;
+  transform-origin: 100% 60%;
+  transition:
+    rotate 400ms ease-out,
+    scale 400ms ease-out;
+}
+
+[data-sky='night'] .may-tilt {
+  filter: drop-shadow(0 0 14px rgb(255 190 92 / 0.38));
+}
+
+.assistant-balloon[data-pose='tucked'] .may-tilt {
+  rotate: -10deg;
+  scale: 0.88;
+}
+
+.assistant-balloon[data-flying] .may-tilt {
+  rotate: -7deg;
+}
+
+.may-burner {
+  position: absolute;
+  top: 36%;
+  left: 50%;
+  width: 62%;
+  aspect-ratio: 1;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 226 140 / 0.95),
+    rgb(255 176 66 / 0.55) 45%,
+    transparent
+  );
+  mix-blend-mode: soft-light;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 250ms ease-out;
+}
+
+:is(.group\/balloon:hover, .group\/balloon:focus-visible) .may-burner,
+.assistant-balloon:is([data-flying], [data-phase='launch']) .may-burner {
+  opacity: 1;
+}
+
+.assistant-invite {
+  border: 1.5px solid #fff;
+  background: #fffdf6;
+  box-shadow: 0 16px 32px -14px var(--float-shadow);
+}
+
+.assistant-invite::after {
+  content: '';
+  position: absolute;
+  right: -9px;
+  bottom: 12px;
+  width: 22px;
+  height: 16px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 100%, 0 78%);
+}
+
+[data-sky='night'] .assistant-invite {
+  border-color: rgb(190 219 250 / 0.6);
+  background: #16365a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-balloon,
+  .may-tilt,
+  .may-burner {
     transition: none;
+  }
+
+  .assistant-balloon[data-flying] .may-tilt {
+    rotate: 0deg;
   }
 }
 

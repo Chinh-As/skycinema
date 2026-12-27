@@ -90,6 +90,7 @@ export function FeaturedPanel({
 
   return (
     <div
+      data-may-avoid
       className={cn(
         FEATURED_PANEL_CLASS,
         'surface-dark relative isolate flex flex-col overflow-hidden border border-white/25 bg-featured text-white shadow-float',

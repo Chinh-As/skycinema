@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { matchPath, useLocation, useSearchParams } from 'react-router';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { AssistantBalloon, type BalloonPhase } from './assistant-balloon';
+import { assistantPageOf } from './assistant-pages';
 import type { CloseOptions } from './assistant-panel';
 import {
   ASSISTANT_DEMO_STATES,
@@ -30,7 +31,15 @@ function useAssistantDemoState(): AssistantDemoState | null {
 export function AssistantLauncher() {
   const reduced = useReducedMotion();
   const floating = useMediaQuery(FLOATING_QUERY);
-  const chat = useAssistantChat(useAssistantDemoState());
+  const { pathname } = useLocation();
+  const page = assistantPageOf(pathname);
+  const viewing = {
+    movieId: matchPath('/movies/:movieId', pathname)?.params.movieId ?? null,
+    showtimeId:
+      matchPath('/showtimes/:showtimeId/seats', pathname)?.params.showtimeId ??
+      null,
+  };
+  const chat = useAssistantChat(useAssistantDemoState(), viewing);
   const panelId = useId();
   const balloonRef = useRef<HTMLButtonElement>(null);
   const launchTimer = useRef(0);
@@ -68,6 +77,7 @@ export function AssistantLauncher() {
     <>
       <AssistantBalloon
         ref={balloonRef}
+        page={page}
         phase={phase}
         expanded={open}
         controlsId={mounted ? panelId : undefined}
@@ -81,6 +91,8 @@ export function AssistantLauncher() {
             open={open}
             floating={floating}
             chat={chat}
+            page={page}
+            viewKey={viewing.movieId ?? page.id}
             onClose={closePanel}
           />
         </Suspense>
