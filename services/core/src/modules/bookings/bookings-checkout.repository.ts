@@ -1,3 +1,4 @@
+import { lockBookableShowtime } from './showtime-booking-lock';
 import type { Knex } from 'knex';
 import {
   MAX_CINEMA_UNIT_PRICE,
@@ -26,8 +27,17 @@ async function hydrateBookingDetail(
   const bookingId = String(bookingRow.id);
   const refundStatus =
     (bookingRow.refund_status as BookingDetailRecord['refundStatus']) ?? 'none';
+  const refundJob =
+    refundStatus !== 'none'
+      ? await trx('core_refund_jobs')
+          .where({ booking_id: bookingId })
+          .orderBy('created_at', 'desc')
+          .first('amount_vnd')
+      : undefined;
   const refundAmountVnd =
-    refundStatus !== 'none' ? Number(bookingRow.total_vnd) : 0;
+    refundStatus !== 'none'
+      ? Number(refundJob?.amount_vnd ?? bookingRow.total_vnd)
+      : 0;
   const [seatRows, comboRows, ticketRows, historyRows] = await Promise.all([
     trx('booking_seats')
       .where('booking_id', bookingId)
@@ -187,6 +197,7 @@ export async function createBookingFromHold(
       .where('id', input.holdId)
       .first<{ showtime_id: string }>('showtime_id');
     if (holdMeta) {
+      await lockBookableShowtime(trx, String(holdMeta.showtime_id));
       const seatRows = await trx('seat_hold_items')
         .where('hold_id', input.holdId)
         .andWhere('is_active', true)
@@ -663,6 +674,9 @@ export async function listBookingsByUserId(
         'b.hold_expires_at',
         'b.created_at',
         'b.refund_status',
+        trx.raw(
+          '(select amount_vnd from core_refund_jobs where booking_id=b.id order by created_at desc limit 1) as refund_job_amount',
+        ),
         's.id as joined_showtime_id',
         's.format as joined_format',
         's.starts_at as joined_starts_at',
@@ -733,7 +747,9 @@ export async function listBookingsByUserId(
         (row.refund_status as
           UserBookingSummaryRecord['refundStatus'] | null) ?? 'none';
       const refundAmountVnd =
-        refundStatus !== 'none' ? Number(row.total_vnd) : 0;
+        refundStatus !== 'none'
+          ? Number(row.refund_job_amount ?? row.total_vnd)
+          : 0;
       return {
         id: bookingId,
         bookingCode: String(row.booking_code),

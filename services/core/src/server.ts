@@ -8,6 +8,8 @@ import { SeatEventBus } from './modules/bookings/seat-stream';
 import { createSeatWebSocketAdapter } from './modules/bookings/seat-websocket';
 import { HttpNotificationServiceClient } from './modules/notifications/notification-client';
 import { startOutboxDispatcherWorker } from './modules/notifications/outbox-worker';
+import { startRefundWorker } from './modules/bookings/refund-worker';
+import { HttpPaymentServiceClient } from './modules/bookings/payment-client';
 
 const logger = pino({ level: env.LOG_LEVEL });
 const telemetryPromise = startTelemetry({ serviceName: 'skycinema-core' });
@@ -52,6 +54,17 @@ const outbox =
       })
     : null;
 
+const refunds = startRefundWorker({
+  database: db,
+  client: new HttpPaymentServiceClient({
+    baseUrl: env.PAYMENT_API_BASE_URL,
+    secret: env.PAYMENT_SERVICE_SECRET,
+    timeoutMs: env.PAYMENT_REQUEST_TIMEOUT_MS,
+  }),
+  onError: () =>
+    logger.error({ code: 'REFUND_WORKER_ERROR' }, 'Refund worker tick failed'),
+});
+
 const { app, setDraining, closeRateLimitStore } = createAppWithLifecycle({
   database: db,
   seatEventBus,
@@ -73,6 +86,7 @@ const server = startGracefulServer({
     const telemetry = await telemetryPromise;
     await Promise.all([
       reaper.stop(),
+      refunds.stop(),
       outbox?.stop() ?? Promise.resolve(),
       seatEventBus.stop(),
       closeRateLimitStore(),

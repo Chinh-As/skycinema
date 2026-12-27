@@ -2,6 +2,7 @@ import {
   buildRefundIdempotencyKey,
   refundCallbackPayloadSchema,
   type RefundCallbackAck,
+  type RefundReason,
   type BookingCancellationResult,
 } from '@skycinema/contracts';
 import type { Knex } from 'knex';
@@ -164,6 +165,15 @@ export class BookingCancellationService {
         'Đơn hủy chưa thanh toán không có yêu cầu hoàn tiền.',
       );
     }
+    await this.database('core_refund_jobs')
+      .where({ booking_id: booking.id, status: 'failed' })
+      .update({
+        status: 'pending',
+        attempt_count: 0,
+        next_attempt_at: new Date(),
+        last_error_code: null,
+        updated_at: new Date(),
+      });
     return this.tryRefund({
       bookingId: booking.id,
       bookingCode: booking.bookingCode,
@@ -224,11 +234,19 @@ export class BookingCancellationService {
     if (!cancellation.paymentTransactionRef) return this.toResult(cancellation);
 
     try {
+      const job = await this.database('core_refund_jobs')
+        .where({ booking_id: cancellation.bookingId })
+        .first<{ reason: RefundReason; amount_vnd: number }>(
+          'reason',
+          'amount_vnd',
+        );
       const response = await this.paymentServiceClient.refundTransaction(
         cancellation.paymentTransactionRef,
         {
-          reason: 'booking_cancelled',
-          amountVnd: cancellation.refundAmountVnd,
+          reason: job?.reason ?? 'booking_cancelled',
+          amountVnd: job
+            ? Number(job.amount_vnd)
+            : cancellation.refundAmountVnd,
         },
         buildRefundIdempotencyKey(
           cancellation.bookingId,
