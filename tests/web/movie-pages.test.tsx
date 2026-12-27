@@ -84,10 +84,51 @@ const schedule = [
 
 const requests: URL[] = [];
 let related: MovieDto[] = [];
+let availability: { showtimeId: string; availability: string }[] | null = [];
+
+function showtimeOptions() {
+  const unique = (values: string[]) => [...new Set(values)].sort();
+  const dayOf = (iso: string) =>
+    new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(0, 10);
+  return {
+    data: {
+      dates: unique(schedule.map((row) => dayOf(row.startsAtIso))),
+      cinemas: [
+        ...new Map(
+          schedule.map((row) => [
+            row.cinemaId,
+            { id: row.cinemaId, name: row.cinemaName },
+          ]),
+        ).values(),
+      ],
+      movies: [
+        ...new Map(
+          schedule.map((row) => [
+            row.movieId,
+            {
+              id: row.movieId,
+              title: row.movieTitle,
+              dates: unique(
+                schedule
+                  .filter((other) => other.movieId === row.movieId)
+                  .map((other) => dayOf(other.startsAtIso)),
+              ),
+            },
+          ]),
+        ).values(),
+      ].sort((a, b) => a.title.localeCompare(b.title, 'vi')),
+    },
+  };
+}
 
 function reply(url: URL) {
   const { pathname, searchParams: query } = url;
   if (pathname.endsWith('/genres')) return { data: [DRAMA] };
+  if (pathname.endsWith('/showtime-options')) return showtimeOptions();
+  if (pathname.endsWith('/seat-availability')) {
+    if (!availability) throw new Error('seat availability is down');
+    return { data: availability };
+  }
   if (pathname.endsWith('/related')) return { data: related };
   if (pathname.endsWith('/suggestions')) return { data: [dune] };
   if (pathname.endsWith('/movies')) {
@@ -143,6 +184,7 @@ function open(url: string, element: ReactNode, loaderData: unknown = null) {
 beforeEach(() => {
   requests.length = 0;
   related = [];
+  availability = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string) => {
@@ -318,6 +360,29 @@ describe('showtimes page', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Xem .*06\/01/ }));
     expect(await screen.findByRole('link', { name: /22:30/ })).toBeVisible();
     expect(router.state.location.search).toContain('date=2030-01-06');
+  });
+
+  it('marks nearly full and sold out showtimes', async () => {
+    availability = [{ showtimeId: uuid(901), availability: 'low' }];
+    open('/showtimes', <ShowtimesPage />);
+    expect(
+      await screen.findByRole('link', { name: /10:00.*Sắp hết chỗ/ }),
+    ).toBeVisible();
+    expect(
+      requests.filter((url) => url.pathname.endsWith('/showtime-options')),
+    ).toHaveLength(1);
+    cleanup();
+
+    availability = [{ showtimeId: uuid(901), availability: 'sold-out' }];
+    open('/showtimes', <ShowtimesPage />);
+    expect(await screen.findByText('Hết chỗ')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /10:00/ })).toBeNull();
+  });
+
+  it('still lists showtimes when seat availability fails', async () => {
+    availability = null;
+    open('/showtimes', <ShowtimesPage />);
+    expect(await screen.findByRole('link', { name: /10:00/ })).toBeVisible();
   });
 
   it('ignores a movie that no longer has showtimes', async () => {

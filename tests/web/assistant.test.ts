@@ -184,12 +184,50 @@ function comboMenu() {
   });
 }
 
+function showtimeOptions() {
+  const unique = (values: string[]) => [...new Set(values)].sort();
+  const dayOf = (iso: string) =>
+    new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(0, 10);
+  return {
+    data: {
+      dates: unique(showtimes.map((row) => dayOf(row.startsAtIso))),
+      cinemas: [
+        ...new Map(
+          showtimes.map((row) => [
+            row.cinemaId,
+            { id: row.cinemaId, name: row.cinemaName },
+          ]),
+        ).values(),
+      ],
+      movies: [
+        ...new Map(
+          showtimes.map((row) => [
+            row.movieId,
+            {
+              id: row.movieId,
+              title: row.movieTitle,
+              dates: unique(
+                showtimes
+                  .filter((other) => other.movieId === row.movieId)
+                  .map((other) => dayOf(other.startsAtIso)),
+              ),
+            },
+          ]),
+        ).values(),
+      ].sort((a, b) => a.title.localeCompare(b.title, 'vi')),
+    },
+  };
+}
+
 function fakeFetch(input: string, init?: RequestInit) {
   const url = new URL(input, 'http://localhost');
   calls.push({ url, init });
   const query = url.searchParams;
   if (url.pathname.endsWith('/assistant/intents')) return interpret();
   if (url.pathname.endsWith('/bookings/combos')) return comboMenu();
+  if (url.pathname.endsWith('/showtime-options'))
+    return json(showtimeOptions());
+  if (url.pathname.endsWith('/seat-availability')) return json({ data: [] });
   const seatPath = url.pathname.match(/\/showtimes\/([^/]+)\/seats$/);
   if (seatPath?.[1]) return seatMap(seatPath[1]);
   const page = (data: unknown[]) =>

@@ -55,7 +55,7 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 - Cuối trang có tối đa 4 phim cùng thể loại; không có thì ẩn mục này.
 - Dưới nhãn tuổi có câu giải thích; có tên gốc nếu khác tên phim; bấm thể loại đến `/movies` đã lọc sẵn.
 - Section `id="showtimes"`: chọn ngày/rạp/định dạng, nhóm các giờ chiếu theo rạp; mỗi nút giờ có giờ kết thúc dự kiến/phòng/định dạng/giá từ nếu có dữ liệu. Ngày phim không có suất hiện mờ.
-- **Chọn ghế** hoặc nút giờ chiếu đến `/showtimes/:showtimeId/seats`; hết bán/hết chỗ thì disable và có nhãn.
+- **Chọn ghế** hoặc nút giờ chiếu đến `/showtimes/:showtimeId/seats`; hết bán/hết chỗ thì disable và có nhãn; còn tối đa 10% chỗ thì có nhãn "Sắp hết chỗ".
 - **Quay lại danh sách** đến `/movies` và giữ bộ lọc nếu đi từ danh sách. ID không tồn tại có thông báo, không render trang trắng.
 - Nút **Chia sẻ**: điện thoại mở bảng chia sẻ của máy, máy tính chép link `/share/movies/:id`; không chép được thì hiện link để tự chép.
 

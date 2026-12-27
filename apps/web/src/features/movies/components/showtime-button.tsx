@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { Badge } from '../../../components/ui/badge';
 import { formatPrice, formatTime } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import type { Showtime } from '../types';
@@ -53,6 +54,11 @@ export function ShowtimeButton({ showtime }: { showtime: Showtime }) {
       )}
     >
       {details}
+      {showtime.almostFull && (
+        <Badge tone="draft" className="mt-1 w-fit">
+          Sắp hết chỗ
+        </Badge>
+      )}
       <span className="sr-only">, chọn ghế</span>
     </Link>
   );
