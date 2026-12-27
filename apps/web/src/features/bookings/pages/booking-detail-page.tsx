@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
@@ -31,6 +31,7 @@ export default function BookingDetailPage() {
   const { toast } = useToast();
   const { accessToken } = useAuth();
   const [isPaying, setIsPaying] = useState(false);
+  const paymentStartingRef = useRef(false);
   const [isRetryingRefund, setIsRetryingRefund] = useState(false);
 
   const fromLookup =
@@ -167,6 +168,37 @@ export default function BookingDetailPage() {
     !Number.isNaN(holdExpiresMs) &&
     holdExpiresMs > referenceNowMs;
 
+  const handleContinuePayment = async () => {
+    if (!canRetryPayment || paymentStartingRef.current) return;
+    paymentStartingRef.current = true;
+    setIsPaying(true);
+    try {
+      const payment = await createBookingPayment(booking.bookingId, {
+        accessToken,
+      });
+      let targetPath = `/payments?bookingRef=${encodeURIComponent(booking.bookingCode)}`;
+      try {
+        const parsedUrl = new URL(payment.checkoutUrl, window.location.origin);
+        if (parsedUrl.pathname.startsWith('/')) {
+          targetPath = `${parsedUrl.pathname}${parsedUrl.search}`;
+        }
+      } catch {
+        // Keep the local booking reference when the checkout URL is invalid.
+      }
+      navigate(targetPath);
+    } catch (error) {
+      toast({
+        title: 'Không thể khởi tạo thanh toán',
+        description:
+          error instanceof Error ? error.message : 'Vui lòng thử lại.',
+        variant: 'error',
+      });
+    } finally {
+      paymentStartingRef.current = false;
+      setIsPaying(false);
+    }
+  };
+
   const handleConfirmCancel = async () => {
     if (isCancelling) return;
     setIsCancelling(true);
@@ -285,7 +317,6 @@ export default function BookingDetailPage() {
         )}
 
         <BoardingPassTicket
-          bookingId={booking.bookingId}
           bookingCode={booking.bookingCode}
           ticketCode={booking.ticketCode}
           status={booking.status}
@@ -323,6 +354,10 @@ export default function BookingDetailPage() {
           }}
           qrPayload={booking.qrPayload ?? booking.ticketCode}
           tickets={booking.tickets}
+          onContinuePayment={
+            canRetryPayment ? () => void handleContinuePayment() : undefined
+          }
+          isPaying={isPaying}
         />
 
         <section
@@ -366,37 +401,7 @@ export default function BookingDetailPage() {
                 type="button"
                 loading={isPaying}
                 disabled={isPaying}
-                onClick={() => {
-                  if (isPaying) return;
-                  setIsPaying(true);
-                  void createBookingPayment(booking.bookingId, { accessToken })
-                    .then((payment) => {
-                      let targetPath = `/payments?bookingRef=${encodeURIComponent(booking.bookingCode)}`;
-                      try {
-                        const parsedUrl = new URL(
-                          payment.checkoutUrl,
-                          window.location.origin,
-                        );
-                        if (parsedUrl.pathname.startsWith('/')) {
-                          targetPath = `${parsedUrl.pathname}${parsedUrl.search}`;
-                        }
-                      } catch {
-                        // Keep safe fallback path
-                      }
-                      navigate(targetPath);
-                    })
-                    .catch((err) => {
-                      toast({
-                        title: 'Không thể khởi tạo thanh toán',
-                        description:
-                          err instanceof Error
-                            ? err.message
-                            : 'Vui lòng thử lại.',
-                        variant: 'error',
-                      });
-                    })
-                    .finally(() => setIsPaying(false));
-                }}
+                onClick={() => void handleContinuePayment()}
               >
                 Tiếp tục thanh toán
               </Button>

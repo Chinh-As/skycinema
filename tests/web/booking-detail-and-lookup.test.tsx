@@ -395,37 +395,117 @@ describe('BookingDetailPage', () => {
     });
   });
 
-  it('continues payment for an active pending booking and navigates to the sanitized checkout path', async () => {
-    bookingMocks.fetchBookingById.mockResolvedValueOnce(
+  it.each(['Thanh toán ngay', 'Tiếp tục thanh toán'])(
+    '%s creates a new payment attempt instead of opening the failed transaction',
+    async (buttonName) => {
+      bookingMocks.fetchBookingById.mockResolvedValueOnce(
+        bookingRecord({
+          status: 'pending_payment',
+          paymentTransactionRef: 'tx-failed',
+          ticketCode: null,
+          qrPayload: null,
+          tickets: [],
+          visibility: 'full',
+          holdExpiresAtIso: '2099-12-22T19:55:00.000Z',
+          serverNowIso: new Date().toISOString(),
+        }),
+      );
+      bookingMocks.createBookingPayment.mockResolvedValue({
+        checkoutUrl:
+          'https://pay.skycinema.example/payments/checkout?session=abc123',
+        transactionId: 'tx-1',
+      });
+
+      renderBookingDetail();
+
+      fireEvent.click(await screen.findByRole('button', { name: buttonName }));
+
+      expect(
+        await screen.findByText('/payments/checkout?session=abc123'),
+      ).toBeInTheDocument();
+      expect(bookingMocks.createBookingPayment).toHaveBeenCalledWith(
+        bookingId,
+        {
+          accessToken: 'user-token',
+        },
+      );
+      expect(bookingMocks.createBookingPayment).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('disables both payment buttons while creating a transaction and allows retry after an error', async () => {
+    bookingMocks.fetchBookingById.mockResolvedValue(
       bookingRecord({
         status: 'pending_payment',
         ticketCode: null,
         qrPayload: null,
         tickets: [],
-        visibility: 'full',
-        holdExpiresAtIso: '2099-12-22T19:55:00.000Z',
-        serverNowIso: new Date().toISOString(),
       }),
     );
-    bookingMocks.createBookingPayment.mockResolvedValue({
-      checkoutUrl:
-        'https://pay.skycinema.example/payments/checkout?session=abc123',
-      transactionId: 'tx-1',
-    });
-
-    renderBookingDetail();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Tiếp tục thanh toán' }),
+    let failPayment: (error: Error) => void = () => undefined;
+    bookingMocks.createBookingPayment.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failPayment = reject;
+        }),
     );
-
-    expect(
-      await screen.findByText('/payments/checkout?session=abc123'),
-    ).toBeInTheDocument();
-    expect(bookingMocks.createBookingPayment).toHaveBeenCalledWith(bookingId, {
-      accessToken: 'user-token',
+    renderBookingDetail();
+    const top = await screen.findByRole('button', { name: 'Thanh toán ngay' });
+    const bottom = screen.getByRole('button', { name: 'Tiếp tục thanh toán' });
+    fireEvent.click(top);
+    expect(top).toBeDisabled();
+    expect(bottom).toBeDisabled();
+    fireEvent.click(bottom);
+    expect(bookingMocks.createBookingPayment).toHaveBeenCalledTimes(1);
+    failPayment(new Error('Payment temporarily unavailable'));
+    await waitFor(() => expect(top).toBeEnabled());
+    expect(bottom).toBeEnabled();
+    expect(bookingMocks.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Không thể khởi tạo thanh toán',
+        variant: 'error',
+      }),
+    );
+    bookingMocks.createBookingPayment.mockResolvedValueOnce({
+      checkoutUrl: '/payments/checkout?session=retried',
+      transactionId: 'tx-retried',
     });
+    fireEvent.click(bottom);
+    expect(
+      await screen.findByText('/payments/checkout?session=retried'),
+    ).toBeInTheDocument();
+    expect(bookingMocks.createBookingPayment).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    { visibility: 'masked' as const },
+    { holdExpiresAtIso: '2000-01-01T00:00:00.000Z' },
+  ])(
+    'does not offer payment for a masked or expired booking: %j',
+    async (overrides) => {
+      bookingMocks.fetchBookingById.mockResolvedValueOnce(
+        bookingRecord({
+          status: 'pending_payment',
+          ticketCode: null,
+          qrPayload: null,
+          tickets: [],
+          ...overrides,
+        }),
+      );
+      renderBookingDetail();
+      await screen.findByText('Không có vé QR hợp lệ');
+      expect(
+        screen.queryByRole('button', { name: 'Thanh toán ngay' }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Tiếp tục thanh toán' }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('link', { name: 'Thanh toán ngay' }),
+      ).not.toBeInTheDocument();
+      expect(bookingMocks.createBookingPayment).not.toHaveBeenCalled();
+    },
+  );
 
   it('updates the active query cache key immediately when cancelling a demo booking', async () => {
     const demoBooking = bookingRecord({ demoMode: true });
