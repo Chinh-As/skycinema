@@ -87,10 +87,13 @@ async function suggest(q: string): Promise<MovieListItem[]> {
   return data.map(toMovieDetail);
 }
 
-async function get(movieId: string): Promise<MovieDetail | null> {
+async function get(
+  movieId: string,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<MovieDetail | null> {
   try {
     const { data } = movieResponseSchema.parse(
-      await apiGet(`/movies/${encodeURIComponent(movieId)}`),
+      await apiGet(`/movies/${encodeURIComponent(movieId)}`, { signal }),
     );
     return toMovieDetail(data);
   } catch (error) {

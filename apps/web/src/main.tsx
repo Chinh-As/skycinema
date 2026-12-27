@@ -1,34 +1,16 @@
 import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from 'react-router/dom';
 import { router } from './router';
 import { SkyModeProvider } from './theme/sky-mode-provider';
 import { ToastProvider } from './components/ui/toast';
 import { ErrorBoundary } from './components/ui/error-boundary';
 import { Skeleton, SkeletonGroup } from './components/ui/skeleton';
-import { ApiError } from './lib/api';
+import { queryClient } from './lib/query-client';
 import { PreviewSessionProvider } from './app/preview-session-provider';
 import { AuthProvider } from './features/auth/auth-context';
 import './styles.css';
-
-const client = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      retry(failureCount, error) {
-        if (
-          error instanceof ApiError &&
-          error.status >= 400 &&
-          error.status < 500
-        ) {
-          return false;
-        }
-        return failureCount < 1;
-      },
-    },
-  },
-});
 
 function BrandedShellFallback() {
   return (
@@ -49,7 +31,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
       <SkyModeProvider>
-        <QueryClientProvider client={client}>
+        <QueryClientProvider client={queryClient}>
           <AuthProvider>
             <PreviewSessionProvider>
               <ToastProvider>

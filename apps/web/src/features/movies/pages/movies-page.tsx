@@ -20,10 +20,10 @@ import {
   parseMovieFilters,
   type MovieFilters as Filters,
 } from '../movie-filters';
+import { movieListParams, MOVIES_PAGE_SIZE } from '../queries';
 import type { ReleaseState } from '../types';
 
 const TAB_ID = 'movies-list';
-const PAGE_SIZE = 8;
 
 const TABS = [
   { value: 'now-showing', label: 'Đang chiếu' },
@@ -41,20 +41,10 @@ export default function MoviesPage() {
   const resultsRef = useRef<HTMLDivElement>(null);
   const previousPage = useRef(filters.page);
 
-  const pageSize = demo.pageSize ?? PAGE_SIZE;
-  const query = useMovieList(
-    {
-      releaseState: filters.releaseState,
-      q: filters.q,
-      cinemaId: filters.cinemaId,
-      date: filters.date,
-      format: filters.format,
-      timeSlot: filters.timeSlot,
-      page: filters.page,
-      pageSize,
-    },
-    { demoState: demo.state },
-  );
+  const pageSize = demo.pageSize ?? MOVIES_PAGE_SIZE;
+  const query = useMovieList(movieListParams(filters, pageSize), {
+    demoState: demo.state,
+  });
 
   const active = hasActiveFilters(filters);
   const linkState: MovieLinkState = { moviesSearch: searchParams.toString() };

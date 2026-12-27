@@ -1,20 +1,26 @@
 import { ArrowLeft, Play } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router';
+import {
+  isRouteErrorResponse,
+  Link,
+  useLoaderData,
+  useLocation,
+  useRevalidator,
+  useRouteError,
+  useSearchParams,
+} from 'react-router';
 import { SkyBand } from '../../../components/sky/sky-band';
 import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { EmptyState } from '../../../components/ui/empty-state';
-import { Skeleton, SkeletonGroup } from '../../../components/ui/skeleton';
-import { useDemoState } from '../../../hooks/use-demo-state';
 import { useReducedMotion } from '../../../hooks/use-reduced-motion';
 import { formatDate, formatDuration } from '../../../lib/format';
 import { MovieShowtimes } from '../components/movie-showtimes';
 import { Poster } from '../components/poster';
 import { TrailerDialog } from '../components/trailer-dialog';
-import { useMovie } from '../hooks/use-movies';
 import { useShowtimes } from '../hooks/use-showtimes';
+import type { movieDetailLoader } from '../loaders';
 import {
   applyShowtimeChanges,
   parseShowtimeFilters,
@@ -129,30 +135,56 @@ function MovieInfo({
   );
 }
 
-function DetailSkeleton() {
+export function ErrorBoundary() {
+  const error = useRouteError();
+  const location = useLocation();
+  const revalidator = useRevalidator();
+  const back = backPath(location.state);
+  const retrying = revalidator.state === 'loading';
+
   return (
-    <SkeletonGroup
-      label="Đang tải thông tin phim"
-      className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-x-6 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-x-9"
-    >
-      <Skeleton className="aspect-[2/3] rounded-poster" />
-      <div className="grid content-start gap-3">
-        <Skeleton className="h-6 w-24" />
-        <Skeleton className="h-6 w-40" />
-        <Skeleton className="h-5 w-32" />
-        <Skeleton className="mt-4 hidden h-20 w-full max-w-xl lg:block" />
+    <>
+      <title>Không tìm thấy phim · SkyCinema</title>
+      <SkyBand title="Phim" />
+      <div className="page-container pt-4 pb-14 md:pt-6">
+        <BackLink to={back} />
+        {isRouteErrorResponse(error) && error.status === 404 ? (
+          <EmptyState
+            variant="not-found"
+            title="Không tìm thấy phim"
+            description="Phim có thể đã ngừng chiếu hoặc đường dẫn chưa đúng."
+            action={
+              <Button asChild>
+                <Link to={back}>Về danh sách phim</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            variant="error"
+            title="Chưa tải được thông tin phim"
+            description="Kết nối đang gián đoạn. Bạn thử lại sau ít phút nhé."
+            action={
+              <Button
+                variant="secondary"
+                disabled={retrying}
+                onClick={() => void revalidator.revalidate()}
+              >
+                {retrying ? 'Đang tải lại…' : 'Thử lại'}
+              </Button>
+            }
+          />
+        )}
       </div>
-    </SkeletonGroup>
+    </>
   );
 }
 
 export default function MovieDetailPage() {
-  const { movieId = '' } = useParams();
+  const { movie } = useLoaderData<typeof movieDetailLoader>();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const demo = useDemoState();
   const reduced = useReducedMotion();
-  const query = useMovie(movieId, { demoState: demo.state });
   const [trailerOpen, setTrailerOpen] = useState(false);
   const showtimesRef = useRef<HTMLHeadingElement>(null);
 
@@ -161,9 +193,8 @@ export default function MovieDetailPage() {
     () => parseShowtimeFilters(searchParams),
     [searchParams],
   );
-  const movie = query.data;
-  const comingSoon = movie?.releaseState === 'coming-soon';
-  const presale = useShowtimes({ movieId }, { enabled: comingSoon });
+  const comingSoon = movie.releaseState === 'coming-soon';
+  const presale = useShowtimes({ movieId: movie.id }, { enabled: comingSoon });
 
   function updateFilters(changes: Partial<ShowtimeFilters>) {
     setSearchParams((current) => applyShowtimeChanges(current, changes), {
@@ -184,74 +215,12 @@ export default function MovieDetailPage() {
   }
 
   useEffect(() => {
-    if (!movie || location.hash !== '#showtimes') return;
+    if (location.hash !== '#showtimes') return;
     const frame = window.requestAnimationFrame(() =>
       showtimesRef.current?.scrollIntoView({ block: 'start' }),
     );
     return () => window.cancelAnimationFrame(frame);
-  }, [movie, location.hash]);
-
-  if (query.isPending) {
-    return (
-      <>
-        <SkyBand
-          title={
-            <>
-              <span className="sr-only">Đang tải phim</span>
-              <span
-                aria-hidden="true"
-                className="skeleton inline-block h-11 w-56 rounded-control align-middle"
-              />
-            </>
-          }
-        />
-        <div className="page-container pt-4 pb-14 md:pt-6">
-          <BackLink to={back} />
-          <div className="mt-4">
-            <DetailSkeleton />
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  if (query.isError || !movie) {
-    return (
-      <>
-        <title>Không tìm thấy phim · SkyCinema</title>
-        <SkyBand title="Phim" />
-        <div className="page-container pt-4 pb-14 md:pt-6">
-          <BackLink to={back} />
-          {query.isError ? (
-            <EmptyState
-              variant="error"
-              title="Chưa tải được thông tin phim"
-              description="Kết nối đang gián đoạn. Bạn thử lại sau ít phút nhé."
-              action={
-                <Button
-                  variant="secondary"
-                  onClick={() => void query.refetch()}
-                >
-                  Thử lại
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState
-              variant="not-found"
-              title="Không tìm thấy phim"
-              description="Phim có thể đã ngừng chiếu hoặc đường dẫn chưa đúng."
-              action={
-                <Button asChild>
-                  <Link to={back}>Về danh sách phim</Link>
-                </Button>
-              }
-            />
-          )}
-        </div>
-      </>
-    );
-  }
+  }, [movie.id, location.hash]);
 
   return (
     <>

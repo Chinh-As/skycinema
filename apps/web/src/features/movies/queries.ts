@@ -1,0 +1,55 @@
+import { queryOptions } from '@tanstack/react-query';
+import { moviesApi, type MovieListParams } from './api/movies-api';
+import { showtimesApi, type ShowtimeListParams } from './api/showtimes-api';
+import { cinemaKeys, movieKeys, showtimeKeys } from './hooks/query-keys';
+import type { MovieFilters } from './movie-filters';
+
+const SHOWTIME_FILTER_STALE_TIME_MS = 60_000;
+
+export const MOVIES_PAGE_SIZE = 8;
+
+export function movieListParams(
+  filters: MovieFilters,
+  pageSize = MOVIES_PAGE_SIZE,
+): MovieListParams {
+  return { ...filters, pageSize };
+}
+
+export const movieQueries = {
+  list: (params: MovieListParams) =>
+    queryOptions({
+      queryKey: movieKeys.list(params),
+      queryFn: () => moviesApi.list(params),
+    }),
+  featured: () =>
+    queryOptions({
+      queryKey: movieKeys.featured(),
+      queryFn: () => moviesApi.featured(),
+    }),
+  detail: (movieId: string) =>
+    queryOptions({
+      queryKey: movieKeys.detail(movieId),
+      queryFn: ({ signal }) => moviesApi.get(movieId, { signal }),
+      networkMode: 'always',
+    }),
+};
+
+export const showtimeQueries = {
+  list: (params: ShowtimeListParams) =>
+    queryOptions({
+      queryKey: showtimeKeys.list(params),
+      queryFn: () => showtimesApi.list(params),
+    }),
+  dates: () =>
+    queryOptions({
+      queryKey: showtimeKeys.dates(),
+      queryFn: () => showtimesApi.listDates(),
+      staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
+    }),
+  cinemas: () =>
+    queryOptions({
+      queryKey: cinemaKeys.all,
+      queryFn: () => showtimesApi.listCinemas(),
+      staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
+    }),
+};
