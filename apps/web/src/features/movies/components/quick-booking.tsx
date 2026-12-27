@@ -218,7 +218,7 @@ export function QuickBooking({
           data-may-avoid
           onSubmit={handleSubmit}
           aria-describedby={`${ids}-hint`}
-          className="sky-glass grid gap-1 rounded-[30px] p-3 md:grid-cols-2 md:gap-2 lg:min-h-[120px] lg:grid-cols-[1fr_1.12fr_1.12fr_auto] lg:items-center lg:gap-0 lg:rounded-[44px] lg:px-5"
+          className="sky-glass grid gap-1 rounded-[30px] p-3 md:grid-cols-2 md:gap-2 lg:rounded-[44px] lg:px-5 xl:min-h-[120px] xl:grid-cols-[1fr_1.15fr_0.95fr_auto] xl:items-center xl:gap-0"
         >
           <BookingPicker
             label="Rạp"
@@ -259,7 +259,7 @@ export function QuickBooking({
                     : undefined
             }
             triggerRef={movieRef}
-            panelClassName="lg:w-[380px]"
+            panelClassName="xl:w-[380px]"
             onOpen={() => requestStep('movie')}
             onClose={() => closeStep('movie')}
             onSelect={selectMovie}
@@ -281,7 +281,7 @@ export function QuickBooking({
             muted={!movie}
             layout="grid"
             triggerRef={showtimeRef}
-            panelClassName="md:w-[440px] lg:right-0 lg:left-auto"
+            panelClassName="md:w-[440px] xl:right-0 xl:left-auto"
             onOpen={() => requestStep('showtime')}
             onClose={() => closeStep('showtime')}
             onSelect={selectShowtime}
@@ -289,7 +289,7 @@ export function QuickBooking({
           <Button
             type="submit"
             size="lg"
-            className="min-h-14 rounded-full px-7 text-[17px] max-lg:mt-1 lg:ml-3 lg:min-h-[60px]"
+            className="min-h-14 rounded-full px-7 text-[17px] max-md:mt-1 lg:min-h-[60px] xl:ml-3"
           >
             Chọn ghế
             <ArrowRight aria-hidden="true" className="size-5!" />
