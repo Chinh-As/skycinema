@@ -22,3 +22,7 @@ Mô-đun tích hợp liên dịch vụ giữa **Payment (`services/payment`)** v
 - Callback HMAC-SHA256 theo raw body và timestamp giây, retry giữ event ID. Đã kiểm thử bằng Core giả lập; chưa ghép endpoint callback Core thật.
 - Hoàn tiền: theo hợp đồng mới Core khởi động lời gọi refund API của Payment, không tự hoàn chỉ vì ACK có `refundRequired`. Refund và email vé thuộc tích hợp tuần 2; hiện worker chỉ lưu cờ để đối soát.
 - UI tuần 1 dùng dữ liệu mẫu, không gọi Payment hay Core. Xem `apps/web/src/features/payments/README.md` và `docs/week-1-chinh.md`.
+
+# Hoàn thiện đối soát — 27/12/2026
+
+Core đã có hàng đợi hoàn tiền bền vững cho hủy vé, sự cố rạp, callback muộn và sai số tiền. Worker Core gọi refund API với idempotency key ổn định; Payment vẫn không tự hoàn chỉ dựa trên ACK. Xem [hướng dẫn vận hành](../../../../../docs/showtime-incidents-and-refunds.md). Các ghi chú “tích hợp tuần 2” bên dưới là lịch sử thiết kế.
