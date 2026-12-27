@@ -76,6 +76,25 @@ export const adminScheduleQuerySchema = scheduleQuerySchema.extend({
   status: status.optional(),
 });
 export const scheduleIdSchema = z.object({ id });
+export const cancelShowtimeRequestSchema = z.strictObject({
+  reason: z
+    .string()
+    .trim()
+    .min(10, 'Vui lòng nhập lý do sự cố ít nhất 10 ký tự.')
+    .max(500),
+});
+export const cancelShowtimeResponseSchema = z.object({
+  data: z.object({
+    showtimeId: id,
+    status: z.literal('cancelled'),
+    reason: z.string(),
+    cancelledAtIso: z.iso.datetime(),
+    alreadyCancelled: z.boolean(),
+    cancelledBookings: z.int().nonnegative(),
+    releasedHolds: z.int().nonnegative(),
+    refundJobs: z.int().nonnegative(),
+  }),
+});
 export const cinemaFilterSchema = cinemasListQuerySchema.extend({
   cinemaId: id,
 });
@@ -93,6 +112,7 @@ export const scheduleItemSchema = showtimeInputSchema.extend({
   minPriceVnd: money.nullable(),
   onlineBookingClosed: z.boolean(),
   capacityAtSale: z.number().nullable(),
+  cancellationReason: z.string().nullable().optional(),
   // Keep legacy prices visible in the admin list so drafts can be corrected.
   prices: z
     .object({ ...categories.shape, standard: money, vip: money, couple: money })
