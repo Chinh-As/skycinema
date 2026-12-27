@@ -123,6 +123,7 @@ export function registerMoviesOpenApi(registry: OpenAPIRegistry) {
         200: json('Phim đã sửa', adminMovieResponseSchema),
         400: invalid,
         404: movieNotFound,
+        409: json('Ngày khởi chiếu muộn hơn suất đã xếp', errorSchema),
       },
     },
     {

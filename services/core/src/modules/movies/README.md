@@ -46,15 +46,23 @@ mới ở lần tải sau, chậm nhất khoảng 10 giây khi đi qua CDN.
 
 ## API quản trị (`Authorization: Bearer <JWT>`, vai trò `admin`)
 
-| Phương thức        | Đường dẫn                       | Lỗi riêng                                        |
-| ------------------ | ------------------------------- | ------------------------------------------------ |
-| GET, POST          | `/api/v1/admin/movies`          | 400 `GENRE_NOT_FOUND`                            |
-| GET, PATCH, DELETE | `/api/v1/admin/movies/:movieId` | 404 `MOVIE_NOT_FOUND`, 409 `MOVIE_HAS_SHOWTIMES` |
-| GET, POST          | `/api/v1/admin/genres`          | 409 `GENRE_EXISTS`                               |
-| PATCH, DELETE      | `/api/v1/admin/genres/:genreId` | 404 `GENRE_NOT_FOUND`, 409 `GENRE_IN_USE`        |
+| Phương thức        | Đường dẫn                       | Lỗi riêng                                                                                  |
+| ------------------ | ------------------------------- | ------------------------------------------------------------------------------------------ |
+| GET, POST          | `/api/v1/admin/movies`          | 400 `GENRE_NOT_FOUND`                                                                      |
+| GET, PATCH, DELETE | `/api/v1/admin/movies/:movieId` | 404 `MOVIE_NOT_FOUND`, 409 `MOVIE_HAS_SHOWTIMES` (xóa), 409 `RELEASE_AFTER_SHOWTIME` (sửa) |
+| GET, POST          | `/api/v1/admin/genres`          | 409 `GENRE_EXISTS`                                                                         |
+| PATCH, DELETE      | `/api/v1/admin/genres/:genreId` | 404 `GENRE_NOT_FOUND`, 409 `GENRE_IN_USE`                                                  |
 
 Thiếu token → 401 `UNAUTHORIZED`; không phải admin → 403 `FORBIDDEN`; dữ liệu sai → 400 `VALIDATION_ERROR`
 (`details.issues` chỉ ra trường lỗi). Phim đã có suất chiếu không xóa được: chuyển `status` sang `inactive`.
+
+- `PATCH` chỉ cần gửi trường muốn đổi, ví dụ `{ "ageRating": "T13" }` hoặc `{ "featuredRank": null }`.
+- Phim quản trị kèm `upcomingShowtimeCount` (suất đang mở bán, chưa chiếu) và `upcomingBookingCount` (đơn đã thanh toán của
+  các suất đó) để cảnh báo trước khi ngừng hoạt động. Ngừng hoạt động không sửa suất hay đơn vé.
+- Không dời `releaseDate` ra sau suất chưa hủy sớm nhất (giờ Việt Nam). Core khóa dòng phim trong transaction nên không
+  lệch với lúc rạp đang xếp suất mới.
+- `trailerUrl` chỉ nhận link một video YouTube hoặc file `.mp4`, `.webm`, `.ogv`. Trùng tên phim không bị chặn, giao diện
+  chỉ cảnh báo.
 
 ## Kiểm thử
 

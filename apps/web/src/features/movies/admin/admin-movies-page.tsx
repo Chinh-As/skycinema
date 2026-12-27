@@ -2,7 +2,6 @@ import { Plus, Search } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AdminPageHeader } from '../../../components/admin/admin-page-header';
-import { AgeRatingBadge } from '../../../components/ui/age-rating-badge';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Dialog } from '../../../components/ui/dialog';
@@ -30,10 +29,14 @@ import {
   parseAdminMovieFilters,
   type AdminMovieFilters,
 } from './admin-movie-filters';
+import { AdminNotice } from './admin-notice';
 import { MovieFormDrawer } from './movie-form-drawer';
+import { hiddenShowtimesNotice } from './movie-impact';
+import { AgeRatingSelect, FeaturedRankSelect } from './movie-quick-edit';
 import { MOVIE_STATUSES, MOVIE_STATUS_LABELS } from './movie-schema';
 import {
   useAdminGenres,
+  useAdminMovie,
   useAdminMovies,
   useDeleteMovie,
   useSetMovieStatus,
@@ -195,6 +198,10 @@ export default function AdminMoviesPage() {
     key: number;
   }>({ open: false, movie: null, key: 0 });
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const impact = useAdminMovie(
+    confirm?.kind === 'deactivate' ? confirm.movie.id : null,
+  );
+  const impactNotice = impact.data && hiddenShowtimesNotice(impact.data);
 
   const update = (changes: Partial<AdminMovieFilters>, replace = false) =>
     setSearchParams((current) => applyAdminMovieChanges(current, changes), {
@@ -351,6 +358,7 @@ export default function AdminMoviesPage() {
               <th scope="col">Phút</th>
               <th scope="col">Khởi chiếu</th>
               <th scope="col">Tuổi</th>
+              <th scope="col">Nổi bật</th>
               <th scope="col">Trạng thái</th>
               <th scope="col">Thao tác</th>
             </tr>
@@ -371,7 +379,10 @@ export default function AdminMoviesPage() {
                 <td>{movie.durationMinutes}</td>
                 <td>{formatDate(fromDateKey(movie.releaseDate))}</td>
                 <td>
-                  <AgeRatingBadge rating={movie.ageRating} />
+                  <AgeRatingSelect movie={movie} />
+                </td>
+                <td>
+                  <FeaturedRankSelect movie={movie} />
                 </td>
                 <td>
                   <Badge tone={STATUS_TONES[movie.status]}>
@@ -395,7 +406,7 @@ export default function AdminMoviesPage() {
                   <h2 className="text-base font-semibold">{movie.title}</h2>
                   <p className="text-sm text-muted-foreground">
                     {movie.genres.map((genre) => genre.name).join(', ')} ·{' '}
-                    {formatDuration(movie.durationMinutes)} · {movie.ageRating}
+                    {formatDuration(movie.durationMinutes)}
                   </p>
                   <p className="text-sm text-muted-foreground">
                     Khởi chiếu {formatDate(fromDateKey(movie.releaseDate))}
@@ -406,6 +417,16 @@ export default function AdminMoviesPage() {
                   >
                     {MOVIE_STATUS_LABELS[movie.status]}
                   </Badge>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm">
+                <div className="flex items-center gap-2">
+                  <span aria-hidden="true">Tuổi</span>
+                  <AgeRatingSelect movie={movie} />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span aria-hidden="true">Nổi bật</span>
+                  <FeaturedRankSelect movie={movie} />
                 </div>
               </div>
               {actionsFor(movie)}
@@ -522,6 +543,7 @@ export default function AdminMoviesPage() {
             <Button
               variant="danger"
               loading={setStatus.isPending}
+              disabled={impact.isPending}
               onClick={() =>
                 confirmMovie && changeStatus(confirmMovie, 'inactive')
               }
@@ -530,7 +552,25 @@ export default function AdminMoviesPage() {
             </Button>
           </>
         }
-      />
+      >
+        <div role="status">
+          {impact.isPending ? (
+            <p className="text-sm text-muted-foreground">
+              Đang kiểm tra suất chiếu của phim…
+            </p>
+          ) : impact.isError ? (
+            <AdminNotice>
+              Chưa kiểm tra được phim còn suất đang mở bán hay không.
+            </AdminNotice>
+          ) : impactNotice ? (
+            <AdminNotice>{impactNotice}</AdminNotice>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Phim không có suất sắp chiếu nào đang mở bán.
+            </p>
+          )}
+        </div>
+      </Dialog>
       <Dialog
         open={confirm?.kind === 'delete'}
         onClose={() => setConfirm(null)}
@@ -569,10 +609,9 @@ export default function AdminMoviesPage() {
             </Button>
             {confirmMovie && confirmMovie.status !== 'inactive' && (
               <Button
-                loading={setStatus.isPending}
                 onClick={() => {
                   closeDrawer();
-                  changeStatus(confirmMovie, 'inactive');
+                  setConfirm({ kind: 'deactivate', movie: confirmMovie });
                 }}
               >
                 Ngừng hoạt động

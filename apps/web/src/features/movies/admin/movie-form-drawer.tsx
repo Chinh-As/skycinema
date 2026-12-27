@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { AGE_RATINGS } from '../../../components/ui/age-rating-badge';
@@ -10,10 +10,14 @@ import { Field, type FieldControlProps } from '../../../components/ui/field';
 import { Input, Textarea } from '../../../components/ui/input';
 import { Select } from '../../../components/ui/select';
 import { useToast } from '../../../components/ui/toast-context';
+import { useDebouncedValue } from '../../../hooks/use-debounced-value';
+import { formatDate, fromDateKey } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import { PosterArt } from '../components/poster';
 import type { Genre } from '../types';
-import type { AdminMovie } from './admin-movies-api';
+import { AdminApiError, type AdminMovie } from './admin-movies-api';
+import { AdminNotice } from './admin-notice';
+import { hiddenShowtimesNotice } from './movie-impact';
 import {
   FEATURED_RANK_MAX,
   MOVIE_STATUSES,
@@ -22,7 +26,11 @@ import {
   type MovieFormValues,
   type MovieInput,
 } from './movie-schema';
-import { SAVE_MOVIE_KEY, useSaveMovie } from './use-admin-movies';
+import {
+  SAVE_MOVIE_KEY,
+  useSameTitleMovie,
+  useSaveMovie,
+} from './use-admin-movies';
 
 const EMPTY_VALUES: MovieFormValues = {
   title: '',
@@ -179,16 +187,25 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
     register,
     control,
     handleSubmit,
+    setError,
     formState: { errors },
   } = useForm<MovieFormValues, unknown, MovieInput>({
     resolver: zodResolver(movieFormSchema),
     defaultValues: toFormValues(movie),
   });
-  const [title, posterUrl, backdropUrl] = useWatch({
+  const [title, posterUrl, backdropUrl, status] = useWatch({
     control,
-    name: ['title', 'posterUrl', 'backdropUrl'],
+    name: ['title', 'posterUrl', 'backdropUrl', 'status'],
   });
   const seed = movie?.id ?? 'new-movie';
+  const sameTitle = useSameTitleMovie(
+    useDebouncedValue(title, 400),
+    movie?.id ?? null,
+  );
+  const hiddenNotice =
+    movie?.status === 'active' && status !== 'active'
+      ? hiddenShowtimesNotice(movie)
+      : null;
 
   const submit = handleSubmit((input) =>
     saveMovie.mutate(
@@ -202,12 +219,23 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
           });
           onSaved();
         },
-        onError: (error) =>
+        onError: (error) => {
+          if (
+            error instanceof AdminApiError &&
+            error.code === 'RELEASE_AFTER_SHOWTIME'
+          ) {
+            setError(
+              'releaseDate',
+              { message: error.message },
+              { shouldFocus: true },
+            );
+          }
           toast({
             variant: 'error',
             title: 'Chưa lưu được phim',
             description: error.message,
-          }),
+          });
+        },
       },
     ),
   );
@@ -217,6 +245,7 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
     label: string,
     options: {
       required?: boolean;
+      hint?: ReactNode;
       placeholder?: string;
       className?: string;
       type?: string;
@@ -227,6 +256,7 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
     <Field
       label={label}
       required={options.required}
+      hint={options.hint}
       error={errors[name]?.message}
       className={options.className}
     >
@@ -251,7 +281,17 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
       aria-busy={saveMovie.isPending || undefined}
       className="grid gap-x-4 gap-y-4 md:grid-cols-2"
     >
-      {text('title', 'Tên phim', { required: true })}
+      {text('title', 'Tên phim', {
+        required: true,
+        hint: sameTitle && (
+          <AdminNotice>
+            Đã có phim {sameTitle.title}, khởi chiếu{' '}
+            {formatDate(fromDateKey(sameTitle.releaseDate))} (
+            {MOVIE_STATUS_LABELS[sameTitle.status]}). Chỉ lưu nếu đây là phim
+            hoặc phiên bản khác.
+          </AdminNotice>
+        ),
+      })}
       {text('originalTitle', 'Tên gốc', { placeholder: 'Đang cập nhật' })}
       <Field
         label="Mô tả"
@@ -279,7 +319,12 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
           </Select>
         )}
       </Field>
-      <Field label="Trạng thái" required error={errors.status?.message}>
+      <Field
+        label="Trạng thái"
+        required
+        error={errors.status?.message}
+        hint={hiddenNotice && <AdminNotice>{hiddenNotice}</AdminNotice>}
+      >
         {(controlProps) => (
           <Select {...controlProps} {...register('status')}>
             {MOVIE_STATUSES.map((status) => (
@@ -336,7 +381,9 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
           variant="banner"
         />
       </div>
-      {text('trailerUrl', 'URL trailer', { placeholder: 'Đang cập nhật' })}
+      {text('trailerUrl', 'URL trailer', {
+        placeholder: 'https://www.youtube.com/watch?v=…',
+      })}
       {text('featuredRank', 'Thứ tự nổi bật', {
         type: 'number',
         min: 1,

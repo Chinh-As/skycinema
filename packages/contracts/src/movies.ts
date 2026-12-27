@@ -23,8 +23,19 @@ export const MOVIE_GENRES_MAX = 5;
 
 const id = z.uuid();
 const IMAGE_URL = /^(https?:\/\/|\/)\S+$/;
-const HTTP_URL = /^https?:\/\/\S+$/;
+const YOUTUBE_VIDEO =
+  /^https?:\/\/(?:(?:www|m|music)\.)?(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#\s]*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})(?![\w-])\S*$/i;
+const VIDEO_FILE =
+  /^https?:\/\/[^\s/?#]+\/[^\s?#]+\.(?:mp4|webm|ogv)(?:[?#]\S*)?$/i;
 const FEATURED_RANK_MESSAGE = `Thứ tự nổi bật từ 1 đến ${FEATURED_RANK_MAX}`;
+
+export function youtubeVideoId(url: string) {
+  return url.match(YOUTUBE_VIDEO)?.[1] ?? null;
+}
+
+export function isPlayableTrailer(url: string) {
+  return youtubeVideoId(url) !== null || VIDEO_FILE.test(url);
+}
 
 const optionalText = (max: number) =>
   z.string().trim().max(max, `Tối đa ${max} ký tự`).nullable();
@@ -79,7 +90,10 @@ export const movieInputSchema = z.strictObject({
   trailerUrl: z
     .string()
     .max(500)
-    .regex(HTTP_URL, 'URL trailer bắt đầu bằng http:// hoặc https://')
+    .refine(
+      isPlayableTrailer,
+      'Dán link một video YouTube hoặc link file .mp4, .webm, .ogv',
+    )
     .nullable(),
   featuredRank: z
     .number({ error: 'Thứ tự nổi bật là số' })
@@ -161,6 +175,8 @@ export const movieSchema = z.object({
 });
 export const adminMovieSchema = movieSchema.extend({
   showtimeCount: z.number().int().nonnegative(),
+  upcomingShowtimeCount: z.number().int().nonnegative().optional(),
+  upcomingBookingCount: z.number().int().nonnegative().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });

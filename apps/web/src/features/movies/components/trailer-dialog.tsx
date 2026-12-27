@@ -1,14 +1,12 @@
+import { youtubeVideoId } from '@skycinema/contracts';
 import { Clapperboard } from 'lucide-react';
 import { Link } from 'react-router';
 import { Button } from '../../../components/ui/button';
 import { Dialog } from '../../../components/ui/dialog';
 import type { Movie } from '../types';
 
-const YOUTUBE_ID =
-  /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([\w-]{11})/;
-
 export function youtubeEmbedUrl(url: string) {
-  const id = url.match(YOUTUBE_ID)?.[1];
+  const id = youtubeVideoId(url);
   return id ? `https://www.youtube-nocookie.com/embed/${id}?rel=0` : null;
 }
 

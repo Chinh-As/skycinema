@@ -479,6 +479,160 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
       expect(errorCode(unknownGenre.body)).toBe('GENRE_NOT_FOUND');
     });
 
+    it('changes the age rating or featured rank alone', async () => {
+      const before = await database('movies')
+        .where({ id: seededMovieId })
+        .first();
+      const patch = async (body: object) => {
+        const response = await request(app)
+          .patch(`/api/v1/admin/movies/${seededMovieId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(body)
+          .expect(200);
+        return adminMovieResponseSchema.parse(response.body).data;
+      };
+      try {
+        expect(await patch({ ageRating: 'T16' })).toMatchObject({
+          ageRating: 'T16',
+          title: before.title,
+          featuredRank: before.featured_rank,
+        });
+        expect(await patch({ featuredRank: null })).toMatchObject({
+          ageRating: 'T16',
+          featuredRank: null,
+        });
+      } finally {
+        await database('movies').where({ id: seededMovieId }).update({
+          age_rating: before.age_rating,
+          featured_rank: before.featured_rank,
+        });
+      }
+    });
+
+    it('rejects a release date after a scheduled showtime', async () => {
+      const auth = { Authorization: `Bearer ${adminToken}` };
+      const url = `/api/v1/admin/movies/${seededMovieId}`;
+      const { release_date: original, first_date: firstDate } = await database(
+        'movies as m',
+      )
+        .where('m.id', seededMovieId)
+        .first(
+          database.raw(`to_char(m.release_date, 'YYYY-MM-DD') as release_date`),
+          database.raw(
+            `(SELECT to_char(min(s.starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh'), 'YYYY-MM-DD')
+              FROM showtimes s WHERE s.movie_id = m.id) as first_date`,
+          ),
+        );
+      const rejected = await request(app)
+        .patch(url)
+        .set(auth)
+        .send({ releaseDate: '2099-01-01', title: 'Không được lưu' })
+        .expect(409);
+      expect(errorSchema.parse(rejected.body).error).toMatchObject({
+        code: 'RELEASE_AFTER_SHOWTIME',
+        details: { firstShowtimeDate: firstDate },
+      });
+      const kept = await request(app).get(url).set(auth).expect(200);
+      expect(adminMovieResponseSchema.parse(kept.body).data).toMatchObject({
+        releaseDate: original,
+      });
+      expect(kept.body.data.title).not.toBe('Không được lưu');
+
+      await request(app)
+        .patch(url)
+        .set(auth)
+        .send({ releaseDate: firstDate })
+        .expect(200);
+      await request(app)
+        .patch(url)
+        .set(auth)
+        .send({ releaseDate: original })
+        .expect(200);
+    });
+
+    it('ignores cancelled showtimes when moving the release date', async () => {
+      const auth = { Authorization: `Bearer ${adminToken}` };
+      const created = await request(app)
+        .post('/api/v1/admin/movies')
+        .set(auth)
+        .send(newMovie)
+        .expect(201);
+      const { id } = adminMovieResponseSchema.parse(created.body).data;
+      const room = await database('rooms').first('id');
+      const showtime = {
+        id: randomUUID(),
+        movie_id: id,
+        room_id: room.id,
+        format: '2D',
+        status: 'cancelled',
+        starts_at: '2026-03-01T03:00:00Z',
+        ends_at: '2026-03-01T05:00:00Z',
+      };
+      await database('showtimes').insert(showtime);
+      try {
+        await request(app)
+          .patch(`/api/v1/admin/movies/${id}`)
+          .set(auth)
+          .send({ releaseDate: '2026-06-01' })
+          .expect(200);
+      } finally {
+        await database('showtimes').where({ id: showtime.id }).delete();
+        await database('movies').where({ id }).delete();
+      }
+    });
+
+    it('counts upcoming showtimes and their paid bookings', async () => {
+      const read = async () => {
+        const response = await request(app)
+          .get(`/api/v1/admin/movies/${seededMovieId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        return adminMovieResponseSchema.parse(response.body).data;
+      };
+      const showtimes = await database('showtimes')
+        .where({ movie_id: seededMovieId, status: 'on_sale' })
+        .where('starts_at', '>', database.fn.now())
+        .select('id');
+      const before = await read();
+      expect(before.upcomingShowtimeCount).toBe(showtimes.length);
+      expect(showtimes.length).toBeGreaterThan(0);
+
+      const holds: string[] = [];
+      for (const status of ['confirmed', 'cancelled']) {
+        const [hold] = await database('seat_holds')
+          .insert({
+            holder_type: 'guest',
+            showtime_id: showtimes[0].id,
+            guest_session_hash: 'a'.repeat(64),
+            status: 'converted',
+            expires_at: new Date(Date.now() + 60_000),
+          })
+          .returning('id');
+        holds.push(hold.id);
+        await database('bookings').insert({
+          booking_code: `TEST-${status}`,
+          seat_hold_id: hold.id,
+          showtime_id: showtimes[0].id,
+          guest_session_hash: 'a'.repeat(64),
+          customer_name: 'Khách thử',
+          customer_email: 'khach@sky.test',
+          customer_phone: '0900000000',
+          seats_subtotal_vnd: 75_000,
+          total_vnd: 75_000,
+          status,
+          hold_expires_at: new Date(),
+        });
+      }
+      try {
+        expect((await read()).upcomingBookingCount).toBe(
+          (before.upcomingBookingCount ?? 0) + 1,
+        );
+      } finally {
+        await database('bookings').whereIn('seat_hold_id', holds).delete();
+        await database('seat_holds').whereIn('id', holds).delete();
+      }
+    });
+
     it('refuses to delete a movie that has showtimes', async () => {
       const response = await request(app)
         .delete(`/api/v1/admin/movies/${seededMovieId}`)

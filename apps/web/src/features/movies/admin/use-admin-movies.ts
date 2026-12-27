@@ -5,9 +5,11 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useMemo } from 'react';
+import type { MovieUpdate } from '@skycinema/contracts';
 import { useAuth } from '../../auth/auth-context';
 import type { DemoState } from '../../../hooks/use-demo-state';
 import { demoResponse } from '../../../lib/demo-response';
+import { normalizeSearchText } from '../../../lib/text';
 import { movieKeys, showtimeKeys } from '../hooks/query-keys';
 import type { MovieStatus } from '../types';
 import {
@@ -20,6 +22,9 @@ export const adminKeys = {
   all: ['admin'] as const,
   movies: (params: AdminMovieListParams) =>
     [...adminKeys.all, 'movies', params] as const,
+  movie: (id: string | null) => [...adminKeys.all, 'movie', id] as const,
+  sameTitle: (title: string) =>
+    [...adminKeys.all, 'same-title', title] as const,
   genres: () => [...adminKeys.all, 'genres'] as const,
 };
 
@@ -50,6 +55,42 @@ export function useAdminMovies(
     placeholderData: demoState ? undefined : keepPreviousData,
     retry: demoState ? false : undefined,
   });
+}
+
+export function useAdminMovie(id: string | null) {
+  const { api, session } = useAdminApi();
+  return useQuery({
+    queryKey: [...adminKeys.movie(id), session],
+    queryFn: () => api.movies.get(id!),
+    enabled: id !== null,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+const SAME_TITLE_LOOKUP = { genreId: null, status: null, page: 1 } as const;
+
+export function useSameTitleMovie(title: string, movieId: string | null) {
+  const { api, session } = useAdminApi();
+  const wanted = normalizeSearchText(title);
+  const query = useQuery({
+    queryKey: [...adminKeys.sameTitle(wanted), session],
+    queryFn: () =>
+      api.movies.list({
+        ...SAME_TITLE_LOOKUP,
+        q: title.trim().slice(0, 100),
+        pageSize: 100,
+      }),
+    enabled: wanted !== '',
+  });
+  if (!wanted) return undefined;
+  return query.data?.items.find(
+    (movie) =>
+      movie.id !== movieId &&
+      [movie.title, movie.originalTitle].some(
+        (name) => name && normalizeSearchText(name) === wanted,
+      ),
+  );
 }
 
 export function useAdminGenres() {
@@ -88,7 +129,19 @@ export function useSetMovieStatus() {
   const { api } = useAdminApi();
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: MovieStatus }) =>
-      api.movies.setStatus(id, status),
+      api.movies.update(id, { status }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useQuickEditMovie(id: string) {
+  const invalidate = useInvalidateCatalog();
+  const { api } = useAdminApi();
+  return useMutation({
+    scope: { id: `quick-edit-${id}` },
+    mutationFn: (
+      changes: Partial<Pick<MovieUpdate, 'ageRating' | 'featuredRank'>>,
+    ) => api.movies.update(id, changes),
     onSuccess: invalidate,
   });
 }

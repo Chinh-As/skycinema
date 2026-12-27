@@ -43,6 +43,8 @@ interface MovieRow {
   created_at: Date;
   updated_at: Date;
   showtime_count?: string | number;
+  upcoming_showtime_count?: string;
+  upcoming_booking_count?: string;
 }
 
 type ShowtimeFilters = Partial<
@@ -232,6 +234,8 @@ function toAdminMovie(row: MovieRow, genres: GenreDto[]): AdminMovieDto {
   return {
     ...toMovie(row, genres),
     showtimeCount: Number(row.showtime_count ?? 0),
+    upcomingShowtimeCount: Number(row.upcoming_showtime_count ?? 0),
+    upcomingBookingCount: Number(row.upcoming_booking_count ?? 0),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -321,10 +325,52 @@ function showtimeCount(db: Knex) {
     .as('showtime_count');
 }
 
+function upcomingShowtimes(db: Knex) {
+  return db('showtimes as s')
+    .whereRaw('s.movie_id = m.id AND s.starts_at > now()')
+    .andWhere('s.status', 'on_sale');
+}
+
+function adminCounts(db: Knex) {
+  return [
+    showtimeCount(db),
+    upcomingShowtimes(db).count('*').as('upcoming_showtime_count'),
+    upcomingShowtimes(db)
+      .joinRaw('JOIN bookings AS b ON b.showtime_id = s.id::text')
+      .andWhere('b.status', 'confirmed')
+      .count('*')
+      .as('upcoming_booking_count'),
+  ];
+}
+
+async function assertReleaseBeforeShowtimes(
+  trx: Knex,
+  movieId: string,
+  releaseDate: string,
+) {
+  const row = await trx('showtimes')
+    .where({ movie_id: movieId })
+    .whereNot({ status: 'cancelled' })
+    .first<{ first_date: string | null }>(
+      trx.raw(
+        `to_char(min(starts_at AT TIME ZONE '${VN_TIME_ZONE}'), 'YYYY-MM-DD') as first_date`,
+      ),
+    );
+  const firstDate = row?.first_date;
+  if (!firstDate || releaseDate <= firstDate) return;
+  const shown = firstDate.split('-').reverse().join('/');
+  throw new MovieError(
+    409,
+    'RELEASE_AFTER_SHOWTIME',
+    `Phim đã có suất chiếu từ ${shown}. Chọn ngày khởi chiếu không muộn hơn ngày này.`,
+    { firstShowtimeDate: firstDate },
+  );
+}
+
 export function createMoviesRepository(db: Knex) {
   async function getAdminMovie(movieId: string, database: Knex = db) {
     const row: MovieRow | undefined = await selectMovies(database)
-      .select(showtimeCount(database))
+      .select(adminCounts(database))
       .where('m.id', movieId)
       .first();
     if (!row)
@@ -403,7 +449,7 @@ export function createMoviesRepository(db: Knex) {
     },
 
     async listAdmin(query: AdminMovieListQuery) {
-      const base = selectMovies(db).select(showtimeCount(db));
+      const base = selectMovies(db).select(adminCounts(db));
       whereSearch(base, query.q);
       whereGenre(db, base, query.genreId);
       if (query.status) base.where('m.status', query.status);
@@ -433,12 +479,21 @@ export function createMoviesRepository(db: Knex) {
 
     update(movieId: string, input: MovieUpdate) {
       return db.transaction(async (trx) => {
-        const updated = await trx('movies')
+        const current = await trx('movies')
           .where({ id: movieId })
-          .update({ ...toColumns(input), updated_at: trx.fn.now() });
-        if (updated === 0) {
+          .forNoKeyUpdate()
+          .first<{ release_date: string } | undefined>(
+            trx.raw(`to_char(release_date, 'YYYY-MM-DD') as release_date`),
+          );
+        if (!current) {
           throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
         }
+        if (input.releaseDate && input.releaseDate > current.release_date) {
+          await assertReleaseBeforeShowtimes(trx, movieId, input.releaseDate);
+        }
+        await trx('movies')
+          .where({ id: movieId })
+          .update({ ...toColumns(input), updated_at: trx.fn.now() });
         if (input.genreIds) await replaceGenres(trx, movieId, input.genreIds);
         return getAdminMovie(movieId, trx);
       });

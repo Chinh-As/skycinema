@@ -33,5 +33,5 @@ Kiểm thử: `npx vitest run tests/web/movie-loaders.test.tsx`.
 
 ### Quản trị (`AdminLayout`, yêu cầu đăng nhập `admin`)
 
-- `/admin/movies` (`admin/admin-movies-page.tsx`): Quản lý phim (CRUD, `featuredRank`, trạng thái).
+- `/admin/movies` (`admin/admin-movies-page.tsx`): Quản lý phim (CRUD, trạng thái). Đổi nhãn tuổi và thứ tự nổi bật ngay trong bảng (`movie-quick-edit.tsx`); trước khi ngừng hoạt động có báo số suất và đơn đã thanh toán bị ảnh hưởng (`movie-impact.ts`); form cảnh báo phim trùng tên.
 - `/admin/genres` (`admin/admin-genres-page.tsx`): Quản lý thể loại phim.

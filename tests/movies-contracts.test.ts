@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adminMovieSchema,
+  isPlayableTrailer,
   movieInputSchema,
   movieListQuerySchema,
   movieUpdateSchema,
+  youtubeVideoId,
 } from '@skycinema/contracts';
 import {
   escapeLike,
@@ -28,6 +31,58 @@ const validMovie = {
   trailerUrl: null,
   featuredRank: 2,
 };
+
+describe('admin movie schema', () => {
+  it('accepts responses from a Core without upcoming counts', () => {
+    const now = '2026-12-27T05:00:00.000Z';
+    expect(
+      adminMovieSchema.safeParse({
+        ...validMovie,
+        id: genreId,
+        releaseState: 'now-showing',
+        genres: [],
+        showtimeCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe('trailer links', () => {
+  it.each([
+    'https://www.youtube.com/watch?v=bJQGtSeLPII',
+    'https://m.youtube.com/watch?app=desktop&v=bJQGtSeLPII&t=10s',
+    'https://youtu.be/bJQGtSeLPII?si=abc',
+    'https://www.youtube.com/embed/bJQGtSeLPII',
+    'https://youtube.com/shorts/bJQGtSeLPII',
+    'https://www.youtube-nocookie.com/embed/bJQGtSeLPII?rel=0',
+  ])('finds the video id in %s', (url) => {
+    expect(youtubeVideoId(url)).toBe('bJQGtSeLPII');
+    expect(isPlayableTrailer(url)).toBe(true);
+  });
+
+  it.each([
+    'https://cdn.example.com/trailer.mp4',
+    'https://cdn.example.com/a/trailer.WEBM?token=1',
+  ])('accepts video file %s', (url) => {
+    expect(isPlayableTrailer(url)).toBe(true);
+  });
+
+  it.each([
+    'https://www.youtube.com/@skycinema',
+    'https://www.youtube.com/watch?v=short',
+    'https://example.com/?u=https://youtu.be/bJQGtSeLPII',
+    'https://notyoutube.com/watch?v=bJQGtSeLPII',
+    'https://vimeo.com/123456',
+    'https://example.mp4',
+    'https://example.com/page?file=a.mp4',
+    '/videos/trailer.mp4',
+    'javascript:alert(1)//a.mp4',
+  ])('rejects %s', (url) => {
+    expect(isPlayableTrailer(url)).toBe(false);
+  });
+});
 
 describe('movie input schema', () => {
   it('accepts a complete movie', () => {

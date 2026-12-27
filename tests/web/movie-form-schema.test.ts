@@ -21,7 +21,7 @@ const validForm: MovieFormValues = {
   cast: '',
   posterUrl: '/images/posters/qua-tang-may.webp',
   backdropUrl: '',
-  trailerUrl: 'https://www.youtube.com/watch?v=abc',
+  trailerUrl: 'https://www.youtube.com/watch?v=bJQGtSeLPII',
   featuredRank: '',
 };
 
@@ -66,7 +66,7 @@ describe('movie form schema', () => {
       ageRating: 'Chọn nhãn tuổi',
       genreIds: 'Chọn ít nhất một thể loại',
       posterUrl: 'Đường dẫn ảnh bắt đầu bằng http(s):// hoặc /',
-      trailerUrl: 'URL trailer bắt đầu bằng http:// hoặc https://',
+      trailerUrl: 'Dán link một video YouTube hoặc link file .mp4, .webm, .ogv',
       featuredRank: 'Thứ tự nổi bật từ 1 đến 20',
     });
   });
