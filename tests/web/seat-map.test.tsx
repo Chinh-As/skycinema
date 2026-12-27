@@ -52,7 +52,8 @@ describe('SeatMap component (T059)', () => {
           seats={[couple]}
           selectedIds={[couple.id]}
           ticketCount={ticketCount}
-          holdSession={null}
+          hasActiveHold={false}
+          selectionMatchesHold={false}
           remainingSeconds={0}
           isSubmitting={false}
           isSalesClosed={false}
@@ -127,6 +128,34 @@ describe('SeatMap component (T059)', () => {
     expect(onToggle).toHaveBeenCalledWith('seat-A1');
   });
 
+  it('removes the own-hold outline when the session ends before the map refreshes', () => {
+    const onToggleSeat = vi.fn();
+    const props = {
+      rows: ['A'],
+      seats: [
+        { ...seats[0]!, status: 'held_by_me' as const },
+        { ...seats[1]!, status: 'held_by_other' as const },
+      ],
+      selectedIds: [],
+      conflictMessage: null,
+      onToggleSeat,
+      onRefreshMap: vi.fn(),
+    };
+    const { rerender } = render(<SeatMap {...props} heldIds={['seat-A1']} />);
+    const ownSeat = screen.getByRole('button', { name: /A1, .*Bạn đang giữ/ });
+    expect(ownSeat).toHaveClass('border-highlight');
+    expect(ownSeat).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(ownSeat);
+    expect(onToggleSeat).toHaveBeenCalledWith('seat-A1');
+    expect(
+      screen.getByRole('button', { name: /A2, .*Đang được giữ/ }),
+    ).toBeDisabled();
+
+    rerender(<SeatMap {...props} heldIds={[]} />);
+    expect(ownSeat).toHaveAccessibleName(/Trống/);
+    expect(ownSeat).not.toHaveClass('border-highlight');
+  });
+
   it('renders TicketTypeSelector stepper controls and respects the 8-unit cap', () => {
     const onChange = vi.fn();
     const couple: SeatMapItemDto = {
@@ -195,7 +224,8 @@ describe('SeatMap component (T059)', () => {
         seats={[single, other, couple]}
         selectedIds={[single.id, other.id, couple.id]}
         studentSeatIds={[other.id, couple.id]}
-        holdSession={null}
+        hasActiveHold={false}
+        selectionMatchesHold={false}
         remainingSeconds={0}
         isSubmitting={false}
         isSalesClosed={false}

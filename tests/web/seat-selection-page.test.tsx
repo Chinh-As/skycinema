@@ -96,7 +96,7 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/showtimes/st-1/seats']}>
         <SwitchLink />
@@ -110,6 +110,7 @@ function renderPage() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 async function pickOneSeat() {
@@ -164,6 +165,88 @@ describe('SeatSelectionPage reducer integration', () => {
     );
     expect(
       screen.getByRole('button', { name: 'Giảm số lượng vé Người lớn' }),
+    ).toBeDisabled();
+  });
+
+  it('counts only selected seats while a guest edits a restored hold', async () => {
+    const hold: SeatHoldSession = {
+      holdId: 'hold-1',
+      showtimeId: 'st-1',
+      seatIds: ['seat-C2', 'seat-C3'],
+      studentSeatIds: [],
+      expiresAtIso: new Date(Date.now() + 300_000).toISOString(),
+      serverNowIso: new Date().toISOString(),
+      subtotalVnd: 150_000,
+    };
+    const map = {
+      ...seatMap('st-1', hold),
+      rows: ['C', 'D'],
+      seats: [
+        seat('seat-C2', 2, { row: 'C', status: 'held_by_me' }),
+        seat('seat-C3', 3, { row: 'C', status: 'held_by_me' }),
+        seat('seat-D2', 2, { row: 'D', priceVnd: 95_000 }),
+        seat('seat-D3', 3, { row: 'D', priceVnd: 95_000 }),
+      ],
+    };
+    api.fetchShowtimeSeatMap.mockResolvedValue(map);
+    const queryClient = renderPage();
+
+    const c2 = await screen.findByRole('button', { name: /Ghế C2,/ });
+    const c3 = screen.getByRole('button', { name: /Ghế C3,/ });
+    const d2 = screen.getByRole('button', { name: /Ghế D2,/ });
+    const d3 = screen.getByRole('button', { name: /Ghế D3,/ });
+    expect(c2).toHaveAttribute('aria-pressed', 'true');
+    expect(c3).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByText(/150\.000/)).toHaveLength(2);
+
+    fireEvent.click(c2);
+    expect(c2).toHaveAttribute('aria-pressed', 'false');
+    expect(c2).toHaveAccessibleName(/Bạn đang giữ/);
+    expect(c2).toBeEnabled();
+    expect(c3).toHaveAttribute('aria-pressed', 'true');
+    for (const button of screen.getAllByRole('button', {
+      name: 'Xác nhận đổi ghế',
+    })) {
+      expect(button).toBeDisabled();
+    }
+
+    fireEvent.click(c2);
+    expect(c2).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(c2);
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn ghế C3' }));
+    expect(c3).toHaveAttribute('aria-pressed', 'false');
+    expect(c3).toHaveAccessibleName(/Bạn đang giữ/);
+
+    fireEvent.click(d3);
+    fireEvent.click(d2);
+    expect(d2).toHaveAttribute('aria-pressed', 'true');
+    expect(d3).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByText(/190\.000/)).toHaveLength(2);
+    expect(screen.getByText('2 / 8 chỗ')).toBeInTheDocument();
+    expect(screen.getByText('Thời gian giữ ghế còn lại')).toBeInTheDocument();
+    for (const button of screen.getAllByRole('button', {
+      name: 'Xác nhận đổi ghế',
+    })) {
+      expect(button).toBeEnabled();
+    }
+    expect(api.createSeatHold).not.toHaveBeenCalled();
+    expect(api.releaseSeatHold).not.toHaveBeenCalled();
+
+    api.fetchShowtimeSeatMap.mockResolvedValue({
+      ...map,
+      seats: map.seats.map((item) =>
+        item.id === 'seat-D2' ? { ...item, status: 'held_by_other' } : item,
+      ),
+    });
+    await queryClient.invalidateQueries({ queryKey: ['showtime-seat-map'] });
+    await waitFor(() => expect(d2).toBeDisabled());
+    expect(d2).toHaveAttribute('aria-pressed', 'false');
+    expect(d3).toHaveAttribute('aria-pressed', 'true');
+    expect(c2).toHaveAccessibleName(/Bạn đang giữ/);
+    expect(c3).toHaveAccessibleName(/Bạn đang giữ/);
+    expect(screen.getByText('1 / 8 chỗ')).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('button', { name: 'Xác nhận đổi ghế' })[0],
     ).toBeDisabled();
   });
 

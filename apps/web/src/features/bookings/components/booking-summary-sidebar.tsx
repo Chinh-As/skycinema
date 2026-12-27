@@ -8,7 +8,6 @@ import {
   countSelectedSeatUnits,
   seatUnitPriceVnd,
   ticketCategoryLabel,
-  type SeatHoldSession,
   type SeatItem,
 } from '../seat-map-logic';
 import { HoldCountdownCard } from './hold-countdown-card';
@@ -17,7 +16,8 @@ interface BookingSummarySidebarProps {
   studentSeatIds?: readonly string[];
   seats: readonly SeatItem[];
   selectedIds: readonly string[];
-  holdSession: SeatHoldSession | null;
+  hasActiveHold: boolean;
+  selectionMatchesHold: boolean;
   remainingSeconds: number;
   isSubmitting: boolean;
   isSalesClosed: boolean;
@@ -34,7 +34,8 @@ export function BookingSummarySidebar({
   seats,
   studentSeatIds = [],
   selectedIds,
-  holdSession,
+  hasActiveHold,
+  selectionMatchesHold,
   remainingSeconds,
   isSubmitting,
   isSalesClosed,
@@ -55,7 +56,13 @@ export function BookingSummarySidebar({
     selectedIds,
     studentSeatIds,
   );
-  const hasActiveHold = holdSession !== null && remainingSeconds > 0;
+  const isReplacingHold = hasActiveHold && !selectionMatchesHold;
+  const holdAction = isReplacingHold
+    ? 'Xác nhận đổi ghế'
+    : hasActiveHold
+      ? 'Đã giữ ghế · Tiếp tục'
+      : 'Giữ ghế & Tiếp tục';
+  const submittingLabel = hasActiveHold ? 'Đang xử lý…' : 'Đang giữ ghế…';
   const matchesRequirement =
     canContinue !== undefined
       ? canContinue
@@ -174,13 +181,7 @@ export function BookingSummarySidebar({
               onClick={onHoldAndContinue}
               className="w-full"
             >
-              <span>
-                {isSubmitting
-                  ? 'Đang giữ ghế…'
-                  : hasActiveHold
-                    ? 'Đã giữ ghế · Tiếp tục'
-                    : 'Giữ ghế & Tiếp tục'}
-              </span>
+              <span>{isSubmitting ? submittingLabel : holdAction}</span>
               {!isSubmitting && (
                 <ArrowRight className="size-4" aria-hidden="true" />
               )}
@@ -215,7 +216,7 @@ export function BookingSummarySidebar({
               {formatPrice(subtotalVnd)}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 max-sm:[&>button]:px-2.5">
             {(hasActiveHold || selectedSeats.length > 0) && (
               <Button
                 type="button"
@@ -232,7 +233,11 @@ export function BookingSummarySidebar({
               disabled={primaryDisabled}
               onClick={onHoldAndContinue}
             >
-              {isSubmitting ? 'Đang giữ…' : 'Tiếp tục'}
+              {isSubmitting
+                ? submittingLabel
+                : isReplacingHold
+                  ? holdAction
+                  : 'Tiếp tục'}
             </Button>
           </div>
         </div>
