@@ -63,7 +63,7 @@ test('keeps selected seats on background failure and restores controls only afte
   );
   await page.goto(ROUTE);
   await page
-    .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
+    .getByRole('button', { name: 'Tăng số lượng vé Người lớn' })
     .click();
   const seat = page.getByRole('button', { name: /^Ghế A1,/ });
   await seat.click();
@@ -113,7 +113,7 @@ test('keeps initial load errors and retry behavior', async ({ page }) => {
   await page.route(SEATS_URL, (route) => route.fulfill({ json: seatMap() }));
   await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
   await page
-    .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
+    .getByRole('button', { name: 'Tăng số lượng vé Người lớn' })
     .click();
   await expect(page.getByRole('button', { name: /^Ghế A1,/ })).toBeEnabled();
 });

@@ -35,20 +35,21 @@ import {
 } from '../seat-map-api';
 import {
   EMPTY_TICKET_QUANTITIES,
+  assignStudentSeatIds,
   buildTicketTypeOptions,
-  calculateSeatsSubtotalVnd,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
   countRequestedTicketUnits,
-  countSelectedSeatsByType,
+  countSelectedSeatsByGroup,
   doesSelectionMatchQuantities,
   isOnlineBookingClosed,
   quantitiesFromSelectedSeats,
+  seatUnitPriceVnd,
   toggleSeatSelection,
   trimSelectedSeatsToQuantities,
   type SeatHoldSession,
-  type SeatType,
   type ShowtimeSeatMapData,
+  type TicketCategory,
   type TicketQuantities,
 } from '../seat-map-logic';
 
@@ -159,7 +160,11 @@ export default function SeatSelectionPage() {
         setHoldSession(serverHold);
         setSelectedIds(serverHold.seatIds);
         setTicketQuantities(
-          quantitiesFromSelectedSeats(data.seats, serverHold.seatIds),
+          quantitiesFromSelectedSeats(
+            data.seats,
+            serverHold.seatIds,
+            serverHold.studentSeatIds,
+          ),
         );
         setRemainingSeconds(
           computeRemainingHoldSeconds(
@@ -204,6 +209,13 @@ export default function SeatSelectionPage() {
   }, [seatMapQuery.data, seatMapQuery.isPlaceholderData]);
 
   const activeSeats = seatMapQuery.data?.seats ?? [];
+  const selectionMatchesHold =
+    holdSession !== null &&
+    holdSession.seatIds.length === selectedIds.length &&
+    holdSession.seatIds.every((id) => selectedIds.includes(id));
+  const activeStudentSeatIds = selectionMatchesHold
+    ? (holdSession.studentSeatIds ?? [])
+    : assignStudentSeatIds(activeSeats, selectedIds, ticketQuantities);
   const activeSeatsRef = useRef(activeSeats);
   useEffect(() => {
     activeSeatsRef.current = activeSeats;
@@ -254,7 +266,8 @@ export default function SeatSelectionPage() {
     session: SeatHoldSession,
   ) => {
     const heldSet = new Set(session.seatIds);
-    const heldSeats = data.seats.filter((seat) => heldSet.has(seat.id));
+    const heldSeats = activeSeats.filter((seat) => heldSet.has(seat.id));
+    const studentSet = new Set(session.studentSeatIds ?? []);
     const handoff: LiveHoldCheckoutHandoff = {
       holdId: session.holdId,
       showtimeId: data.showtimeId,
@@ -269,9 +282,10 @@ export default function SeatSelectionPage() {
         id: seat.id,
         code: seat.code,
         seatType: toContractSeatType(seat.type),
-        priceVnd: seat.priceVnd,
+        isStudent: studentSet.has(seat.id),
+        priceVnd: seatUnitPriceVnd(seat, studentSet.has(seat.id)),
       })),
-      ticketSubtotalVnd: calculateSeatsSubtotalVnd(data.seats, session.seatIds),
+      ticketSubtotalVnd: session.subtotalVnd,
       expiresAtIso: session.expiresAtIso,
       serverTimeOffsetMs: serverClockOffsetMsRef.current,
       source: 'live-hold',
@@ -286,13 +300,13 @@ export default function SeatSelectionPage() {
   const requestedTicketUnits = countRequestedTicketUnits(ticketQuantities);
 
   const handleChangeTicketQuantity = (
-    seatType: SeatType,
+    category: TicketCategory,
     nextQuantity: number,
   ) => {
     if (holdSession || isSubmitting || seatMapQuery.isError) return;
     const nextQuantities: TicketQuantities = {
       ...ticketQuantities,
-      [seatType]: nextQuantity,
+      [category]: nextQuantity,
     };
     setTicketQuantities(nextQuantities);
     setSelectedIds((prev) =>
@@ -350,7 +364,12 @@ export default function SeatSelectionPage() {
       remainingSeconds > 0 &&
       currentData &&
       holdSession.seatIds.length === selectedIds.length &&
-      holdSession.seatIds.every((id) => selectedIds.includes(id))
+      holdSession.seatIds.every(
+        (id) =>
+          selectedIds.includes(id) &&
+          activeStudentSeatIds.includes(id) ===
+            (holdSession.studentSeatIds ?? []).includes(id),
+      )
     ) {
       proceedToCheckout(currentData, holdSession);
       return;
@@ -364,6 +383,7 @@ export default function SeatSelectionPage() {
       const session = await createSeatHold(showtimeId, selectedIds, {
         accessToken,
         expectedTicketCount: requestedTicketUnits,
+        studentSeatIds: activeStudentSeatIds,
       });
       if (session.serverNowIso) {
         serverClockOffsetMsRef.current = computeServerClockOffsetMs(
@@ -600,7 +620,7 @@ export default function SeatSelectionPage() {
         <TicketTypeSelector
           options={buildTicketTypeOptions(activeSeats)}
           quantities={ticketQuantities}
-          selectedByType={countSelectedSeatsByType(activeSeats, selectedIds)}
+          selectedByGroup={countSelectedSeatsByGroup(activeSeats, selectedIds)}
           disabled={
             Boolean(holdSession) ||
             isSubmitting ||
@@ -675,6 +695,7 @@ export default function SeatSelectionPage() {
           </div>
 
           <BookingSummarySidebar
+            studentSeatIds={activeStudentSeatIds}
             seats={activeSeats}
             selectedIds={selectedIds}
             holdSession={holdSession}

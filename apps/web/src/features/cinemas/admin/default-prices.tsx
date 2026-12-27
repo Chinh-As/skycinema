@@ -10,7 +10,11 @@ import { Input } from '@/components/ui/input';
 import { formatPrice } from '@/lib/format';
 import { useToast } from '@/components/ui/toast-context';
 import { useCinemaAdmin } from './cinema-admin-layout';
-import { types, seatLabels } from './schedule-dialog';
+import {
+  ticketPrices,
+  ticketLabels as seatLabels,
+  ticketTypes as types,
+} from '@skycinema/contracts';
 
 export function DefaultPrices({ cinema }: { cinema: Cinema }) {
   const { api, isAdmin, queryKey } = useCinemaAdmin();
@@ -41,7 +45,10 @@ export function DefaultPrices({ cinema }: { cinema: Cinema }) {
       <h2 id="default-title" className="text-base font-bold">
         Giá mặc định · {cinema.name}
       </h2>
-      <p>Áp dụng khi tạo suất mới. Suất đã tạo giữ nguyên giá.</p>
+      <p>
+        Giá đôi tính cho cả cặp. Ghế thường và VIP dùng giá đơn. Áp dụng khi tạo
+        suất mới. Suất đã tạo giữ nguyên giá.
+      </p>
       {prices.isPending ? (
         <p role="status">Đang tải giá…</p>
       ) : prices.isError ? (
@@ -56,13 +63,14 @@ export function DefaultPrices({ cinema }: { cinema: Cinema }) {
             event.preventDefault();
             const values = new FormData(event.currentTarget);
             save.mutate({
-              standard: Number(values.get('standard')),
-              vip: Number(values.get('vip')),
-              couple: Number(values.get('couple')),
+              adult: Number(values.get('adult')),
+              adultCouple: Number(values.get('adultCouple')),
+              student: Number(values.get('student')),
+              studentCouple: Number(values.get('studentCouple')),
             });
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {types.map((type) => (
               <label className="grid gap-1 font-semibold" key={type}>
                 {seatLabels[type]} (VND)
@@ -72,7 +80,9 @@ export function DefaultPrices({ cinema }: { cinema: Cinema }) {
                   min={1}
                   max={MAX_CINEMA_UNIT_PRICE}
                   name={type}
-                  defaultValue={prices.data?.[type]}
+                  defaultValue={
+                    prices.data ? ticketPrices(prices.data)[type] : undefined
+                  }
                 />
               </label>
             ))}
@@ -104,7 +114,7 @@ export function DefaultPrices({ cinema }: { cinema: Cinema }) {
                 <div key={type}>
                   <dt>{seatLabels[type]}</dt>
                   <dd className="font-semibold tabular-nums">
-                    {formatPrice(prices.data![type])}
+                    {formatPrice(ticketPrices(prices.data!)[type]!)}
                   </dd>
                 </div>
               ))}

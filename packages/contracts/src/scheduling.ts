@@ -15,11 +15,42 @@ const money = z.int().min(0).max(2147483647);
 // Payment stores the entire order in one int4: 8 seats and at most 20 x 10 combos.
 export const MAX_CINEMA_UNIT_PRICE = Math.floor(2147483647 / (8 + 20 * 10));
 const ticketPrice = z.int().min(1).max(MAX_CINEMA_UNIT_PRICE);
-export const priceSheetSchema = z.strictObject({
-  standard: ticketPrice,
-  vip: ticketPrice,
-  couple: ticketPrice,
+const categories = z.strictObject({
+  adult: ticketPrice,
+  adultCouple: ticketPrice,
+  student: ticketPrice,
+  studentCouple: ticketPrice,
 });
+export const priceSheetSchema = z.union([
+  categories,
+  z.strictObject({
+    standard: ticketPrice,
+    vip: ticketPrice,
+    couple: ticketPrice,
+  }),
+]);
+export const ticketLabels = {
+  adult: 'Người lớn',
+  adultCouple: 'Người lớn đôi',
+  student: 'HSSV-U22',
+  studentCouple: 'HSSV-U22 đôi',
+} as const;
+export const ticketTypes = [
+  'adult',
+  'adultCouple',
+  'student',
+  'studentCouple',
+] as const;
+export function ticketPrices(prices: ScheduleItem['prices']) {
+  const adult = prices.adult ?? prices.standard ?? prices.vip;
+  const adultCouple = prices.adultCouple ?? prices.couple;
+  return {
+    adult,
+    adultCouple,
+    student: prices.student ?? adult,
+    studentCouple: prices.studentCouple ?? adultCouple,
+  };
+}
 export const defaultPricesResponseSchema = z.object({
   data: priceSheetSchema.nullable(),
 });
@@ -63,7 +94,9 @@ export const scheduleItemSchema = showtimeInputSchema.extend({
   onlineBookingClosed: z.boolean(),
   capacityAtSale: z.number().nullable(),
   // Keep legacy prices visible in the admin list so drafts can be corrected.
-  prices: z.object({ standard: money, vip: money, couple: money }).partial(),
+  prices: z
+    .object({ ...categories.shape, standard: money, vip: money, couple: money })
+    .partial(),
 });
 export const comboInputSchema = z.strictObject({
   cinemaId: id,
@@ -87,6 +120,8 @@ export const cinemaComboSchema = comboInputSchema.extend({
   priceVnd: money,
 });
 export const filmOptionSchema = z.object({
+  tmdbId: z.number().int().positive().nullable().optional(),
+  status: z.enum(['active', 'draft']).optional(),
   releaseDate: z.iso.date(),
   id,
   title: z.string(),

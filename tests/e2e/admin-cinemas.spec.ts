@@ -100,6 +100,12 @@ test('quản trị rạp và phòng trên giao diện Sky', async ({ page }) => 
   await setSeat('Thường', 3);
   await saveLayout();
   await expect(page.getByText('Sức chứa 5 chỗ')).toBeVisible();
+  await page.getByRole('button', { name: 'Chỉnh sửa sơ đồ' }).click();
+  await page.getByLabel('Sức chứa (chỗ)').fill('7');
+  await page.getByRole('button', { name: 'Áp dụng sức chứa' }).click();
+  await setSeat('Bảo trì', 1);
+  await saveLayout();
+  await expect(page.getByText(/Sức chứa 7 chỗ/)).toBeVisible();
   await page.getByRole('link', { name: 'Danh sách phòng' }).click();
   await page.getByRole('link', { name: 'Danh sách rạp' }).click();
   await page
@@ -175,6 +181,9 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   expect(day).not.toBe('');
   await page.getByRole('button', { name: 'Tạo suất chiếu' }).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Tìm theo tên').fill('khongcophimnayxyz');
+  await expect(dialog.getByText('Không tìm thấy phim phù hợp.')).toBeVisible();
+  await dialog.getByLabel('Tìm theo tên').clear();
   await dialog
     .getByLabel('Phim')
     .selectOption('00000000-0000-4000-8000-000000000301');
@@ -241,9 +250,10 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   ).toBeVisible();
   await expect(page.getByLabel('Ngày chiếu')).toHaveValue(day);
   await page.getByRole('button', { name: 'Đặt giá' }).click();
-  await dialog.getByLabel('Thường').fill('80000');
-  await dialog.getByLabel('VIP').fill('95000');
-  await dialog.getByLabel('Đôi').fill('180000');
+  await dialog.getByLabel('Người lớn (VND)').fill('90000');
+  await dialog.getByLabel('HSSV-U22 (VND)').fill('80000');
+  await dialog.getByLabel('HSSV-U22 đôi (VND)').fill('150000');
+  await dialog.getByLabel('Người lớn đôi (VND)').fill('180000');
   await dialog.getByRole('button', { name: 'Lưu' }).click();
   await expect(dialog).toBeHidden();
   await page.getByRole('link', { name: 'Suất chiếu', exact: true }).click();
@@ -292,9 +302,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await expect(
     page.getByRole('heading', { level: 1, name: 'Chọn ghế' }),
   ).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
-    .click();
+  await page.getByRole('button', { name: 'Tăng số lượng vé HSSV-U22' }).click();
   await page.getByRole('button', { name: /Ghế A1,/ }).click();
   for (const width of [360, 768]) {
     await page.setViewportSize({ width, height: 800 });
@@ -329,6 +337,7 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   expect(result.status()).toBe(201);
   expect((await result.json()).data).toMatchObject({
     seatsSubtotalVnd: 80000,
+    seats: [expect.objectContaining({ isStudent: true, unitPriceVnd: 80000 })],
     combosSubtotalVnd: 65000,
     totalVnd: 145000,
     combos: [
@@ -391,6 +400,14 @@ test('giữ đúng rạp khi xem giá, combo và chọn ghế theo phòng', asyn
       cinemaId,
   );
   await page.getByRole('link', { name: 'Suất chiếu', exact: true }).click();
+  const scheduleUrl = page.url();
+  await evening.getByRole('link', { name: 'Sơ đồ ghế Phòng 02' }).click();
+  await page.getByRole('link', { name: 'Quay lại suất chiếu' }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.href.split('#')[0] === scheduleUrl && url.hash.startsWith('#show-'),
+  );
+  await expect(evening).toBeVisible();
   const seats = await evening
     .getByRole('link', { name: 'Xem ghế' })
     .getAttribute('href');

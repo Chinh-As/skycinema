@@ -296,7 +296,13 @@ export default function BookingDetailPage() {
           cinemaName={booking.cinemaName}
           roomName={booking.roomName}
           startsAtIso={booking.startsAtIso}
-          seatLabels={booking.seats.map((s) => s.code)}
+          seatLabels={booking.seats.map(
+            (s) =>
+              s.code +
+              ' · ' +
+              (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
+              (s.seatCount === 2 ? ' đôi' : ''),
+          )}
           combos={booking.combos.map((c) => ({
             id: c.id,
             name: c.name,

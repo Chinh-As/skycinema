@@ -6,13 +6,15 @@ import {
   MAX_SEAT_UNITS,
   calculateSeatsSubtotalVnd,
   countSelectedSeatUnits,
-  seatTypeLabel,
+  seatUnitPriceVnd,
+  ticketCategoryLabel,
   type SeatHoldSession,
   type SeatItem,
 } from '../seat-map-logic';
 import { HoldCountdownCard } from './hold-countdown-card';
 
 interface BookingSummarySidebarProps {
+  studentSeatIds?: readonly string[];
   seats: readonly SeatItem[];
   selectedIds: readonly string[];
   holdSession: SeatHoldSession | null;
@@ -30,6 +32,7 @@ interface BookingSummarySidebarProps {
 
 export function BookingSummarySidebar({
   seats,
+  studentSeatIds = [],
   selectedIds,
   holdSession,
   remainingSeconds,
@@ -46,7 +49,12 @@ export function BookingSummarySidebar({
   const selectedSet = new Set(selectedIds);
   const selectedSeats = seats.filter((seat) => selectedSet.has(seat.id));
   const totalUnits = countSelectedSeatUnits(seats, selectedIds);
-  const subtotalVnd = calculateSeatsSubtotalVnd(seats, selectedIds);
+  const studentSet = new Set(studentSeatIds);
+  const subtotalVnd = calculateSeatsSubtotalVnd(
+    seats,
+    selectedIds,
+    studentSeatIds,
+  );
   const hasActiveHold = holdSession !== null && remainingSeconds > 0;
   const matchesRequirement =
     canContinue !== undefined
@@ -111,12 +119,17 @@ export function BookingSummarySidebar({
                         {seat.code}
                       </span>
                       <span className="ml-2 text-muted-foreground">
-                        {seatTypeLabel(seat.type)}
+                        {ticketCategoryLabel(
+                          seat.seatCount,
+                          studentSet.has(seat.id),
+                        )}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span className="whitespace-nowrap font-semibold text-foreground tabular-nums">
-                        {formatPrice(seat.priceVnd)}
+                        {formatPrice(
+                          seatUnitPriceVnd(seat, studentSet.has(seat.id)),
+                        )}
                       </span>
                       <Button
                         type="button"

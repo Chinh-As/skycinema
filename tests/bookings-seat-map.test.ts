@@ -12,18 +12,20 @@ import {
 import {
   EMPTY_TICKET_QUANTITIES,
   MAX_SEAT_UNITS,
+  assignStudentSeatIds,
   buildTicketTypeOptions,
   calculateSeatsSubtotalVnd,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
   countRequestedTicketUnits,
   countSelectedSeatUnits,
-  countSelectedSeatsByType,
+  countSelectedSeatsByGroup,
   doesSelectionMatchQuantities,
   formatCountdown,
   formatShowtimeDateTime,
   formatVnd,
   isOnlineBookingClosed,
+  quantitiesFromSelectedSeats,
   toggleSeatSelection,
   trimSelectedSeatsToQuantities,
   type SeatItem,
@@ -185,26 +187,35 @@ describe('bookings seat-map logic', () => {
     expect(formatCountdown(-5)).toBe('00:00');
   });
 
-  it('builds ticket type options from room seats and enforces per-type quantities', () => {
+  it('builds the 4 ticket categories from room seats and enforces per-group quantities', () => {
     const options = buildTicketTypeOptions(sampleSeats);
     expect(options.map((o) => [o.id, o.label, o.unitSize, o.priceVnd])).toEqual(
       [
-        ['standard', 'Ghế thường', 1, 75_000],
-        ['vip', 'Ghế VIP', 1, 95_000],
-        ['couple', 'Ghế đôi', 2, 210_000],
+        ['adult', 'Người lớn', 1, 75_000],
+        ['student', 'HSSV-U22', 1, 75_000],
+        ['adultCouple', 'Người lớn đôi', 2, 210_000],
+        ['studentCouple', 'HSSV-U22 đôi', 2, 210_000],
       ],
     );
 
-    const target = { ...EMPTY_TICKET_QUANTITIES, standard: 1, couple: 1 };
+    const discounted = sampleSeats.map((seat) => ({
+      ...seat,
+      studentPriceVnd: seat.priceVnd - 10_000,
+    }));
+    expect(
+      buildTicketTypeOptions(discounted).map((o) => [o.id, o.priceVnd]),
+    ).toEqual([
+      ['adult', 75_000],
+      ['student', 65_000],
+      ['adultCouple', 210_000],
+      ['studentCouple', 200_000],
+    ]);
+
+    const target = { ...EMPTY_TICKET_QUANTITIES, adult: 1, adultCouple: 1 };
     expect(countRequestedTicketUnits(target)).toBe(3);
 
-    // Rejects seat type not requested
-    const vipDenied = toggleSeatSelection(sampleSeats, [], 'seat-E5', target);
-    expect(vipDenied.nextSelectedIds).toEqual([]);
-    expect(vipDenied.error).toContain('chưa chọn số lượng vé VIP');
-
-    // Allows requested types
-    const stdOk = toggleSeatSelection(sampleSeats, [], 'seat-A1', target);
+    // Standard and VIP single seats share the same single-seat quota
+    const stdOk = toggleSeatSelection(sampleSeats, [], 'seat-E5', target);
     expect(stdOk.error).toBeUndefined();
     const stdFull = toggleSeatSelection(
       sampleSeats,
@@ -212,7 +223,15 @@ describe('bookings seat-map logic', () => {
       'seat-A2',
       target,
     );
-    expect(stdFull.error).toContain('đã chọn đủ 1 vé');
+    expect(stdFull.error).toContain('đã chọn đủ 1 vé Ghế đơn');
+
+    // Rejects a seat group that has no requested tickets
+    const coupleDenied = toggleSeatSelection(sampleSeats, [], 'seat-H3-H4', {
+      ...EMPTY_TICKET_QUANTITIES,
+      adult: 1,
+    });
+    expect(coupleDenied.nextSelectedIds).toEqual([]);
+    expect(coupleDenied.error).toContain('chưa chọn số lượng vé Ghế đôi');
 
     const coupleOk = toggleSeatSelection(
       sampleSeats,
@@ -222,8 +241,8 @@ describe('bookings seat-map logic', () => {
     );
     expect(coupleOk.error).toBeUndefined();
     expect(
-      countSelectedSeatsByType(sampleSeats, coupleOk.nextSelectedIds),
-    ).toEqual({ standard: 1, vip: 0, couple: 1 });
+      countSelectedSeatsByGroup(sampleSeats, coupleOk.nextSelectedIds),
+    ).toEqual({ single: 1, couple: 1 });
     expect(
       doesSelectionMatchQuantities(
         sampleSeats,
@@ -232,13 +251,35 @@ describe('bookings seat-map logic', () => {
       ),
     ).toBe(true);
 
-    // Trims only the reduced seat type while keeping other types intact
+    // Trims only the reduced seat group while keeping the other group intact
     const trimmed = trimSelectedSeatsToQuantities(
       sampleSeats,
       ['seat-A1', 'seat-A2', 'seat-H3-H4'],
-      { standard: 1, vip: 0, couple: 1 },
+      { ...EMPTY_TICKET_QUANTITIES, adult: 1, adultCouple: 1 },
     );
     expect(trimmed).toEqual(['seat-A1', 'seat-H3-H4']);
+  });
+
+  it('assigns adult slots first, restores quantities and prices student seats', () => {
+    const seats = sampleSeats.map((seat) => ({
+      ...seat,
+      studentPriceVnd: seat.priceVnd - 10_000,
+    }));
+    const selected = ['seat-A1', 'seat-E5', 'seat-H3-H4'];
+    const quantities = {
+      ...EMPTY_TICKET_QUANTITIES,
+      adult: 1,
+      student: 1,
+      studentCouple: 1,
+    };
+    const studentSeatIds = assignStudentSeatIds(seats, selected, quantities);
+    expect(studentSeatIds).toEqual(['seat-E5', 'seat-H3-H4']);
+    expect(
+      quantitiesFromSelectedSeats(seats, selected, studentSeatIds),
+    ).toEqual(quantities);
+    expect(calculateSeatsSubtotalVnd(seats, selected, studentSeatIds)).toBe(
+      75_000 + 85_000 + 200_000,
+    );
   });
 });
 

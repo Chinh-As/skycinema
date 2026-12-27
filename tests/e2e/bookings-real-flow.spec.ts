@@ -168,7 +168,7 @@ test.describe('Spec 007 Real Seat Map, Hold, Booking & Ticket Lookup Flow', () =
 
     // Select A1 and create hold -> redirects directly to /checkout/:holdId
     await page
-      .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
+      .getByRole('button', { name: 'Tăng số lượng vé Người lớn' })
       .click();
     await page.getByRole('button', { name: /Ghế A1.*Trống/i }).click();
     await page.getByRole('button', { name: /Giữ ghế/i }).click();

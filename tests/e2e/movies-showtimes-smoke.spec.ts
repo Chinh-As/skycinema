@@ -188,7 +188,7 @@ test('lọc suất chiếu, chọn suất và mở đúng sơ đồ ghế', asyn
     })
     .toBe(true);
   await page
-    .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
+    .getByRole('button', { name: 'Tăng số lượng vé Người lớn' })
     .click();
   await seats.and(page.locator(':enabled')).first().click();
   await expect(map.getByRole('button', { pressed: true })).toHaveCount(1);

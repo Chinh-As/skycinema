@@ -23,7 +23,7 @@ test.describe('Bookings End-to-End Weekly Flow (Spec 005)', () => {
     ).toBeVisible();
 
     await page
-      .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
+      .getByRole('button', { name: 'Tăng số lượng vé Người lớn' })
       .click();
     const seatA8 = page.getByRole('button', { name: /Ghế A8/i });
     await expect(seatA8).toBeVisible();

@@ -1,12 +1,7 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { formatPrice } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import {
-  seatStatusLabel,
-  seatTypeLabel,
-  type SeatItem,
-} from '../seat-map-logic';
+import { seatStatusLabel, type SeatItem } from '../seat-map-logic';
 
 interface SeatMapProps {
   rows: readonly string[];
@@ -31,10 +26,8 @@ export function SeatMap({
 }: SeatMapProps) {
   const selectedSet = new Set(selectedIds);
   const heldSet = new Set(heldIds);
-  // Core applies a single price per seat type for each showtime.
-  const standard = seats.find((seat) => seat.type === 'standard');
-  const vip = seats.find((seat) => seat.type === 'vip');
-  const couple = seats.find((seat) => seat.type === 'couple');
+  const hasSingle = seats.some((seat) => seat.seatCount === 1);
+  const hasCouple = seats.some((seat) => seat.seatCount === 2);
 
   return (
     <section
@@ -126,8 +119,7 @@ export function SeatMap({
                       seat.status === 'unavailable';
                     const isUnavailable =
                       isSold || isHeldByOther || isMaintenanceUnavailable;
-                    const isCouple = seat.type === 'couple';
-                    const isVip = seat.type === 'vip';
+                    const isCouple = seat.seatCount === 2;
 
                     const stateClasses = isSelected
                       ? 'border-primary bg-primary text-primary-foreground'
@@ -137,20 +129,15 @@ export function SeatMap({
                           ? 'cursor-not-allowed border-dashed border-field/70 bg-locked text-locked-foreground'
                           : isHeldByOther
                             ? 'cursor-not-allowed border-status-draft/50 bg-status-draft-soft text-status-draft'
-                            : isVip
-                              ? 'border-field border-t-4 border-t-highlight bg-card text-foreground hover:border-primary hover:bg-accent'
-                              : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
+                            : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
 
                     const sizeClasses = isCouple
                       ? 'min-h-11 min-w-[112px] px-2'
                       : 'min-h-11 min-w-[50px] px-1';
 
-                    const accessibleLabel = `Ghế ${seat.code}, ${seatTypeLabel(
-                      seat.type,
-                    )}, ${formatPrice(seat.priceVnd)}, ${seatStatusLabel(
-                      seat.status,
-                      isSelected,
-                    )}`;
+                    const accessibleLabel = `Ghế ${seat.code}, ${
+                      isCouple ? 'Ghế đôi (2 chỗ)' : 'Ghế đơn'
+                    }, ${seatStatusLabel(seat.status, isSelected)}`;
 
                     return (
                       <button
@@ -231,31 +218,22 @@ export function SeatMap({
           <span className="min-w-[90px] font-semibold text-foreground">
             Loại ghế:
           </span>
-          {standard && (
+          {hasSingle && (
             <span className="inline-flex items-center gap-2 text-muted-foreground">
               <span
                 aria-hidden="true"
                 className="inline-block size-6 rounded-t-lg rounded-b-sm border border-field bg-card"
               />
-              <span>Thường ({formatPrice(standard.priceVnd)})</span>
+              <span>Ghế đơn</span>
             </span>
           )}
-          {vip && (
-            <span className="inline-flex items-center gap-2 text-muted-foreground">
-              <span
-                aria-hidden="true"
-                className="inline-block size-6 rounded-t-lg rounded-b-sm border border-field border-t-4 border-t-highlight bg-card"
-              />
-              <span>VIP ({formatPrice(vip.priceVnd)})</span>
-            </span>
-          )}
-          {couple && (
+          {hasCouple && (
             <span className="inline-flex items-center gap-2 text-muted-foreground">
               <span
                 aria-hidden="true"
                 className="inline-block h-6 w-11 rounded-t-lg rounded-b-sm border border-field bg-card"
               />
-              <span>Ghế đôi = 2 chỗ ({formatPrice(couple.priceVnd)}/cặp)</span>
+              <span>Ghế đôi (2 chỗ)</span>
             </span>
           )}
         </div>

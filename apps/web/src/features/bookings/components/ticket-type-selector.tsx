@@ -6,7 +6,9 @@ import { cn } from '@/lib/utils';
 import {
   MAX_SEAT_UNITS,
   countRequestedTicketUnits,
-  type SeatType,
+  seatGroupLabel,
+  type SeatGroupKind,
+  type TicketCategory,
   type TicketQuantities,
   type TicketTypeOption,
 } from '../seat-map-logic';
@@ -14,25 +16,26 @@ import {
 interface TicketTypeSelectorProps {
   options: readonly TicketTypeOption[];
   quantities: TicketQuantities;
-  selectedByType: TicketQuantities;
+  selectedByGroup: Record<SeatGroupKind, number>;
   disabled?: boolean;
   isHolding?: boolean;
-  onChangeQuantity: (seatType: SeatType, nextQuantity: number) => void;
+  onChangeQuantity: (category: TicketCategory, nextQuantity: number) => void;
 }
 
 export function TicketTypeSelector({
   options,
   quantities,
-  selectedByType,
+  selectedByGroup,
   disabled = false,
   isHolding = false,
   onChangeQuantity,
 }: TicketTypeSelectorProps) {
   const requestedUnits = countRequestedTicketUnits(quantities);
-  const selectedUnits = countRequestedTicketUnits(selectedByType);
-  const activeOptions = options.filter(
-    (option) => quantities[option.seatType] > 0,
-  );
+  const requestedByGroup: Record<SeatGroupKind, number> = {
+    single: quantities.adult + quantities.student,
+    couple: quantities.adultCouple + quantities.studentCouple,
+  };
+  const selectedUnits = selectedByGroup.single + selectedByGroup.couple * 2;
 
   return (
     <section
@@ -48,7 +51,7 @@ export function TicketTypeSelector({
             Chọn loại vé
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Chọn số lượng cho từng loại ghế, sau đó chọn đúng số ghế tương ứng
+            Chọn số lượng cho từng loại vé, sau đó chọn đúng số ghế tương ứng
             trên sơ đồ. Tối đa {MAX_SEAT_UNITS} chỗ (ghế đôi tính 2 chỗ).
           </p>
         </div>
@@ -59,9 +62,9 @@ export function TicketTypeSelector({
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {options.map((option) => {
-          const quantity = quantities[option.seatType];
+          const quantity = quantities[option.id];
           const isSelected = quantity > 0;
           const canDecrement = !disabled && quantity > 0;
           const canIncrement =
@@ -94,7 +97,7 @@ export function TicketTypeSelector({
               <div className="flex items-center justify-between gap-3 pt-1">
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {isSelected
-                    ? `Đã chọn ${selectedByType[option.seatType]}/${quantity}`
+                    ? `${quantity} vé (${quantity * option.unitSize} chỗ)`
                     : 'Chưa chọn'}
                 </span>
                 <div className="flex items-center gap-2">
@@ -105,10 +108,7 @@ export function TicketTypeSelector({
                     disabled={!canDecrement}
                     aria-label={`Giảm số lượng vé ${option.label}`}
                     onClick={() =>
-                      onChangeQuantity(
-                        option.seatType,
-                        Math.max(0, quantity - 1),
-                      )
+                      onChangeQuantity(option.id, Math.max(0, quantity - 1))
                     }
                     className="size-9"
                   >
@@ -126,9 +126,7 @@ export function TicketTypeSelector({
                     size="icon"
                     disabled={!canIncrement}
                     aria-label={`Tăng số lượng vé ${option.label}`}
-                    onClick={() =>
-                      onChangeQuantity(option.seatType, quantity + 1)
-                    }
+                    onClick={() => onChangeQuantity(option.id, quantity + 1)}
                     className="size-9"
                   >
                     <Plus className="size-4" aria-hidden="true" />
@@ -146,16 +144,18 @@ export function TicketTypeSelector({
         </p>
       )}
 
-      {activeOptions.length > 0 && (
+      {requestedUnits > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
-          {activeOptions.map((option) => (
-            <span key={option.id}>
-              <strong className="font-semibold text-foreground">
-                {option.label}:
-              </strong>{' '}
-              {selectedByType[option.seatType]}/{quantities[option.seatType]}
-            </span>
-          ))}
+          {(['single', 'couple'] as const)
+            .filter((group) => requestedByGroup[group] > 0)
+            .map((group) => (
+              <span key={group}>
+                <strong className="font-semibold text-foreground">
+                  {seatGroupLabel(group)}:
+                </strong>{' '}
+                {selectedByGroup[group]}/{requestedByGroup[group]}
+              </span>
+            ))}
         </div>
       )}
     </section>

@@ -41,6 +41,7 @@ export const seatLayoutItemSchema = z.object({
   col: z.number().int().positive(),
   type: seatTypeSchema,
   priceVnd: z.number().int().nonnegative(),
+  studentPriceVnd: z.number().int().positive().optional(),
   seatCount: z.union([z.literal(1), z.literal(2)]),
   pairId: z.string().min(1).optional(),
   isAvailable: z.boolean().optional(),
@@ -69,6 +70,7 @@ export const seatMapItemSchema = seatLayoutItemSchema.extend({
 export type SeatMapItem = z.infer<typeof seatMapItemSchema>;
 
 export const seatHoldSummarySchema = z.object({
+  studentSeatIds: z.array(z.string().trim().min(1)).max(8).optional(),
   holdId: z.string().uuid(),
   showtimeId: z.string().min(1),
   seatIds: z.array(z.string().min(1)).min(1),
@@ -89,6 +91,7 @@ export const showtimeSeatsResponseSchema = z.object({
 export type ShowtimeSeatsResponse = z.infer<typeof showtimeSeatsResponseSchema>;
 
 export const createSeatHoldRequestSchema = z.object({
+  studentSeatIds: z.array(z.string().trim().min(1)).max(8).optional(),
   seatIds: z
     .array(z.string().trim().min(1, 'Mã ghế không hợp lệ'))
     .min(1, 'Vui lòng chọn ít nhất 1 ghế trước khi giữ chỗ.')
@@ -107,6 +110,7 @@ export const createSeatHoldResponseSchema = z.object({
     holdId: z.string().uuid(),
     showtimeId: z.string().min(1),
     seatIds: z.array(z.string().min(1)).min(1),
+    studentSeatIds: z.array(z.string().trim().min(1)).max(8).optional(),
     seatCodes: z.array(z.string().min(1)).min(1),
     expiresAtIso: z.string().datetime({ offset: true }),
     serverNowIso: z.string().datetime({ offset: true }),

@@ -93,7 +93,7 @@ export function SeatEditor({
   const [label, setLabel] = useState(() => nextLabel(rows));
   const [width, setWidth] = useState('8');
   const [brush, paint] = useState<Brush>(
-    layout.maintenanceOnly ? 'maintenance' : 'standard',
+    layout.locked || layout.maintenanceOnly ? 'maintenance' : 'standard',
   );
   const newCell: Cell = {
     type: brush === 'maintenance' ? 'standard' : brush,
@@ -107,9 +107,7 @@ export function SeatEditor({
     ),
   );
   const codes = new Map(
-    (layout.maintenanceOnly ? layout.seats : numberRoomSeats(seats)).map(
-      (s) => [s.row + s.col, s.code],
-    ),
+    numberRoomSeats(seats).map((s) => [s.row + s.col, s.code]),
   );
   const capacity = seats.reduce(
     (sum, s) => sum + (s.type === 'couple' ? 2 : 1),
@@ -124,6 +122,7 @@ export function SeatEditor({
     mutationFn: () =>
       api.saveSeats(layout.cinemaId, layout.roomId, {
         version: layout.version,
+        confirmPublishedChanges: layout.locked || layout.maintenanceOnly,
         seats,
       }),
     onSuccess: (saved) => {
@@ -141,110 +140,168 @@ export function SeatEditor({
     setRows(next);
     setError('');
   }
+  function resize(target: number) {
+    let change = target - capacity;
+    const next = rows.map((row) => ({ ...row, cells: [...row.cells] }));
+    if (change > 0) {
+      if (count + change > MAX_LAYOUT_SEATS)
+        return setError('Tối đa ' + MAX_LAYOUT_SEATS + ' ô trong sơ đồ.');
+      const columns = Number(width);
+      if (!Number.isInteger(columns) || columns < 1 || columns > 100)
+        return setError('Số ô mỗi hàng phải từ 1 đến 100.');
+      while (change > 0) {
+        const amount = Math.min(change, columns);
+        next.push({
+          label: nextLabel(next),
+          cells: Array<Cell>(amount).fill({
+            type: 'standard',
+            isAvailable: true,
+          }),
+        });
+        change -= amount;
+      }
+    }
+    while (change < 0 && next.length) {
+      const row = next[next.length - 1]!;
+      const cell = row.cells.pop();
+      if (!row.cells.length) next.pop();
+      if (!cell || cell.type === 'aisle') continue;
+      change += cell.type === 'couple' ? 2 : 1;
+      if (change > 0)
+        return setError(
+          'Không thể tách ghế đôi. Hãy chọn sức chứa khác hoặc sửa ghế thủ công.',
+        );
+    }
+    setError('');
+    setRows(
+      next.filter((row) => row.cells.some((cell) => cell.type !== 'aisle')),
+    );
+    setLabel(nextLabel(next));
+  }
   const invalid = rows.some((r) => r.cells.every((c) => c.type === 'aisle'));
   return (
     <section
       aria-label="Chỉnh sửa sơ đồ ghế"
       className="grid min-w-0 gap-5 p-4 sm:p-6"
     >
-      {!layout.maintenanceOnly && (
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (rows.some((r) => r.label === label))
-              return setError('Hàng ' + label + ' đã tồn tại.');
-            if (count + Number(width) > MAX_LAYOUT_SEATS)
-              return setError('Tối đa ' + MAX_LAYOUT_SEATS + ' ô trong sơ đồ.');
-            const next = [
-              ...rows,
-              {
-                label,
-                cells: Array<Cell>(Number(width)).fill(
-                  brush === 'aisle'
-                    ? { type: 'standard', isAvailable: true }
-                    : newCell,
-                ),
-              },
-            ].sort(
-              (a, b) =>
-                a.label.length - b.label.length ||
-                a.label.localeCompare(b.label),
-            );
-            setError('');
-            setRows(next);
-            setLabel(nextLabel(next));
-          }}
-        >
-          <label className="grid w-24 gap-1 text-sm font-semibold">
-            Tên hàng
-            <Input
-              required
-              pattern="[A-Z]{1,3}"
-              title="Từ 1 đến 3 chữ cái A–Z"
-              maxLength={3}
-              value={label}
-              onChange={(e) => setLabel(e.target.value.toUpperCase())}
-            />
-          </label>
-          <label className="grid w-32 gap-1 text-sm font-semibold">
-            Số ô mỗi hàng
-            <Input
-              required
-              type="number"
-              min={1}
-              max={100}
-              value={width}
-              onChange={(e) => setWidth(e.target.value)}
-            />
-          </label>
-          <Button type="submit" variant="secondary">
-            <Plus aria-hidden />
-            Thêm hàng
-          </Button>
-        </form>
-      )}
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          resize(Number(new FormData(e.currentTarget).get('capacity')));
+        }}
+      >
+        <label className="grid gap-1 text-sm font-semibold">
+          Sức chứa (chỗ)
+          <Input
+            key={capacity}
+            type="number"
+            name="capacity"
+            min={1}
+            max={MAX_LAYOUT_SEATS * 2}
+            required
+            defaultValue={capacity || ''}
+          />
+        </label>
+        <Button type="submit" variant="secondary">
+          Áp dụng sức chứa
+        </Button>
+        <p className="w-full text-sm text-muted-foreground">
+          Tăng để thêm hàng ghế thường theo số ô mỗi hàng. Giảm để bỏ ghế từ
+          cuối sơ đồ. Kiểm tra bản xem trước rồi lưu.
+        </p>
+      </form>
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (rows.some((r) => r.label === label))
+            return setError('Hàng ' + label + ' đã tồn tại.');
+          if (count + Number(width) > MAX_LAYOUT_SEATS)
+            return setError('Tối đa ' + MAX_LAYOUT_SEATS + ' ô trong sơ đồ.');
+          const next = [
+            ...rows,
+            {
+              label,
+              cells: Array<Cell>(Number(width)).fill(
+                brush === 'aisle'
+                  ? { type: 'standard', isAvailable: true }
+                  : newCell,
+              ),
+            },
+          ].sort(
+            (a, b) =>
+              a.label.length - b.label.length || a.label.localeCompare(b.label),
+          );
+          setError('');
+          setRows(next);
+          setLabel(nextLabel(next));
+        }}
+      >
+        <label className="grid w-24 gap-1 text-sm font-semibold">
+          Tên hàng
+          <Input
+            required
+            pattern="[A-Z]{1,3}"
+            title="Từ 1 đến 3 chữ cái A–Z"
+            maxLength={3}
+            value={label}
+            onChange={(e) => setLabel(e.target.value.toUpperCase())}
+          />
+        </label>
+        <label className="grid w-32 gap-1 text-sm font-semibold">
+          Số ô mỗi hàng
+          <Input
+            required
+            type="number"
+            min={1}
+            max={100}
+            value={width}
+            onChange={(e) => setWidth(e.target.value)}
+          />
+        </label>
+        <Button type="submit" variant="secondary">
+          <Plus aria-hidden />
+          Thêm hàng
+        </Button>
+      </form>
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
       <div className="grid gap-2">
-        {!layout.maintenanceOnly && (
-          <>
-            <p className="text-sm">
-              Chọn loại ghế rồi bấm vào ô cần đổi. Một ghế đôi chiếm một ô và
-              tính hai chỗ.
-            </p>
-            <div
-              role="group"
-              aria-label="Loại vị trí"
-              className="flex flex-wrap gap-2"
-            >
-              {(Object.keys(tools) as Tool[]).map((key) => {
-                const { name, icon: Icon } = tools[key];
-                return (
-                  <Button
-                    key={key}
-                    aria-pressed={brush === key}
-                    variant={brush === key ? 'default' : 'secondary'}
-                    onClick={() => paint(key)}
-                  >
-                    <Icon aria-hidden />
-                    {name}
-                  </Button>
-                );
-              })}
+        <p className="text-sm">
+          Chọn loại ghế rồi bấm vào ô cần đổi. Một ghế đôi chiếm một ô và tính
+          hai chỗ.
+        </p>
+        <div
+          role="group"
+          aria-label="Loại vị trí"
+          className="flex flex-wrap gap-2"
+        >
+          {(Object.keys(tools) as Tool[]).map((key) => {
+            const { name, icon: Icon } = tools[key];
+            return (
               <Button
-                aria-pressed={brush === 'maintenance'}
-                variant={brush === 'maintenance' ? 'default' : 'secondary'}
-                onClick={() => paint('maintenance')}
+                key={key}
+                aria-pressed={brush === key}
+                variant={brush === key ? 'default' : 'secondary'}
+                onClick={() => paint(key)}
               >
-                <Wrench aria-hidden /> Bảo trì
+                <Icon aria-hidden />
+                {name}
               </Button>
-            </div>
-          </>
-        )}
+            );
+          })}
+          <Button
+            aria-pressed={brush === 'maintenance'}
+            variant={brush === 'maintenance' ? 'default' : 'secondary'}
+            onClick={() => paint('maintenance')}
+          >
+            <Wrench aria-hidden /> Bảo trì
+          </Button>
+        </div>
         {brush === 'maintenance' && (
           <p className="text-sm text-muted-foreground">
             Bấm vào ghế để ngừng bán. Bấm lại để đưa ghế vào bán.
@@ -310,48 +367,41 @@ export function SeatEditor({
                   </button>
                 );
               })}
-              {!layout.maintenanceOnly && (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="icon"
-                    disabled={
-                      row.cells.length >= 100 || count >= MAX_LAYOUT_SEATS
-                    }
-                    aria-label={'Thêm ô hàng ' + row.label}
-                    onClick={() => replace(row, [...row.cells, newCell])}
-                  >
-                    <Plus aria-hidden />
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="icon"
-                    disabled={row.cells.length === 1}
-                    aria-label={'Bớt ô hàng ' + row.label}
-                    onClick={() => replace(row, row.cells.slice(0, -1))}
-                  >
-                    <Minus aria-hidden />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={'Bỏ hàng ' + row.label}
-                    onClick={() => replace(row, [])}
-                  >
-                    <Trash2 aria-hidden />
-                  </Button>
-                </>
-              )}
+
+              <Button
+                variant="secondary"
+                size="icon"
+                disabled={row.cells.length >= 100 || count >= MAX_LAYOUT_SEATS}
+                aria-label={'Thêm ô hàng ' + row.label}
+                onClick={() => replace(row, [...row.cells, newCell])}
+              >
+                <Plus aria-hidden />
+              </Button>
+              <Button
+                variant="secondary"
+                size="icon"
+                disabled={row.cells.length === 1}
+                aria-label={'Bớt ô hàng ' + row.label}
+                onClick={() => replace(row, row.cells.slice(0, -1))}
+              >
+                <Minus aria-hidden />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={'Bỏ hàng ' + row.label}
+                onClick={() => replace(row, [])}
+              >
+                <Trash2 aria-hidden />
+              </Button>
             </div>
           ))}
         </div>
       </div>
-      {!layout.maintenanceOnly && (
-        <p className="text-sm text-muted-foreground">
-          Ghế được đánh số từ trái sang phải. Ô lối đi ở cuối hàng sẽ được bỏ
-          khi lưu.
-        </p>
-      )}
+      <p className="text-sm text-muted-foreground">
+        Ghế được đánh số từ trái sang phải. Ô lối đi ở cuối hàng sẽ được bỏ khi
+        lưu.
+      </p>
       {invalid && (
         <p role="alert" className="text-sm text-destructive">
           Mỗi hàng cần ít nhất một ghế. Hãy bỏ hàng trống hoặc thêm ghế.
@@ -386,10 +436,12 @@ export function SeatEditor({
         onClose={() => setConfirm(undefined)}
         description={
           confirm === 'save'
-            ? layout.maintenanceOnly
-              ? 'Phòng sẽ còn ' +
+            ? layout.locked
+              ? 'Áp dụng cho các suất sắp chiếu của phòng với ' +
+                capacity +
+                ' chỗ, trong đó ' +
                 sellable +
-                ' chỗ có thể bán. Mã ghế và vé cũ được giữ nguyên.'
+                ' chỗ có thể bán. Các ghế đã bán hoặc đang giữ phải giữ nguyên.'
               : 'Phòng sẽ có ' +
                 capacity +
                 ' chỗ. Mã ghế được cập nhật theo sơ đồ mới.'

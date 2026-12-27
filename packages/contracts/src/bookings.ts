@@ -42,6 +42,7 @@ export const seatHoldDetailSeatSchema = z.object({
   id: z.string().min(1),
   code: z.string().min(1),
   type: bookingSeatTypeSchema,
+  isStudent: z.boolean().optional(),
   seatCount: z.union([z.literal(1), z.literal(2)]),
   unitPriceVnd: z.number().int().nonnegative(),
 });
@@ -167,6 +168,7 @@ export const bookingSeatSnapshotSchema = z.object({
   seatId: z.string().min(1),
   seatCode: z.string().min(1),
   seatType: bookingSeatTypeSchema,
+  isStudent: z.boolean().optional(),
   seatCount: z.union([z.literal(1), z.literal(2)]),
   unitPriceVnd: z.number().int().nonnegative(),
 });
@@ -372,6 +374,7 @@ export const staffBookingListItemSchema = z.strictObject({
       code: z.string().min(1),
       type: z.enum(['standard', 'vip', 'couple']),
       priceVnd: z.number().int().nonnegative(),
+      isStudent: z.boolean().optional(),
       seatCount: z.union([z.literal(1), z.literal(2)]),
     }),
   ),
@@ -425,6 +428,7 @@ export const userBookingListItemSchema = z.strictObject({
       code: z.string().min(1),
       type: bookingSeatTypeSchema,
       priceVnd: z.number().int().nonnegative(),
+      isStudent: z.boolean().optional(),
       seatCount: z.union([z.literal(1), z.literal(2)]),
     }),
   ),

@@ -1,3 +1,5 @@
+import { ticketLabels } from '@skycinema/contracts';
+
 export const MAX_SEAT_UNITS = 8;
 export const HOLD_DURATION_SECONDS = 5 * 60;
 export const ONLINE_SALES_CUTOFF_MINUTES = 15;
@@ -15,11 +17,13 @@ export interface SeatItem {
   type: SeatType;
   status: SeatStatus;
   priceVnd: number;
+  studentPriceVnd?: number;
   seatCount: 1 | 2;
   pairId?: string;
 }
 
 export interface SeatHoldSession {
+  studentSeatIds?: string[];
   holdId: string;
   showtimeId: string;
   seatIds: string[];
@@ -72,49 +76,97 @@ export function countSelectedSeatUnits(
   );
 }
 
+export type TicketCategory =
+  'adult' | 'student' | 'adultCouple' | 'studentCouple';
+
+export type SeatGroupKind = 'single' | 'couple';
+
 export interface TicketTypeOption {
-  id: SeatType;
+  id: TicketCategory;
   label: string;
   occupancyLabel: string;
-  seatType: SeatType;
+  seatGroup: SeatGroupKind;
+  isStudent: boolean;
   unitSize: 1 | 2;
   priceVnd: number;
 }
 
-export type TicketQuantities = Record<SeatType, number>;
+export type TicketQuantities = Record<TicketCategory, number>;
 
 export const EMPTY_TICKET_QUANTITIES: TicketQuantities = {
-  standard: 0,
-  vip: 0,
-  couple: 0,
+  adult: 0,
+  student: 0,
+  adultCouple: 0,
+  studentCouple: 0,
 };
 
-const TICKET_TYPE_META: Record<
-  SeatType,
-  { label: string; occupancyLabel: string; unitSize: 1 | 2 }
+const TICKET_CATEGORY_META: Record<
+  TicketCategory,
+  { occupancyLabel: string; seatGroup: SeatGroupKind; isStudent: boolean }
 > = {
-  standard: { label: 'Ghế thường', occupancyLabel: 'ĐƠN', unitSize: 1 },
-  vip: { label: 'Ghế VIP', occupancyLabel: 'ĐƠN', unitSize: 1 },
-  couple: { label: 'Ghế đôi', occupancyLabel: 'ĐÔI · 2 CHỖ', unitSize: 2 },
+  adult: { occupancyLabel: 'ĐƠN', seatGroup: 'single', isStudent: false },
+  student: { occupancyLabel: 'ĐƠN', seatGroup: 'single', isStudent: true },
+  adultCouple: {
+    occupancyLabel: 'ĐÔI · 2 CHỖ',
+    seatGroup: 'couple',
+    isStudent: false,
+  },
+  studentCouple: {
+    occupancyLabel: 'ĐÔI · 2 CHỖ',
+    seatGroup: 'couple',
+    isStudent: true,
+  },
 };
 
-const TICKET_TYPE_ORDER: readonly SeatType[] = ['standard', 'vip', 'couple'];
+const TICKET_CATEGORY_ORDER: readonly TicketCategory[] = [
+  'adult',
+  'student',
+  'adultCouple',
+  'studentCouple',
+];
+
+export function getSeatGroupKind(seat: SeatItem): SeatGroupKind {
+  return seat.seatCount === 2 ? 'couple' : 'single';
+}
+
+export function seatGroupLabel(group: SeatGroupKind): string {
+  return group === 'couple' ? 'Ghế đôi' : 'Ghế đơn';
+}
+
+export function ticketCategoryLabel(
+  seatCount: 1 | 2,
+  isStudent: boolean,
+): string {
+  if (seatCount === 2) {
+    return isStudent ? ticketLabels.studentCouple : ticketLabels.adultCouple;
+  }
+  return isStudent ? ticketLabels.student : ticketLabels.adult;
+}
+
+export function seatUnitPriceVnd(seat: SeatItem, isStudent: boolean): number {
+  return isStudent ? (seat.studentPriceVnd ?? seat.priceVnd) : seat.priceVnd;
+}
 
 export function buildTicketTypeOptions(
   seats: readonly SeatItem[],
 ): TicketTypeOption[] {
+  const single =
+    seats.find((seat) => seat.seatCount === 1 && seat.type === 'standard') ??
+    seats.find((seat) => seat.seatCount === 1);
+  const couple = seats.find((seat) => seat.seatCount === 2);
   const options: TicketTypeOption[] = [];
-  for (const type of TICKET_TYPE_ORDER) {
-    const sample = seats.find((seat) => seat.type === type);
+  for (const id of TICKET_CATEGORY_ORDER) {
+    const meta = TICKET_CATEGORY_META[id];
+    const sample = meta.seatGroup === 'couple' ? couple : single;
     if (!sample) continue;
-    const meta = TICKET_TYPE_META[type];
     options.push({
-      id: type,
-      label: meta.label,
+      id,
+      label: ticketLabels[id],
       occupancyLabel: meta.occupancyLabel,
-      seatType: type,
-      unitSize: meta.unitSize,
-      priceVnd: sample.priceVnd,
+      seatGroup: meta.seatGroup,
+      isStudent: meta.isStudent,
+      unitSize: meta.seatGroup === 'couple' ? 2 : 1,
+      priceVnd: seatUnitPriceVnd(sample, meta.isStudent),
     });
   }
   return options;
@@ -123,31 +175,84 @@ export function buildTicketTypeOptions(
 export function countRequestedTicketUnits(
   quantities: TicketQuantities,
 ): number {
-  return quantities.standard + quantities.vip + quantities.couple * 2;
+  return (
+    quantities.adult +
+    quantities.student +
+    (quantities.adultCouple + quantities.studentCouple) * 2
+  );
 }
 
-export function countSelectedSeatsByType(
+function requestedGroups(quantities: TicketQuantities) {
+  return {
+    single: quantities.adult + quantities.student,
+    couple: quantities.adultCouple + quantities.studentCouple,
+  };
+}
+
+function groupSelectedSeats(
   seats: readonly SeatItem[],
   selectedIds: readonly string[],
-): TicketQuantities {
-  const counts: TicketQuantities = { standard: 0, vip: 0, couple: 0 };
-  const selectedSet = new Set(selectedIds);
-  const seenGroups = new Set<string>();
-  for (const seat of seats) {
-    if (!selectedSet.has(seat.id)) continue;
-    const groupKey = seat.pairId ?? seat.id;
-    if (seenGroups.has(groupKey)) continue;
-    seenGroups.add(groupKey);
-    counts[seat.type] += 1;
+): { kind: SeatGroupKind; ids: string[] }[] {
+  const seatById = new Map(seats.map((seat) => [seat.id, seat]));
+  const groups = new Map<string, { kind: SeatGroupKind; ids: string[] }>();
+  for (const id of selectedIds) {
+    const seat = seatById.get(id);
+    if (!seat) continue;
+    const key = seat.pairId ?? seat.id;
+    const group = groups.get(key);
+    if (group) group.ids.push(id);
+    else groups.set(key, { kind: getSeatGroupKind(seat), ids: [id] });
+  }
+  return [...groups.values()];
+}
+
+export function countSelectedSeatsByGroup(
+  seats: readonly SeatItem[],
+  selectedIds: readonly string[],
+): Record<SeatGroupKind, number> {
+  const counts = { single: 0, couple: 0 };
+  for (const group of groupSelectedSeats(seats, selectedIds)) {
+    counts[group.kind] += 1;
   }
   return counts;
+}
+
+export function assignStudentSeatIds(
+  seats: readonly SeatItem[],
+  selectedIds: readonly string[],
+  quantities: TicketQuantities,
+): string[] {
+  const adultLeft = {
+    single: quantities.adult,
+    couple: quantities.adultCouple,
+  };
+  const studentIds: string[] = [];
+  for (const group of groupSelectedSeats(seats, selectedIds)) {
+    if (adultLeft[group.kind] > 0) {
+      adultLeft[group.kind] -= 1;
+    } else {
+      studentIds.push(...group.ids);
+    }
+  }
+  return studentIds;
 }
 
 export function quantitiesFromSelectedSeats(
   seats: readonly SeatItem[],
   selectedIds: readonly string[],
+  studentSeatIds: readonly string[] = [],
 ): TicketQuantities {
-  return countSelectedSeatsByType(seats, selectedIds);
+  const studentSet = new Set(studentSeatIds);
+  const quantities: TicketQuantities = { ...EMPTY_TICKET_QUANTITIES };
+  for (const group of groupSelectedSeats(seats, selectedIds)) {
+    const isStudent = group.ids.some((id) => studentSet.has(id));
+    if (group.kind === 'couple') {
+      quantities[isStudent ? 'studentCouple' : 'adultCouple'] += 1;
+    } else {
+      quantities[isStudent ? 'student' : 'adult'] += 1;
+    }
+  }
+  return quantities;
 }
 
 export function doesSelectionMatchQuantities(
@@ -156,8 +261,11 @@ export function doesSelectionMatchQuantities(
   quantities: TicketQuantities,
 ): boolean {
   if (countRequestedTicketUnits(quantities) <= 0) return false;
-  const selected = countSelectedSeatsByType(seats, selectedIds);
-  return TICKET_TYPE_ORDER.every((type) => selected[type] === quantities[type]);
+  const selected = countSelectedSeatsByGroup(seats, selectedIds);
+  const requested = requestedGroups(quantities);
+  return (
+    selected.single === requested.single && selected.couple === requested.couple
+  );
 }
 
 export function trimSelectedSeatsToQuantities(
@@ -165,28 +273,13 @@ export function trimSelectedSeatsToQuantities(
   selectedIds: readonly string[],
   quantities: TicketQuantities,
 ): string[] {
-  const seatById = new Map(seats.map((seat) => [seat.id, seat]));
-  const keptCounts: TicketQuantities = { standard: 0, vip: 0, couple: 0 };
-  const groupDecision = new Map<string, boolean>();
+  const left = requestedGroups(quantities);
   const keptIds: string[] = [];
-
-  for (const id of selectedIds) {
-    const seat = seatById.get(id);
-    if (!seat) continue;
-    const groupKey = seat.pairId ?? seat.id;
-    let shouldKeep = groupDecision.get(groupKey);
-    if (shouldKeep === undefined) {
-      shouldKeep = keptCounts[seat.type] < quantities[seat.type];
-      groupDecision.set(groupKey, shouldKeep);
-      if (shouldKeep) {
-        keptCounts[seat.type] += 1;
-      }
-    }
-    if (shouldKeep) {
-      keptIds.push(id);
-    }
+  for (const group of groupSelectedSeats(seats, selectedIds)) {
+    if (left[group.kind] <= 0) continue;
+    left[group.kind] -= 1;
+    keptIds.push(...group.ids);
   }
-
   return keptIds;
 }
 
@@ -237,18 +330,19 @@ export function toggleSeatSelection(
   }
 
   if (targetQuantities) {
-    const requested = targetQuantities[target.type];
-    const currentByType = countSelectedSeatsByType(seats, selectedIds);
+    const group = getSeatGroupKind(target);
+    const requested = requestedGroups(targetQuantities)[group];
+    const currentByGroup = countSelectedSeatsByGroup(seats, selectedIds);
     if (requested <= 0) {
       return {
         nextSelectedIds: [...selectedIds],
-        error: `Bạn chưa chọn số lượng vé ${seatTypeLabel(target.type)}.`,
+        error: `Bạn chưa chọn số lượng vé ${seatGroupLabel(group)}.`,
       };
     }
-    if (currentByType[target.type] >= requested) {
+    if (currentByGroup[group] >= requested) {
       return {
         nextSelectedIds: [...selectedIds],
-        error: `Bạn đã chọn đủ ${requested} vé ${seatTypeLabel(target.type)}.`,
+        error: `Bạn đã chọn đủ ${requested} vé ${seatGroupLabel(group)}.`,
       };
     }
   }
@@ -267,10 +361,15 @@ export function toggleSeatSelection(
 export function calculateSeatsSubtotalVnd(
   seats: readonly SeatItem[],
   selectedIds: readonly string[],
+  studentSeatIds: readonly string[] = [],
 ): number {
   const selectedSet = new Set(selectedIds);
+  const studentSet = new Set(studentSeatIds);
   return seats.reduce(
-    (sum, seat) => (selectedSet.has(seat.id) ? sum + seat.priceVnd : sum),
+    (sum, seat) =>
+      selectedSet.has(seat.id)
+        ? sum + seatUnitPriceVnd(seat, studentSet.has(seat.id))
+        : sum,
     0,
   );
 }
@@ -340,17 +439,6 @@ export function formatCountdown(totalSeconds: number): string {
   const minutes = Math.floor(safeSeconds / 60);
   const seconds = safeSeconds % 60;
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-
-export function seatTypeLabel(type: SeatType): string {
-  switch (type) {
-    case 'standard':
-      return 'Thường';
-    case 'vip':
-      return 'VIP';
-    case 'couple':
-      return 'Ghế đôi (2 chỗ)';
-  }
 }
 
 export function seatStatusLabel(
