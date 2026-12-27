@@ -10,18 +10,32 @@ import {
   releaseSeatHold,
 } from '../apps/web/src/features/bookings/seat-map-api';
 import {
+  EMPTY_TICKET_QUANTITIES,
   MAX_SEAT_UNITS,
+  assignStudentSeatIds,
+  buildTicketTypeOptions,
   calculateSeatsSubtotalVnd,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
+  countRequestedTicketUnits,
   countSelectedSeatUnits,
+  countSelectedSeatsByGroup,
+  doesSelectionMatchQuantities,
   formatCountdown,
   formatShowtimeDateTime,
   formatVnd,
   isOnlineBookingClosed,
+  quantitiesFromSelectedSeats,
   toggleSeatSelection,
+  trimSelectedSeatsToQuantities,
   type SeatItem,
 } from '../apps/web/src/features/bookings/seat-map-logic';
+import {
+  initialSeatSelectionState,
+  seatSelectionReducer,
+  type SeatSelectionAction,
+  type SeatSelectionState,
+} from '../apps/web/src/features/bookings/seat-selection-reducer';
 
 const sampleSeats: SeatItem[] = [
   ...Array.from({ length: 10 }, (_, idx) => ({
@@ -177,6 +191,101 @@ describe('bookings seat-map logic', () => {
     });
     expect(formatCountdown(278)).toBe('04:38');
     expect(formatCountdown(-5)).toBe('00:00');
+  });
+
+  it('builds the 4 ticket categories from room seats and enforces per-group quantities', () => {
+    const options = buildTicketTypeOptions(sampleSeats);
+    expect(options.map((o) => [o.id, o.label, o.unitSize, o.priceVnd])).toEqual(
+      [
+        ['adult', 'Người lớn', 1, 75_000],
+        ['student', 'HSSV-U22', 1, 75_000],
+        ['adultCouple', 'Người lớn đôi', 2, 210_000],
+        ['studentCouple', 'HSSV-U22 đôi', 2, 210_000],
+      ],
+    );
+
+    const discounted = sampleSeats.map((seat) => ({
+      ...seat,
+      studentPriceVnd: seat.priceVnd - 10_000,
+    }));
+    expect(
+      buildTicketTypeOptions(discounted).map((o) => [o.id, o.priceVnd]),
+    ).toEqual([
+      ['adult', 75_000],
+      ['student', 65_000],
+      ['adultCouple', 210_000],
+      ['studentCouple', 200_000],
+    ]);
+
+    const target = { ...EMPTY_TICKET_QUANTITIES, adult: 1, adultCouple: 1 };
+    expect(countRequestedTicketUnits(target)).toBe(3);
+
+    // Standard and VIP single seats share the same single-seat quota
+    const stdOk = toggleSeatSelection(sampleSeats, [], 'seat-E5', target);
+    expect(stdOk.error).toBeUndefined();
+    const stdFull = toggleSeatSelection(
+      sampleSeats,
+      stdOk.nextSelectedIds,
+      'seat-A2',
+      target,
+    );
+    expect(stdFull.error).toContain('đã chọn đủ 1 vé Ghế đơn');
+
+    // Rejects a seat group that has no requested tickets
+    const coupleDenied = toggleSeatSelection(sampleSeats, [], 'seat-H3-H4', {
+      ...EMPTY_TICKET_QUANTITIES,
+      adult: 1,
+    });
+    expect(coupleDenied.nextSelectedIds).toEqual([]);
+    expect(coupleDenied.error).toContain('chưa chọn số lượng vé Ghế đôi');
+
+    const coupleOk = toggleSeatSelection(
+      sampleSeats,
+      stdOk.nextSelectedIds,
+      'seat-H3-H4',
+      target,
+    );
+    expect(coupleOk.error).toBeUndefined();
+    expect(
+      countSelectedSeatsByGroup(sampleSeats, coupleOk.nextSelectedIds),
+    ).toEqual({ single: 1, couple: 1 });
+    expect(
+      doesSelectionMatchQuantities(
+        sampleSeats,
+        coupleOk.nextSelectedIds,
+        target,
+      ),
+    ).toBe(true);
+
+    // Trims only the reduced seat group while keeping the other group intact
+    const trimmed = trimSelectedSeatsToQuantities(
+      sampleSeats,
+      ['seat-A1', 'seat-A2', 'seat-H3-H4'],
+      { ...EMPTY_TICKET_QUANTITIES, adult: 1, adultCouple: 1 },
+    );
+    expect(trimmed).toEqual(['seat-A1', 'seat-H3-H4']);
+  });
+
+  it('assigns adult slots first, restores quantities and prices student seats', () => {
+    const seats = sampleSeats.map((seat) => ({
+      ...seat,
+      studentPriceVnd: seat.priceVnd - 10_000,
+    }));
+    const selected = ['seat-A1', 'seat-E5', 'seat-H3-H4'];
+    const quantities = {
+      ...EMPTY_TICKET_QUANTITIES,
+      adult: 1,
+      student: 1,
+      studentCouple: 1,
+    };
+    const studentSeatIds = assignStudentSeatIds(seats, selected, quantities);
+    expect(studentSeatIds).toEqual(['seat-E5', 'seat-H3-H4']);
+    expect(
+      quantitiesFromSelectedSeats(seats, selected, studentSeatIds),
+    ).toEqual(quantities);
+    expect(calculateSeatsSubtotalVnd(seats, selected, studentSeatIds)).toBe(
+      75_000 + 85_000 + 200_000,
+    );
   });
 });
 
@@ -467,5 +576,225 @@ describe('bookings seat-map-api client (T016)', () => {
     expect(showtimes).toHaveLength(1);
     expect(showtimes[0]?.id).toBe('22222222-2222-4222-8222-222222222222');
     expect(showtimes[0]?.roomName).toBe('Phòng 01');
+  });
+});
+
+describe('seat selection reducer', () => {
+  const room: SeatItem[] = [
+    ...sampleSeats.filter((seat) => seat.id.startsWith('seat-A')),
+    sampleSeats.find((seat) => seat.id === 'seat-E3')!,
+    sampleSeats.find((seat) => seat.id === 'seat-D4')!,
+    sampleSeats.find((seat) => seat.id === 'seat-H3-H4')!,
+  ];
+  const run = (
+    actions: SeatSelectionAction[],
+    from: SeatSelectionState = initialSeatSelectionState,
+  ) => actions.reduce(seatSelectionReducer, from);
+  const quantity = (
+    category: 'adult' | 'student' | 'adultCouple' | 'studentCouple',
+    value: number,
+  ): SeatSelectionAction => ({
+    type: 'quantityChanged',
+    category,
+    quantity: value,
+    seats: room,
+  });
+  const toggle = (seatId: string): SeatSelectionAction => ({
+    type: 'seatToggled',
+    seatId,
+    seats: room,
+  });
+  const hold = {
+    holdId: 'hold-1',
+    showtimeId: 'st-1',
+    seatIds: ['seat-A1', 'seat-A2'],
+    studentSeatIds: ['seat-A2'],
+    expiresAtIso: '2099-01-01T00:00:00.000Z',
+    subtotalVnd: 150_000,
+  };
+
+  it('caps quantities at 8 seat units, never goes negative and trims seats on decrease', () => {
+    let state = run([
+      quantity('adult', 3),
+      toggle('seat-A1'),
+      toggle('seat-A2'),
+    ]);
+    expect(state.selectedIds).toEqual(['seat-A1', 'seat-A2']);
+
+    state = run([quantity('adult', 1)], state);
+    expect(state.selectedIds).toEqual(['seat-A1']);
+    expect(state.selectionError).toBeNull();
+
+    state = run([quantity('adult', -4)], state);
+    expect(state.ticketQuantities.adult).toBe(0);
+    expect(state.selectedIds).toEqual([]);
+
+    state = run([quantity('adult', 6), quantity('adultCouple', 2)]);
+    expect(state.ticketQuantities).toMatchObject({ adult: 6, adultCouple: 0 });
+    expect(
+      run([quantity('adult', 6), quantity('studentCouple', 1)]).ticketQuantities
+        .studentCouple,
+    ).toBe(1);
+  });
+
+  it('ignores quantity changes while a hold exists', () => {
+    const held = run([quantity('adult', 2), { type: 'holdCreated', hold }]);
+    expect(run([quantity('adult', 1)], held)).toBe(held);
+  });
+
+  it('rejects toggles without tickets, wrong group, sold or other-held seats', () => {
+    expect(run([toggle('seat-A1')]).selectionError).toMatch(/số lượng vé/);
+
+    const single = run([quantity('adult', 1)]);
+    expect(run([toggle('seat-H3-H4')], single).selectionError).toMatch(
+      /Ghế đôi/,
+    );
+    expect(run([toggle('seat-E3')], single).selectionError).toMatch(
+      /đã được bán/,
+    );
+    expect(run([toggle('seat-D4')], single).selectionError).toMatch(
+      /khách khác/,
+    );
+    expect(run([toggle('seat-E3')], single).selectedIds).toEqual([]);
+  });
+
+  it('selects and clears couple seats as one group and keeps valid picks on error', () => {
+    const state = run([
+      quantity('adult', 1),
+      quantity('studentCouple', 1),
+      toggle('seat-A1'),
+      toggle('seat-H3-H4'),
+    ]);
+    expect(state.selectedIds).toEqual(['seat-A1', 'seat-H3-H4']);
+
+    const afterError = run([toggle('seat-E3')], state);
+    expect(afterError.selectedIds).toEqual(state.selectedIds);
+    expect(afterError.selectionError).not.toBeNull();
+
+    const afterOk = run([toggle('seat-A1')], afterError);
+    expect(afterOk.selectedIds).toEqual(['seat-H3-H4']);
+    expect(afterOk.selectionError).toBeNull();
+  });
+
+  it('drops conflicting or unavailable groups but keeps requested tickets and other seats', () => {
+    const state = run([
+      quantity('adult', 2),
+      quantity('adultCouple', 1),
+      toggle('seat-A1'),
+      toggle('seat-H3-H4'),
+    ]);
+    const conflict = run(
+      [
+        {
+          type: 'seatConflict',
+          message: 'Ghế vừa bị người khác giữ.',
+          conflictSeatIds: ['seat-H3-H4'],
+          seats: room,
+        },
+      ],
+      state,
+    );
+    expect(conflict.selectedIds).toEqual(['seat-A1']);
+    expect(conflict.conflictMessage).toBe('Ghế vừa bị người khác giữ.');
+    expect(conflict.selectionError).toBeNull();
+    expect(conflict.ticketQuantities).toEqual(state.ticketQuantities);
+
+    const soldMap = room.map((seat) =>
+      seat.id === 'seat-A1' ? { ...seat, status: 'sold' as const } : seat,
+    );
+    const pruned = run(
+      [{ type: 'unavailableSeatsPruned', seats: soldMap }],
+      state,
+    );
+    expect(pruned.selectedIds).toEqual(['seat-H3-H4']);
+    expect(pruned.ticketQuantities).toEqual(state.ticketQuantities);
+
+    const unchanged = run(
+      [{ type: 'unavailableSeatsPruned', seats: room }],
+      state,
+    );
+    expect(unchanged).toBe(state);
+  });
+
+  it('restores quantities from a server hold and keeps the student split', () => {
+    const state = run([{ type: 'holdRestored', hold, seats: room }]);
+    expect(state.holdSession).toBe(hold);
+    expect(state.selectedIds).toEqual(['seat-A1', 'seat-A2']);
+    expect(state.ticketQuantities).toMatchObject({ adult: 1, student: 1 });
+  });
+
+  it('releases a hold without an expiry notice', () => {
+    const released = run([
+      { type: 'holdRestored', hold, seats: room },
+      { type: 'holdReleased' },
+    ]);
+    expect(released).toEqual(initialSeatSelectionState);
+  });
+
+  it('expires a hold once, remembers the released seat codes and ignores stale holds', () => {
+    const held = run([{ type: 'holdRestored', hold, seats: room }]);
+
+    expect(
+      run(
+        [{ type: 'holdExpired', holdId: 'old-hold', seatCodes: ['A9'] }],
+        held,
+      ),
+    ).toBe(held);
+
+    const expired = run(
+      [{ type: 'holdExpired', holdId: 'hold-1', seatCodes: ['A1', 'A2'] }],
+      held,
+    );
+    expect(expired).toMatchObject({
+      holdSession: null,
+      selectedIds: [],
+      expiredSeatCodes: ['A1', 'A2'],
+      isExpiredDialogOpen: true,
+    });
+    expect(expired.ticketQuantities).toEqual(
+      initialSeatSelectionState.ticketQuantities,
+    );
+
+    const fresh = run(
+      [quantity('adult', 1), toggle('seat-A3')],
+      run([{ type: 'expiredDialogClosed' }], expired),
+    );
+    const duplicate = run(
+      [{ type: 'holdExpired', holdId: 'hold-1', seatCodes: ['A1'] }],
+      fresh,
+    );
+    expect(duplicate).toBe(fresh);
+    expect(duplicate.selectedIds).toEqual(['seat-A3']);
+  });
+
+  it('resets everything when the showtime changes and manages the switch dialog', () => {
+    const dirty = run([
+      quantity('adult', 1),
+      toggle('seat-A1'),
+      toggle('seat-E3'),
+      { type: 'switchDialogOpened', pendingShowtimeId: 'st-2' },
+    ]);
+    expect(dirty).toMatchObject({
+      isSwitchShowtimeOpen: true,
+      pendingSwitchShowtimeId: 'st-2',
+    });
+    expect(run([{ type: 'switchDialogClosed' }], dirty)).toMatchObject({
+      isSwitchShowtimeOpen: false,
+      pendingSwitchShowtimeId: null,
+    });
+    expect(run([{ type: 'showtimeChanged' }], dirty)).toEqual(
+      initialSeatSelectionState,
+    );
+  });
+
+  it('clears map errors on refresh and when a new hold submit starts', () => {
+    const errored = run([toggle('seat-A1')]);
+    expect(errored.selectionError).not.toBeNull();
+    expect(
+      run([{ type: 'mapRefreshRequested' }], errored).selectionError,
+    ).toBeNull();
+    expect(
+      run([{ type: 'holdSubmitStarted' }], errored).selectionError,
+    ).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { cinemaParamsSchema } from '@skycinema/contracts';
 import type { BookingDetailData } from '@skycinema/contracts';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
@@ -44,6 +44,7 @@ import {
   URGENT_HOLD_THRESHOLD_SECONDS,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
+  ticketCategoryLabel,
 } from '../seat-map-logic';
 
 const UUID_REGEX =
@@ -59,6 +60,7 @@ export default function CheckoutPage() {
   const { bookingId = 'demo-booking-02' } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user, accessToken } = useAuth();
   const isHoldUuid = UUID_REGEX.test(bookingId);
@@ -86,6 +88,8 @@ export default function CheckoutPage() {
     queryFn: ({ signal }) =>
       fetchSeatHoldById(bookingId, { signal, accessToken }),
     enabled: isHoldUuid,
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false,
   });
 
@@ -125,6 +129,8 @@ export default function CheckoutPage() {
     queryFn: ({ signal }) =>
       fetchBookingById(bookingId, { accessToken, signal }),
     enabled: !isHoldUuid && liveHoldHandoff === null,
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false,
   });
 
@@ -351,6 +357,15 @@ export default function CheckoutPage() {
           );
           setCreatedBooking(bookingRecord);
           clearLiveHoldHandoff(effectiveHold.holdId);
+          void queryClient.invalidateQueries({
+            queryKey: ['showtime-seat-map', effectiveHold.showtimeId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['seat-hold-detail', effectiveHold.holdId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['bookings-history-all'],
+          });
         }
         const payment = await createBookingPayment(bookingRecord.id, {
           accessToken,
@@ -497,15 +512,16 @@ export default function CheckoutPage() {
         (s) =>
           s.code +
           ' · ' +
-          (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
-          (s.seatType === 'COUPLE' ? ' đôi' : ''),
+          ticketCategoryLabel(
+            s.seatType === 'COUPLE' ? 2 : 1,
+            Boolean(s.isStudent),
+          ),
       )
     : booking!.seats.map(
         (s) =>
           s.code +
           ' · ' +
-          (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
-          (s.seatCount === 2 ? ' đôi' : ''),
+          ticketCategoryLabel(s.seatCount, Boolean(s.isStudent)),
       );
   const activeSeatsSubtotalVnd =
     effectiveHold?.ticketSubtotalVnd ?? booking!.seatsSubtotalVnd;

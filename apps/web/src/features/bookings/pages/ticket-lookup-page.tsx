@@ -1,9 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { ArrowRight, Search, ShieldCheck } from 'lucide-react';
-import { useForm } from 'react-hook-form';
-import { Link } from 'react-router';
-import { z } from 'zod';
-import type { LookupBookingSummary } from '@skycinema/contracts';
+import {
+  Form,
+  Link,
+  useActionData,
+  useNavigate,
+  useNavigation,
+  type ActionFunctionArgs,
+} from 'react-router';
+import {
+  lookupBookingRequestSchema,
+  type LookupBookingSummary,
+} from '@skycinema/contracts';
 import { SkyBand } from '@/components/sky/sky-band';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -12,74 +20,85 @@ import { formatDate, formatPrice, formatTime } from '@/lib/format';
 import { lookupGuestBooking } from '../bookings-api';
 import { BookingStatusBadge } from '../components/booking-status-badge';
 
-const lookupSchema = z.object({
-  bookingCode: z
-    .string()
-    .trim()
-    .min(4, 'Vui lòng nhập mã đặt chỗ (VD: SKC-20261220-8F2K).'),
-  email: z.string().trim().email('Email đặt vé không đúng định dạng.'),
-});
+const SHORT_CODE_MESSAGE = 'Vui lòng nhập mã đặt chỗ (VD: SKC-20261220-8F2K).';
+const DEFAULT_LOOKUP_ERROR = 'Không tìm thấy thông tin vé phù hợp.';
 
-type LookupFormValues = z.infer<typeof lookupSchema>;
+type LookupField = 'bookingCode' | 'email';
 
-export default function TicketLookupPage() {
-  const [result, setResult] = useState<LookupBookingSummary | null>(null);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
+type TicketLookupActionData =
+  | { kind: 'invalid'; fieldErrors: Partial<Record<LookupField, string>> }
+  | { kind: 'error'; message: string }
+  | { kind: 'success'; booking: LookupBookingSummary };
 
-  const {
-    register,
-    handleSubmit,
-    setError,
-    setFocus,
-    reset,
-    formState: { errors },
-  } = useForm<LookupFormValues>({
-    defaultValues: {
-      bookingCode: '',
-      email: '',
-    },
+function readField(formData: FormData, name: LookupField): string {
+  const value = formData.get(name);
+  return typeof value === 'string' ? value : '';
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- route action colocated with its page
+export async function ticketLookupAction({
+  request,
+}: ActionFunctionArgs): Promise<TicketLookupActionData> {
+  const formData = await request.formData();
+  const parsed = lookupBookingRequestSchema.safeParse({
+    bookingCode: readField(formData, 'bookingCode'),
+    email: readField(formData, 'email'),
   });
 
-  const onSubmit = async (rawValues: LookupFormValues) => {
-    const parsed = lookupSchema.safeParse(rawValues);
-    if (!parsed.success) {
-      let firstInvalid: keyof LookupFormValues | null = null;
-      for (const issue of parsed.error.issues) {
-        const field = issue.path[0];
-        if (field === 'bookingCode' || field === 'email') {
-          if (!firstInvalid) firstInvalid = field;
-          setError(field, { message: issue.message });
-        }
-      }
-      if (firstInvalid) setFocus(firstInvalid);
-      return;
+  if (!parsed.success) {
+    const fieldErrors: Partial<Record<LookupField, string>> = {};
+    for (const issue of parsed.error.issues) {
+      const field = issue.path[0];
+      if (field !== 'bookingCode' && field !== 'email') continue;
+      if (fieldErrors[field]) continue;
+      fieldErrors[field] =
+        field === 'bookingCode' && issue.code === 'too_small'
+          ? SHORT_CODE_MESSAGE
+          : issue.message;
     }
+    return { kind: 'invalid', fieldErrors };
+  }
 
-    setIsSearching(true);
-    setLookupError(null);
-    try {
-      const booking = await lookupGuestBooking(
-        parsed.data.bookingCode,
-        parsed.data.email,
-      );
-      setResult(booking);
-    } catch (error) {
-      setResult(null);
-      setLookupError(
-        error instanceof Error
-          ? error.message
-          : 'Không tìm thấy thông tin vé phù hợp.',
-      );
-    } finally {
-      setIsSearching(false);
-    }
-  };
+  try {
+    const booking = await lookupGuestBooking(
+      parsed.data.bookingCode,
+      parsed.data.email,
+    );
+    return { kind: 'success', booking };
+  } catch (error) {
+    return {
+      kind: 'error',
+      message: error instanceof Error ? error.message : DEFAULT_LOOKUP_ERROR,
+    };
+  }
+}
+
+export default function TicketLookupPage() {
+  const actionData = useActionData<typeof ticketLookupAction>();
+  const navigation = useNavigation();
+  const navigate = useNavigate();
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const isSearching =
+    navigation.state !== 'idle' && navigation.formMethod === 'POST';
+  const visible = isSearching ? undefined : actionData;
+  const fieldErrors = visible?.kind === 'invalid' ? visible.fieldErrors : {};
+  const lookupError = visible?.kind === 'error' ? visible.message : null;
+  const result = visible?.kind === 'success' ? visible.booking : null;
+
+  useEffect(() => {
+    if (!visible || visible.kind !== 'invalid') return;
+    const first = (['bookingCode', 'email'] as const).find(
+      (name) => visible.fieldErrors[name],
+    );
+    if (!first) return;
+    const element = formRef.current?.elements.namedItem(first);
+    if (element instanceof HTMLInputElement) element.focus();
+  }, [visible]);
 
   const handleResetLookup = () => {
-    reset({ bookingCode: '', email: '' });
-    setResult(null);
-    setLookupError(null);
+    formRef.current?.reset();
+    void navigate('/lookup', { replace: true });
   };
 
   return (
@@ -104,42 +123,42 @@ export default function TicketLookupPage() {
               Thông tin tra cứu
             </h2>
 
-            <form
-              onSubmit={(event) => void handleSubmit(onSubmit)(event)}
+            <Form
+              ref={formRef}
+              method="post"
               noValidate
               className="space-y-4"
+              onSubmit={(event) => {
+                if (isSearching) event.preventDefault();
+              }}
             >
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field
                   label="Mã đặt chỗ"
                   required
-                  error={errors.bookingCode?.message}
+                  error={fieldErrors.bookingCode}
                 >
                   {(control) => (
                     <Input
                       {...control}
+                      name="bookingCode"
                       type="text"
                       spellCheck={false}
                       autoComplete="off"
                       placeholder="SKC-20261220-8F2K…"
-                      {...register('bookingCode')}
                     />
                   )}
                 </Field>
 
-                <Field
-                  label="Email đặt vé"
-                  required
-                  error={errors.email?.message}
-                >
+                <Field label="Email đặt vé" required error={fieldErrors.email}>
                   {(control) => (
                     <Input
                       {...control}
+                      name="email"
                       type="email"
                       autoComplete="email"
                       spellCheck={false}
                       placeholder="khachhang@skycinema.vn…"
-                      {...register('email')}
                     />
                   )}
                 </Field>
@@ -153,7 +172,7 @@ export default function TicketLookupPage() {
                   <span>{isSearching ? 'Đang tra cứu…' : 'Tra cứu vé'}</span>
                 </Button>
               </div>
-            </form>
+            </Form>
 
             <div className="flex items-start gap-2.5 border-t border-border pt-4 text-sm text-muted-foreground">
               <ShieldCheck

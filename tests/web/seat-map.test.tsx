@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SeatMap } from '../../apps/web/src/features/bookings/components/seat-map';
 import { ExpiredHoldDialog } from '../../apps/web/src/features/bookings/components/seat-selection-dialogs';
 import { BookingSummarySidebar } from '../../apps/web/src/features/bookings/components/booking-summary-sidebar';
+import { HoldCountdownCard } from '../../apps/web/src/features/bookings/components/hold-countdown-card';
+import { TicketTypeSelector } from '../../apps/web/src/features/bookings/components/ticket-type-selector';
+import { buildTicketTypeOptions } from '../../apps/web/src/features/bookings/seat-map-logic';
 import type { SeatMapItemDto } from '@skycinema/contracts';
 
 const seats: SeatMapItemDto[] = [
@@ -68,7 +71,7 @@ describe('SeatMap component (T059)', () => {
     },
   );
 
-  it('shows only seat types in this room and prices each pair once at the current showtime rate', () => {
+  it('shows only single and couple seat types without prices and renders standard/vip identically', () => {
     const props = {
       rows: ['A'],
       selectedIds: [],
@@ -87,18 +90,20 @@ describe('SeatMap component (T059)', () => {
     const { rerender } = render(
       <SeatMap {...props} seats={[regular, couple]} />,
     );
-    expect(screen.getByText('Thường (80.000 đ)')).toBeVisible();
-    expect(screen.getByText('Ghế đôi = 2 chỗ (190.000 đ/cặp)')).toBeVisible();
-    expect(screen.queryByText(/^VIP \(/)).toBeNull();
+    expect(screen.getByText('Ghế đơn')).toBeVisible();
+    expect(screen.getByText('Ghế đôi (2 chỗ)')).toBeVisible();
+    expect(screen.queryByText(/Thường|VIP|\d\.\d{3}/)).toBeNull();
+    const standardSeat = screen.getByRole('button', { name: /A1, Ghế đơn/ });
+    expect(standardSeat.className).not.toContain('border-t-highlight');
     rerender(
       <SeatMap
         {...props}
         seats={[{ ...regular, type: 'vip', priceVnd: 115_000 }]}
       />,
     );
-    expect(screen.getByText('VIP (115.000 đ)')).toBeVisible();
-    expect(screen.queryByText(/^Ghế đôi =/)).toBeNull();
-    expect(screen.queryByText(/^Thường \(/)).toBeNull();
+    const vipSeat = screen.getByRole('button', { name: /A1, Ghế đơn/ });
+    expect(vipSeat.className).toBe(standardSeat.className);
+    expect(screen.queryByText('Ghế đôi (2 chỗ)')).toBeNull();
   });
 
   it('allows toggling available seats and disables sold seats', () => {
@@ -115,9 +120,112 @@ describe('SeatMap component (T059)', () => {
     const a1 = screen.getByRole('button', { name: /A1/ });
     const a2 = screen.getByRole('button', { name: /A2/ });
     expect(a2).toBeDisabled();
+    expect(a1.querySelector('svg')).toBeNull();
+    expect(a2.querySelector('svg')).toBeNull();
 
     fireEvent.click(a1);
     expect(onToggle).toHaveBeenCalledWith('seat-A1');
+  });
+
+  it('renders TicketTypeSelector stepper controls and respects the 8-unit cap', () => {
+    const onChange = vi.fn();
+    const couple: SeatMapItemDto = {
+      ...seats[0]!,
+      id: 'seat-C1',
+      code: 'C1-C2',
+      type: 'couple',
+      seatCount: 2,
+      priceVnd: 200_000,
+    };
+    const options = buildTicketTypeOptions([seats[0]!, couple]);
+    render(
+      <TicketTypeSelector
+        options={options}
+        quantities={{
+          adult: 1,
+          student: 1,
+          adultCouple: 1,
+          studentCouple: 2,
+        }}
+        selectedByGroup={{ single: 1, couple: 0 }}
+        onChangeQuantity={onChange}
+      />,
+    );
+
+    expect(screen.getByText('Đã chọn 1/8 chỗ')).toBeVisible();
+    expect(screen.getByText('Ghế đơn:')).toBeVisible();
+    expect(screen.getByText('Ghế đôi:')).toBeVisible();
+    // 1 + 1 + 3*2 = 8 -> increment buttons should be disabled at cap
+    for (const label of [
+      'Người lớn',
+      'HSSV-U22',
+      'Người lớn đôi',
+      'HSSV-U22 đôi',
+    ]) {
+      expect(
+        screen.getByRole('button', { name: `Tăng số lượng vé ${label}` }),
+      ).toBeDisabled();
+    }
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Giảm số lượng vé HSSV-U22' }),
+    );
+    expect(onChange).toHaveBeenCalledWith('student', 0);
+  });
+
+  it('labels each selected seat with its ticket category and student price in the summary', () => {
+    const single = { ...seats[0]!, priceVnd: 80_000, studentPriceVnd: 60_000 };
+    const other = {
+      ...seats[0]!,
+      id: 'seat-A3',
+      code: 'A3',
+      priceVnd: 80_000,
+      studentPriceVnd: 60_000,
+    };
+    const couple = {
+      ...seats[0]!,
+      id: 'seat-C1',
+      code: 'C1',
+      type: 'couple' as const,
+      seatCount: 2 as const,
+      priceVnd: 100_000,
+      studentPriceVnd: 90_000,
+    };
+    render(
+      <BookingSummarySidebar
+        seats={[single, other, couple]}
+        selectedIds={[single.id, other.id, couple.id]}
+        studentSeatIds={[other.id, couple.id]}
+        holdSession={null}
+        remainingSeconds={0}
+        isSubmitting={false}
+        isSalesClosed={false}
+        selectionError={null}
+        onRemoveSeat={vi.fn()}
+        onHoldAndContinue={vi.fn()}
+        onReleaseHold={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Người lớn')).toBeVisible();
+    expect(screen.getByText('HSSV-U22')).toBeVisible();
+    expect(screen.getByText('HSSV-U22 đôi')).toBeVisible();
+    expect(screen.getAllByText(/230\.000/).length).toBeGreaterThan(0);
+  });
+
+  it('renders HoldCountdownCard states (normal, urgent, expired) with animated SVG clock', () => {
+    const { rerender, container } = render(
+      <HoldCountdownCard remainingSeconds={185} />,
+    );
+    expect(container.querySelector('svg')).not.toBeNull();
+    expect(screen.getByText('03:05')).toBeVisible();
+    expect(screen.getByText('Thời gian giữ ghế còn lại')).toBeVisible();
+
+    rerender(<HoldCountdownCard remainingSeconds={42} />);
+    expect(screen.getByText('00:42')).toBeVisible();
+    expect(screen.getByText('Sắp hết thời gian giữ ghế')).toBeVisible();
+
+    rerender(<HoldCountdownCard remainingSeconds={0} isExpired />);
+    expect(screen.getByText('00:00')).toBeVisible();
+    expect(screen.getByText('Đã hết thời gian giữ ghế')).toBeVisible();
   });
 
   it('shows the expired hold notice and refreshes the authoritative map on recovery', () => {
