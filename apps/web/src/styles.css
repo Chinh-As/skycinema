@@ -778,6 +778,320 @@ dialog.ui-assistant {
   }
 }
 
+@keyframes plane-flight {
+  0% {
+    transform: translate(-186px, 3px);
+  }
+  12.5% {
+    transform: translate(-153px, 6px);
+  }
+  25% {
+    transform: translate(-120px, 7px);
+  }
+  31.25% {
+    transform: translate(-104px, 2px);
+  }
+  37.5% {
+    transform: translate(-98px, -12px);
+  }
+  43.75% {
+    transform: translate(-110px, -20px);
+  }
+  50% {
+    transform: translate(-119px, -8px);
+  }
+  56.25% {
+    transform: translate(-111px, 6px);
+  }
+  62.5% {
+    transform: translate(-96px, 14px);
+  }
+  75% {
+    transform: translate(-65px, 19px);
+  }
+  87.5% {
+    transform: translate(-30px, 13px);
+  }
+}
+
+@keyframes plane-trail {
+  0% {
+    clip-path: inset(0 100% 0 0) view-box;
+  }
+  31.25%,
+  56.25% {
+    clip-path: inset(0 58% 0 0) view-box;
+  }
+  100% {
+    clip-path: inset(0 0 0 0) view-box;
+  }
+}
+
+.plane-trail-line {
+  stroke: #a9701c;
+}
+
+[data-sky='night'] .plane-trail-line {
+  stroke: var(--color-gold);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .plane-trail-line {
+    animation: plane-trail 1.3s linear;
+  }
+
+  .plane-trail-plane {
+    animation: plane-flight 1.3s linear;
+  }
+}
+
+.listing-poster {
+  box-shadow: 0 16px 30px -18px var(--float-shadow);
+}
+
+.listing-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgb(7 24 44 / 0.1), rgb(7 24 44 / 0.62));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.listing-trailer {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgb(255 255 255 / 0.7);
+  border-radius: 999px;
+  background: rgb(11 32 56 / 0.62);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+}
+
+.listing-trailer-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .listing-trailer {
+    inset: 50% auto auto 50%;
+    width: auto;
+    padding-inline: 16px;
+    translate: -50% -50%;
+    opacity: 0;
+  }
+
+  .listing-trailer:hover {
+    background: rgb(11 32 56 / 0.85);
+  }
+
+  .listing-trailer-label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .listing-media:hover .listing-shade,
+  .listing-media:focus-within .listing-shade,
+  .listing-media:hover .listing-trailer,
+  .listing-media:focus-within .listing-trailer {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .listing-poster,
+  .listing-poster img,
+  .listing-shade,
+  .listing-trailer {
+    transition:
+      translate 260ms ease-out,
+      scale 260ms ease-out,
+      opacity 200ms ease-out,
+      background-color 150ms ease-out;
+  }
+
+  .listing-media:focus-within .listing-poster {
+    translate: 0 -4px;
+  }
+
+  .listing-media:focus-within .listing-poster img {
+    scale: 1.03;
+  }
+
+  @media (hover: hover) {
+    .listing-media:hover .listing-poster {
+      translate: 0 -4px;
+    }
+
+    .listing-media:hover .listing-poster img {
+      scale: 1.03;
+    }
+  }
+}
+
+.glass-panel {
+  border: 1px solid var(--glass-line);
+  border-radius: 18px;
+  background: linear-gradient(to bottom, var(--glass-from), var(--glass-to));
+  box-shadow: 0 22px 40px -32px var(--float-shadow);
+  backdrop-filter: blur(6px) saturate(1.1);
+}
+
+[data-sky='night'] .glass-panel {
+  border-color: rgb(190 219 250 / 0.34);
+}
+
+.showtime-ticket {
+  --ticket-line: var(--field);
+  --ticket-fill: var(--card);
+  --ticket-ink: var(--foreground);
+  --ticket-soft: var(--muted-foreground);
+  --ticket-notch-y: 47px;
+
+  position: relative;
+  isolation: isolate;
+  color: var(--ticket-ink);
+}
+
+.showtime-ticket::before,
+.showtime-ticket::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  background: var(--ticket-line);
+  mask:
+    radial-gradient(
+        circle 7px at 0 var(--ticket-notch-y),
+        transparent 96%,
+        #000
+      )
+      0 0 / 51% 100% no-repeat,
+    radial-gradient(
+        circle 7px at 100% var(--ticket-notch-y),
+        transparent 96%,
+        #000
+      )
+      100% 0 / 51% 100% no-repeat;
+}
+
+.showtime-ticket::before {
+  inset: 0;
+  border-radius: 10px;
+}
+
+.showtime-ticket::after {
+  --ticket-notch-y: 46px;
+
+  inset: 1px;
+  border-radius: 9px;
+  background: var(--ticket-fill);
+}
+
+.showtime-ticket-soft {
+  color: var(--ticket-soft);
+}
+
+.showtime-ticket-tear {
+  border-top: 1px dashed var(--ticket-line);
+}
+
+.showtime-ticket[aria-disabled='true'] {
+  --ticket-line: var(--border);
+  --ticket-fill: var(--locked);
+  --ticket-ink: var(--locked-foreground);
+  --ticket-soft: var(--locked-foreground);
+}
+
+a.showtime-ticket:focus-visible {
+  border-radius: 10px;
+}
+
+@media (hover: hover) {
+  a.showtime-ticket:hover {
+    --ticket-line: var(--primary);
+    --ticket-fill: var(--primary);
+    --ticket-ink: var(--primary-foreground);
+    --ticket-soft: var(--primary-foreground);
+  }
+
+  a.showtime-ticket:hover .showtime-ticket-tear {
+    border-color: currentcolor;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .showtime-ticket::before,
+  .showtime-ticket::after {
+    transition: background-color 180ms ease-out;
+  }
+
+  a.showtime-ticket {
+    transition: translate 180ms ease-out;
+  }
+
+  @media (hover: hover) {
+    a.showtime-ticket:hover {
+      translate: 0 -2px;
+    }
+  }
+}
+
+.detail-backdrop {
+  mask-image: linear-gradient(#000 55%, transparent);
+}
+
+.detail-backdrop img {
+  filter: var(--backdrop-filter, none);
+}
+
+[data-sky='night'] .detail-backdrop {
+  --backdrop-filter: brightness(0.82);
+}
+
+@media (min-width: 1024px) {
+  .detail-backdrop {
+    mask-image:
+      linear-gradient(
+        to right,
+        transparent 12%,
+        rgb(0 0 0 / 0.16) 44%,
+        rgb(0 0 0 / 0.6) 62%,
+        #000 84%
+      ),
+      linear-gradient(#000 66%, transparent);
+    mask-composite: intersect;
+  }
+}
+
+.detail-veil {
+  background: radial-gradient(
+    closest-side,
+    var(--page-veil),
+    color-mix(in srgb, var(--page-veil) 45%, transparent) 55%,
+    transparent
+  );
+}
+
+.cloud-strip {
+  mask-image: linear-gradient(transparent, #000 38%, #000 58%, transparent);
+}
+
 .sunlit-glow,
 .sunlit-sheen {
   pointer-events: none;
