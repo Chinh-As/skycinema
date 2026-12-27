@@ -9,6 +9,19 @@ export const MOVIE_SORTS = [
   '-releaseDate',
   'title',
 ] as const;
+export const ADMIN_MOVIE_SORTS = [
+  'created',
+  '-releaseDate',
+  'title',
+  'featured',
+] as const;
+export const ADMIN_MOVIE_CONDITIONS = [
+  'now-showing',
+  'coming-soon',
+  'no-showtimes',
+  'featured',
+  'missing-media',
+] as const;
 export const SHOWTIME_FORMATS = ['2D', '3D', 'IMAX'] as const;
 export const TIME_SLOT_HOURS = {
   morning: [0, 12],
@@ -19,6 +32,7 @@ export const TIME_SLOT_HOURS = {
 export const FEATURED_RANK_MAX = 20;
 export const MOVIE_PAGE_SIZE_MAX = 100;
 export const MOVIE_SUGGESTION_LIMIT = 6;
+export const RELATED_MOVIE_LIMIT = 4;
 export const MOVIE_GENRES_MAX = 5;
 
 const id = z.uuid();
@@ -140,6 +154,8 @@ export const adminMovieListQuerySchema = z.strictObject({
   q: z.string().trim().max(100).optional(),
   genreId: id.optional(),
   status: z.enum(MOVIE_STATUSES).optional(),
+  condition: z.enum(ADMIN_MOVIE_CONDITIONS).optional(),
+  sort: z.enum(ADMIN_MOVIE_SORTS).default('created'),
   page: queryInteger(1_000_000).default(1),
   pageSize: queryInteger(MOVIE_PAGE_SIZE_MAX).default(20),
 });
@@ -217,5 +233,7 @@ export type AdminMovieDto = z.infer<typeof adminMovieSchema>;
 export type NextShowtimeDto = z.infer<typeof nextShowtimeSchema>;
 export type GenreDto = z.infer<typeof genreSchema>;
 export type AdminGenreDto = z.infer<typeof adminGenreSchema>;
+export type AdminMovieSort = (typeof ADMIN_MOVIE_SORTS)[number];
+export type AdminMovieCondition = (typeof ADMIN_MOVIE_CONDITIONS)[number];
 export type MovieSort = (typeof MOVIE_SORTS)[number];
 export type TimeSlotValue = keyof typeof TIME_SLOT_HOURS;

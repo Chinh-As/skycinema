@@ -8,6 +8,7 @@ export const movieKeys = {
   featured: () => [...movieKeys.all, 'featured'] as const,
   genres: () => [...movieKeys.all, 'genres'] as const,
   detail: (movieId: string) => [...movieKeys.all, 'detail', movieId] as const,
+  related: (movieId: string) => [...movieKeys.all, 'related', movieId] as const,
   suggestions: (q: string) => [...movieKeys.all, 'suggestions', q] as const,
 };
 

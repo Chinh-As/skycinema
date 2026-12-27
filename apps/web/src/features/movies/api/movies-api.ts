@@ -105,6 +105,13 @@ async function suggest(q: string): Promise<MovieListItem[]> {
   return data.map(toMovieDetail);
 }
 
+async function related(movieId: string): Promise<MovieDetail[]> {
+  const { data } = movieItemsResponseSchema.parse(
+    await apiGet(`/movies/${encodeURIComponent(movieId)}/related`),
+  );
+  return data.map(toMovieDetail);
+}
+
 async function genres(): Promise<Genre[]> {
   return genreListResponseSchema.parse(await apiGet('/genres')).data;
 }
@@ -129,4 +136,4 @@ async function get(
   }
 }
 
-export const moviesApi = { list, featured, suggest, genres, get };
+export const moviesApi = { list, featured, suggest, genres, related, get };

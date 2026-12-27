@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,7 +10,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { createMemoryRouter, Link, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminMovieDto } from '@skycinema/contracts';
 
@@ -27,6 +28,7 @@ vi.mock('../../apps/web/src/lib/api', async (load) => ({
 }));
 
 import AdminMoviesPage from '../../apps/web/src/features/movies/admin/admin-movies-page';
+import AdminGenresPage from '../../apps/web/src/features/movies/admin/admin-genres-page';
 import { ApiError } from '../../apps/web/src/lib/api';
 
 const genre = {
@@ -81,7 +83,17 @@ beforeEach(() => {
   mocks.apiRequest.mockImplementation(
     async (path: string, options: { method: string; body?: string }) => {
       if (path === '/admin/genres') {
-        return { data: [{ ...genre, movieCount: 1 }] };
+        return {
+          data: [
+            { ...genre, movieCount: 1 },
+            {
+              id: '00000000-0000-4000-8000-000000000212',
+              name: 'Viễn tưởng',
+              slug: 'vien-tuong',
+              movieCount: 0,
+            },
+          ],
+        };
       }
       if (options.method === 'PATCH') onPatch(JSON.parse(options.body!));
       if (path.startsWith('/admin/movies?')) {
@@ -101,20 +113,128 @@ afterEach(() => {
   mocks.toast.mockReset();
 });
 
-async function openPage() {
+function renderAt(url: string) {
+  const router = createMemoryRouter(
+    [
+      { path: '/admin/movies', element: <AdminMoviesPage /> },
+      { path: '/admin/genres', element: <AdminGenresPage /> },
+      { path: '/admin', element: <Link to="/admin/movies">Phim</Link> },
+    ],
+    { initialEntries: ['/admin', url], initialIndex: 1 },
+  );
   render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <MemoryRouter>
-        <AdminMoviesPage />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return router;
+}
+
+async function openPage(url = '/admin/movies') {
+  renderAt(url);
   return within(await screen.findByRole('table'));
 }
+
+function listQuery() {
+  const [path] = mocks.apiRequest.mock.calls
+    .filter(([url]) => url.startsWith('/admin/movies?'))
+    .at(-1)!;
+  return Object.fromEntries(new URLSearchParams(path.split('?')[1]));
+}
+
+describe('movie list', () => {
+  it('shows upcoming showtimes and missing media', async () => {
+    const table = await openPage();
+    expect(table.getByText('4 suất')).toBeInTheDocument();
+    expect(table.getByText('Thiếu poster')).toBeInTheDocument();
+    expect(table.getByText('Thiếu trailer')).toBeInTheDocument();
+  });
+
+  it('filters by condition, sorts and loads 10 movies a page', async () => {
+    await openPage();
+    expect(listQuery()).toEqual({ page: '1', pageSize: '10' });
+    fireEvent.change(screen.getByLabelText('Tình trạng'), {
+      target: { value: 'no-showtimes' },
+    });
+    await waitFor(() =>
+      expect(listQuery()).toMatchObject({ condition: 'no-showtimes' }),
+    );
+    fireEvent.change(screen.getByLabelText('Sắp xếp'), {
+      target: { value: 'title' },
+    });
+    await waitFor(() =>
+      expect(listQuery()).toMatchObject({
+        condition: 'no-showtimes',
+        sort: 'title',
+      }),
+    );
+  });
+});
+
+describe('unsaved movie form', () => {
+  const openForm = async () => {
+    const router = renderAt('/admin/movies');
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phim' }));
+    const form = within(await screen.findByRole('dialog'));
+    return { form, router };
+  };
+  const question = { name: 'Bỏ thay đổi chưa lưu?' };
+
+  it('closes at once when nothing changed', async () => {
+    const { form } = await openForm();
+    fireEvent.click(form.getByRole('button', { name: 'Hủy' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('asks before closing and keeps the text', async () => {
+    const { form } = await openForm();
+    const director = form.getByLabelText('Đạo diễn');
+    fireEvent.input(director, { target: { value: 'Trấn Thành' } });
+    fireEvent.click(form.getByRole('button', { name: 'Hủy' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog', question)).getByRole('button', {
+        name: 'Tiếp tục sửa',
+      }),
+    );
+    expect(director).toHaveValue('Trấn Thành');
+
+    fireEvent.click(form.getByRole('button', { name: 'Đóng' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ thay đổi' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('asks before the Back button leaves the page', async () => {
+    const { form, router } = await openForm();
+    fireEvent.input(form.getByLabelText('Đạo diễn'), {
+      target: { value: 'Trấn Thành' },
+    });
+    await act(() => router.navigate(-1));
+    const dialog = within(await screen.findByRole('dialog', question));
+    expect(router.state.location.pathname).toBe('/admin/movies');
+    fireEvent.click(dialog.getByRole('button', { name: 'Bỏ thay đổi' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin'));
+  });
+});
+
+describe('genre list', () => {
+  it('links to the movies of a genre and finds unused genres', async () => {
+    const table = await openPage('/admin/genres');
+    expect(table.getByRole('link', { name: /1 phim Tâm lý/ })).toHaveAttribute(
+      'href',
+      `/admin/movies?genre=${genre.id}`,
+    );
+    fireEvent.change(screen.getByLabelText('Số phim'), {
+      target: { value: 'empty' },
+    });
+    expect(table.getByRole('cell', { name: 'Viễn tưởng' })).toBeInTheDocument();
+    expect(table.queryByRole('cell', { name: 'Tâm lý' })).toBeNull();
+  });
+});
 
 describe('quick edit in the movie list', () => {
   it('saves only the age rating that was picked', async () => {

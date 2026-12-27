@@ -115,6 +115,10 @@ export function createMoviesRouter(db: Knex) {
     const { movieId } = movieParamsSchema.parse(req.params);
     res.json({ data: await movies.getPublic(movieId) });
   });
+  router.get('/movies/:movieId/related', async (req, res) => {
+    const { movieId } = movieParamsSchema.parse(req.params);
+    setPublicCache(res, await movies.related(movieId));
+  });
   router.get('/genres', async (_req, res) => {
     setPublicCache(res, await movies.listGenres());
   });

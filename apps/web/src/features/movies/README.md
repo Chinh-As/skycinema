@@ -7,7 +7,7 @@ Mô-đun **Phim, Thể loại & Lịch chiếu** (Đặng Quốc An — TV2), k�
 ### Khách hàng (`CustomerLayout`)
 
 - `/` (`pages/home-page.tsx`): Trang chủ với phim nổi bật, tìm kiếm nhanh và điều hướng đặt vé.
-- `/movies` (`pages/movies-page.tsx`): Danh sách phim đang chiếu/sắp chiếu, tìm kiếm không dấu, lọc theo thể loại/rạp/ngày/định dạng/khung giờ, sắp xếp (`sort` trên URL), số phim tìm được.
+- `/movies` (`pages/movies-page.tsx`): Danh sách phim đang chiếu/sắp chiếu, tìm kiếm không dấu theo tên phim, đạo diễn, diễn viên, lọc theo thể loại/rạp/ngày/định dạng/khung giờ, sắp xếp (`sort` trên URL), số phim tìm được.
 - Thẻ phim, phim nổi bật và trang chi tiết dùng `nextShowtime` của API (`next-showtime.ts`): có suất thì hiện suất gần nhất và nút "Đặt vé", chưa có thì hiện "Chưa có lịch chiếu" và nút "Chi tiết".
 - `/movies/:movieId` (`pages/movie-detail-page.tsx`): Chi tiết phim và lịch chiếu theo suất. Phim sắp chiếu đã mở bán sớm vẫn hiện lịch chiếu và nút "Đặt vé"; chưa có suất thì báo "Chưa mở bán".
 - `/showtimes` (`pages/showtimes-page.tsx`): Lịch chiếu công khai, lọc được theo phim (`movie` trên URL); ngày phim không chiếu hiện mờ (`isEmpty` của `date-strip.tsx`) và liên kết sang chọn ghế (`/showtimes/:showtimeId/seats`).
@@ -33,5 +33,5 @@ Kiểm thử: `npx vitest run tests/web/movie-loaders.test.tsx`.
 
 ### Quản trị (`AdminLayout`, yêu cầu đăng nhập `admin`)
 
-- `/admin/movies` (`admin/admin-movies-page.tsx`): Quản lý phim (CRUD, trạng thái). Đổi nhãn tuổi và thứ tự nổi bật ngay trong bảng (`movie-quick-edit.tsx`); trước khi ngừng hoạt động có báo số suất và đơn đã thanh toán bị ảnh hưởng (`movie-impact.ts`); form cảnh báo phim trùng tên.
-- `/admin/genres` (`admin/admin-genres-page.tsx`): Quản lý thể loại phim.
+- `/admin/movies` (`admin/admin-movies-page.tsx`): Quản lý phim (CRUD, trạng thái). Đổi nhãn tuổi và thứ tự nổi bật ngay trong bảng (`movie-quick-edit.tsx`); trước khi ngừng hoạt động có báo số suất và đơn đã thanh toán bị ảnh hưởng (`movie-impact.ts`); form cảnh báo phim trùng tên và hỏi lại trước khi đóng nếu chưa lưu. Lọc theo tình trạng (`condition`) và sắp xếp (`sort`) nằm trên URL.
+- `/admin/genres` (`admin/admin-genres-page.tsx`): Quản lý thể loại; bấm số phim để mở danh sách phim của thể loại, lọc thể loại chưa có phim.

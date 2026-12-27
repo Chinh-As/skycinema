@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { movieInputSchema } from '@skycinema/contracts';
+import {
+  movieInputSchema,
+  type AdminMovieCondition,
+  type AdminMovieSort,
+} from '@skycinema/contracts';
 
 export const MOVIE_STATUSES = ['active', 'draft', 'inactive'] as const;
 
@@ -12,7 +16,24 @@ export const MOVIE_STATUS_LABELS: Record<
   inactive: 'Ngừng hoạt động',
 };
 
+export const MOVIE_CONDITION_LABELS: Record<AdminMovieCondition, string> = {
+  'now-showing': 'Đang chiếu',
+  'coming-soon': 'Sắp chiếu',
+  'no-showtimes': 'Chưa có suất',
+  featured: 'Phim nổi bật',
+  'missing-media': 'Thiếu poster, trailer',
+};
+
+export const ADMIN_SORT_LABELS: Record<AdminMovieSort, string> = {
+  created: 'Mới thêm',
+  '-releaseDate': 'Mới khởi chiếu',
+  title: 'Tên A–Z',
+  featured: 'Thứ tự nổi bật',
+};
+
 export {
+  ADMIN_MOVIE_CONDITIONS,
+  ADMIN_MOVIE_SORTS,
   FEATURED_RANK_MAX,
   movieInputSchema,
   type MovieInput,

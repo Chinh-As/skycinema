@@ -18,6 +18,7 @@ import { useDemoState } from '../../../hooks/use-demo-state';
 import { formatDate, formatDuration, fromDateKey } from '../../../lib/format';
 import { Poster } from '../components/poster';
 import type { MovieStatus } from '../types';
+import type { AdminMovieCondition, AdminMovieSort } from '@skycinema/contracts';
 import {
   AdminApiError,
   adminErrorDescription,
@@ -33,7 +34,14 @@ import { AdminNotice } from './admin-notice';
 import { MovieFormDrawer } from './movie-form-drawer';
 import { hiddenShowtimesNotice } from './movie-impact';
 import { AgeRatingSelect, FeaturedRankSelect } from './movie-quick-edit';
-import { MOVIE_STATUSES, MOVIE_STATUS_LABELS } from './movie-schema';
+import {
+  ADMIN_MOVIE_CONDITIONS,
+  ADMIN_MOVIE_SORTS,
+  ADMIN_SORT_LABELS,
+  MOVIE_CONDITION_LABELS,
+  MOVIE_STATUSES,
+  MOVIE_STATUS_LABELS,
+} from './movie-schema';
 import {
   useAdminGenres,
   useAdminMovie,
@@ -55,6 +63,28 @@ type Confirm =
 
 const actionClasses =
   'inline-flex min-h-8 items-center text-sm font-semibold text-accent-foreground underline-offset-4 hover:underline';
+
+function MissingMedia({ movie }: { movie: AdminMovie }) {
+  const missing = [
+    !movie.posterUrl && 'Thiếu poster',
+    !movie.trailerUrl && 'Thiếu trailer',
+  ].filter(Boolean);
+  return missing.map((label) => (
+    <Badge key={String(label)} tone="danger">
+      {label}
+    </Badge>
+  ));
+}
+
+function UpcomingShowtimes({ movie }: { movie: AdminMovie }) {
+  const count = movie.upcomingShowtimeCount;
+  if (count === undefined) return '—';
+  return count > 0 ? (
+    `${count} suất`
+  ) : (
+    <span className="text-muted-foreground">Chưa có suất</span>
+  );
+}
 
 function MovieActions({
   movie,
@@ -272,7 +302,9 @@ export default function AdminMoviesPage() {
     });
 
   const data = query.data;
-  const hasFilters = Boolean(filters.q || filters.genreId || filters.status);
+  const hasFilters = Boolean(
+    filters.q || filters.genreId || filters.status || filters.condition,
+  );
   const pageCount = data
     ? Math.max(Math.ceil(data.total / data.pageSize), 1)
     : 1;
@@ -355,10 +387,10 @@ export default function AdminMoviesPage() {
             <tr>
               <th scope="col">Phim</th>
               <th scope="col">Thể loại</th>
-              <th scope="col">Phút</th>
               <th scope="col">Khởi chiếu</th>
               <th scope="col">Tuổi</th>
               <th scope="col">Nổi bật</th>
+              <th scope="col">Sắp chiếu</th>
               <th scope="col">Trạng thái</th>
               <th scope="col">Thao tác</th>
             </tr>
@@ -372,17 +404,25 @@ export default function AdminMoviesPage() {
                       movie={movie}
                       className="w-10 shrink-0 rounded-[4px] [&_span]:hidden"
                     />
-                    <span className="font-semibold">{movie.title}</span>
+                    <div className="grid justify-items-start gap-1">
+                      <span className="font-semibold">{movie.title}</span>
+                      <span className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                        {formatDuration(movie.durationMinutes)}
+                        <MissingMedia movie={movie} />
+                      </span>
+                    </div>
                   </div>
                 </td>
                 <td>{movie.genres.map((genre) => genre.name).join(', ')}</td>
-                <td>{movie.durationMinutes}</td>
                 <td>{formatDate(fromDateKey(movie.releaseDate))}</td>
                 <td>
                   <AgeRatingSelect movie={movie} />
                 </td>
                 <td>
                   <FeaturedRankSelect movie={movie} />
+                </td>
+                <td className="whitespace-nowrap">
+                  <UpcomingShowtimes movie={movie} />
                 </td>
                 <td>
                   <Badge tone={STATUS_TONES[movie.status]}>
@@ -409,14 +449,15 @@ export default function AdminMoviesPage() {
                     {formatDuration(movie.durationMinutes)}
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    Khởi chiếu {formatDate(fromDateKey(movie.releaseDate))}
+                    Khởi chiếu {formatDate(fromDateKey(movie.releaseDate))} ·{' '}
+                    <UpcomingShowtimes movie={movie} />
                   </p>
-                  <Badge
-                    tone={STATUS_TONES[movie.status]}
-                    className="justify-self-start"
-                  >
-                    {MOVIE_STATUS_LABELS[movie.status]}
-                  </Badge>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge tone={STATUS_TONES[movie.status]}>
+                      {MOVIE_STATUS_LABELS[movie.status]}
+                    </Badge>
+                    <MissingMedia movie={movie} />
+                  </div>
                 </div>
               </div>
               <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm">
@@ -464,9 +505,9 @@ export default function AdminMoviesPage() {
           }
         />
 
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_10rem_10rem]">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_repeat(4,11rem)]">
           <SearchBox filters={filters} onSearch={onSearch} />
-          <div className="grid grid-cols-2 gap-4 md:contents">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:contents">
             <Field label="Thể loại">
               {(control) => (
                 <Select
@@ -501,6 +542,44 @@ export default function AdminMoviesPage() {
                   {MOVIE_STATUSES.map((status) => (
                     <option key={status} value={status}>
                       {MOVIE_STATUS_LABELS[status]}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field label="Tình trạng">
+              {(control) => (
+                <Select
+                  {...control}
+                  value={filters.condition ?? ''}
+                  onChange={(event) =>
+                    update({
+                      condition: (event.target.value ||
+                        null) as AdminMovieCondition | null,
+                    })
+                  }
+                >
+                  <option value="">Tất cả</option>
+                  {ADMIN_MOVIE_CONDITIONS.map((condition) => (
+                    <option key={condition} value={condition}>
+                      {MOVIE_CONDITION_LABELS[condition]}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field label="Sắp xếp">
+              {(control) => (
+                <Select
+                  {...control}
+                  value={filters.sort}
+                  onChange={(event) =>
+                    update({ sort: event.target.value as AdminMovieSort })
+                  }
+                >
+                  {ADMIN_MOVIE_SORTS.map((sort) => (
+                    <option key={sort} value={sort}>
+                      {ADMIN_SORT_LABELS[sort]}
                     </option>
                   ))}
                 </Select>

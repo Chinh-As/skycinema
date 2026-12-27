@@ -19,6 +19,7 @@ import { formatDate, formatDuration } from '../../../lib/format';
 import { AGE_RATING_NOTES } from '../age-rating-notes';
 import { MovieShowtimes } from '../components/movie-showtimes';
 import { Poster } from '../components/poster';
+import { RelatedMovies } from '../components/related-movies';
 import { TrailerDialog } from '../components/trailer-dialog';
 import type { movieDetailLoader } from '../loaders';
 import { applyFilterChanges } from '../movie-filters';
@@ -278,6 +279,7 @@ export default function MovieDetailPage() {
             onChange={updateFilters}
           />
         </section>
+        <RelatedMovies movieId={movie.id} linkState={location.state} />
       </div>
 
       <TrailerDialog

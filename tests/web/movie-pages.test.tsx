@@ -82,10 +82,13 @@ const schedule = [
 ];
 
 const requests: URL[] = [];
+let related: MovieDto[] = [];
 
 function reply(url: URL) {
   const { pathname, searchParams: query } = url;
   if (pathname.endsWith('/genres')) return { data: [DRAMA] };
+  if (pathname.endsWith('/related')) return { data: related };
+  if (pathname.endsWith('/suggestions')) return { data: [dune] };
   if (pathname.endsWith('/movies')) {
     return {
       data: [dune],
@@ -136,6 +139,7 @@ function open(url: string, element: ReactNode, loaderData: unknown = null) {
 
 beforeEach(() => {
   requests.length = 0;
+  related = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string) => {
@@ -191,6 +195,24 @@ describe('movie list', () => {
   });
 });
 
+describe('movie suggestions', () => {
+  it('explains why a movie matches a person name', async () => {
+    dune.cast = 'Timothée Chalamet, Zendaya';
+    open('/movies', <MoviesPage />);
+    const input = await screen.findByPlaceholderText(
+      'Tên phim, đạo diễn, diễn viên',
+    );
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'chala' } });
+    expect(
+      await screen.findByRole('option', {
+        name: /Diễn viên Timothée Chalamet/,
+      }),
+    ).toBeInTheDocument();
+    dune.cast = null;
+  });
+});
+
 describe('movie detail', () => {
   const openDetail = (overrides: Partial<MovieDto> = {}) =>
     open('/movies/dune', <MovieDetailPage />, {
@@ -217,6 +239,29 @@ describe('movie detail', () => {
     await screen.findByText('Dành cho người từ đủ 13 tuổi');
     expect(screen.queryByRole('button', { name: 'Xem trailer' })).toBeNull();
     expect(screen.queryByText('Tên gốc')).toBeNull();
+  });
+
+  it('lists movies of the same genre and hides the empty section', async () => {
+    related = [{ ...dune, id: HEXED, title: 'Hexed' }];
+    openDetail();
+    const section = within(
+      await screen.findByRole('region', { name: 'Phim cùng thể loại' }),
+    );
+    expect(section.getByRole('link', { name: 'Hexed' })).toHaveAttribute(
+      'href',
+      `/movies/${HEXED}`,
+    );
+    cleanup();
+    related = [];
+    openDetail();
+    await waitFor(() =>
+      expect(
+        requests.filter((url) => url.pathname.endsWith('/related')),
+      ).toHaveLength(2),
+    );
+    expect(
+      screen.queryByRole('region', { name: 'Phim cùng thể loại' }),
+    ).toBeNull();
   });
 
   it('marks days without showtimes and shows the end time', async () => {

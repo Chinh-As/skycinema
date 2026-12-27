@@ -3,7 +3,9 @@ import {
   adminGenreResponseSchema,
   adminMovieListResponseSchema,
   adminMovieResponseSchema,
+  type AdminMovieCondition,
   type AdminMovieDto,
+  type AdminMovieSort,
   type MovieInput,
   type MovieUpdate,
 } from '@skycinema/contracts';
@@ -23,6 +25,8 @@ export type AdminMovieListParams = {
   q: string;
   genreId: string | null;
   status: MovieStatus | null;
+  condition?: AdminMovieCondition | null;
+  sort?: AdminMovieSort;
   page: number;
   pageSize: number;
 };
@@ -117,6 +121,10 @@ export function createAdminMoviesApi(accessToken: string | null) {
       if (params.q.trim()) search.set('q', params.q.trim());
       if (params.genreId) search.set('genreId', params.genreId);
       if (params.status) search.set('status', params.status);
+      if (params.condition) search.set('condition', params.condition);
+      if (params.sort && params.sort !== 'created') {
+        search.set('sort', params.sort);
+      }
       const { data, pagination } = adminMovieListResponseSchema.parse(
         await request('/movies?' + search),
       );

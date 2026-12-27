@@ -1,10 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { X } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
 import { Controller, useForm, useWatch } from 'react-hook-form';
+import { useBlocker } from 'react-router';
 import { AGE_RATINGS } from '../../../components/ui/age-rating-badge';
 import { Button } from '../../../components/ui/button';
+import { Dialog } from '../../../components/ui/dialog';
 import { Drawer } from '../../../components/ui/drawer';
 import { Field, type FieldControlProps } from '../../../components/ui/field';
 import { Input, Textarea } from '../../../components/ui/input';
@@ -177,10 +179,17 @@ type MovieFormProps = {
   formId: string;
   movie: AdminMovie | null;
   genres: Genre[];
+  onDirtyChange: (dirty: boolean) => void;
   onSaved: () => void;
 };
 
-function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
+function MovieForm({
+  formId,
+  movie,
+  genres,
+  onDirtyChange,
+  onSaved,
+}: MovieFormProps) {
   const { toast } = useToast();
   const saveMovie = useSaveMovie();
   const {
@@ -188,11 +197,12 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
     control,
     handleSubmit,
     setError,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<MovieFormValues, unknown, MovieInput>({
     resolver: zodResolver(movieFormSchema),
     defaultValues: toFormValues(movie),
   });
+  useEffect(() => onDirtyChange(isDirty), [isDirty, onDirtyChange]);
   const [title, posterUrl, backdropUrl, status] = useWatch({
     control,
     name: ['title', 'posterUrl', 'backdropUrl', 'status'],
@@ -394,6 +404,35 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
   );
 }
 
+function useUnsavedGuard(active: boolean, onDiscard: () => void) {
+  const [asking, setAsking] = useState(false);
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      active && currentLocation.pathname !== nextLocation.pathname,
+  );
+
+  useEffect(() => {
+    if (!active) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [active]);
+
+  return {
+    asking: asking || blocker.state === 'blocked',
+    requestClose: () => (active ? setAsking(true) : onDiscard()),
+    keepEditing: () => {
+      setAsking(false);
+      blocker.reset?.();
+    },
+    discard: () => {
+      setAsking(false);
+      onDiscard();
+      blocker.proceed?.();
+    },
+  };
+}
+
 type MovieFormDrawerProps = {
   open: boolean;
   formKey: number;
@@ -413,40 +452,61 @@ export function MovieFormDrawer({
 }: MovieFormDrawerProps) {
   const formId = useId();
   const saving = useIsMutating({ mutationKey: SAVE_MOVIE_KEY }) > 0;
+  const [dirty, setDirty] = useState(false);
+  const guard = useUnsavedGuard(open && dirty, onClose);
 
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={movie ? 'Sửa phim' : 'Thêm phim'}
-      className="w-[min(100vw,720px)]"
-      footer={
-        <>
-          {movie && (
-            <Button
-              variant="danger"
-              onClick={() => onDelete(movie)}
-              className="mr-auto"
-            >
-              Xóa
+    <>
+      <Drawer
+        open={open}
+        onClose={guard.requestClose}
+        title={movie ? 'Sửa phim' : 'Thêm phim'}
+        className="w-[min(100vw,720px)]"
+        footer={
+          <>
+            {movie && (
+              <Button
+                variant="danger"
+                onClick={() => onDelete(movie)}
+                className="mr-auto"
+              >
+                Xóa
+              </Button>
+            )}
+            <Button variant="secondary" onClick={guard.requestClose}>
+              Hủy
             </Button>
-          )}
-          <Button variant="secondary" onClick={onClose}>
-            Hủy
-          </Button>
-          <Button type="submit" form={formId} loading={saving}>
-            {movie ? 'Lưu thay đổi' : 'Thêm phim'}
-          </Button>
-        </>
-      }
-    >
-      <MovieForm
-        key={formKey}
-        formId={formId}
-        movie={movie}
-        genres={genres}
-        onSaved={onClose}
+            <Button type="submit" form={formId} loading={saving}>
+              {movie ? 'Lưu thay đổi' : 'Thêm phim'}
+            </Button>
+          </>
+        }
+      >
+        <MovieForm
+          key={formKey}
+          formId={formId}
+          movie={movie}
+          genres={genres}
+          onDirtyChange={setDirty}
+          onSaved={onClose}
+        />
+      </Drawer>
+      <Dialog
+        open={guard.asking}
+        onClose={guard.keepEditing}
+        title="Bỏ thay đổi chưa lưu?"
+        description="Nội dung bạn vừa nhập sẽ mất."
+        footer={
+          <>
+            <Button variant="secondary" onClick={guard.keepEditing}>
+              Tiếp tục sửa
+            </Button>
+            <Button variant="danger" onClick={guard.discard}>
+              Bỏ thay đổi
+            </Button>
+          </>
+        }
       />
-    </Drawer>
+    </>
   );
 }

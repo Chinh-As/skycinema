@@ -47,6 +47,14 @@ export function useGenres() {
   return useQuery(movieQueries.genres());
 }
 
+export function useRelatedMovies(movieId: string) {
+  return useQuery({
+    queryKey: movieKeys.related(movieId),
+    queryFn: () => moviesApi.related(movieId),
+    retry: false,
+  });
+}
+
 export function useMovieSuggestions(q: string) {
   return useQuery({
     queryKey: movieKeys.suggestions(q),
