@@ -19,6 +19,7 @@ import {
   retryBookingRefund,
 } from '../bookings-api';
 import { canCancelBooking } from '../bookings-logic';
+import { ticketCategoryLabel } from '../seat-map-logic';
 import { BoardingPassTicket } from '../components/boarding-pass-ticket';
 
 export default function BookingDetailPage() {
@@ -300,8 +301,7 @@ export default function BookingDetailPage() {
             (s) =>
               s.code +
               ' · ' +
-              (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
-              (s.seatCount === 2 ? ' đôi' : ''),
+              ticketCategoryLabel(s.seatCount, Boolean(s.isStudent)),
           )}
           combos={booking.combos.map((c) => ({
             id: c.id,

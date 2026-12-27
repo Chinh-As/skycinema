@@ -44,6 +44,7 @@ import {
   URGENT_HOLD_THRESHOLD_SECONDS,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
+  ticketCategoryLabel,
 } from '../seat-map-logic';
 
 const UUID_REGEX =
@@ -511,15 +512,16 @@ export default function CheckoutPage() {
         (s) =>
           s.code +
           ' · ' +
-          (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
-          (s.seatType === 'COUPLE' ? ' đôi' : ''),
+          ticketCategoryLabel(
+            s.seatType === 'COUPLE' ? 2 : 1,
+            Boolean(s.isStudent),
+          ),
       )
     : booking!.seats.map(
         (s) =>
           s.code +
           ' · ' +
-          (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
-          (s.seatCount === 2 ? ' đôi' : ''),
+          ticketCategoryLabel(s.seatCount, Boolean(s.isStudent)),
       );
   const activeSeatsSubtotalVnd =
     effectiveHold?.ticketSubtotalVnd ?? booking!.seatsSubtotalVnd;
