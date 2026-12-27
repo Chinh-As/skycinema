@@ -11,6 +11,7 @@ Mô-đun **Phim, Thể loại & Lịch chiếu** (Đặng Quốc An — TV2), k�
 - Thẻ phim, phim nổi bật và trang chi tiết dùng `nextShowtime` của API (`next-showtime.ts`): có suất thì hiện suất gần nhất và nút "Đặt vé", chưa có thì hiện "Chưa có lịch chiếu" và nút "Chi tiết".
 - `/movies/:movieId` (`pages/movie-detail-page.tsx`): Chi tiết phim và lịch chiếu theo suất. Phim sắp chiếu đã mở bán sớm vẫn hiện lịch chiếu và nút "Đặt vé"; chưa có suất thì báo "Chưa mở bán".
 - `/showtimes` (`pages/showtimes-page.tsx`): Lịch chiếu công khai, lọc được theo phim (`movie` trên URL); ngày phim không chiếu hiện mờ (`isEmpty` của `date-strip.tsx`) và liên kết sang chọn ghế (`/showtimes/:showtimeId/seats`).
+- Bộ lọc ngày, rạp, phim lấy từ `/movies/showtime-options`. Suất gần hết hoặc hết chỗ lấy từ `/movies/seat-availability`, ghép vào suất trong `showtimesApi.list()`; API này lỗi thì lịch chiếu vẫn hiện, chỉ thiếu nhãn.
 
 ### Tải dữ liệu bằng route loader
 

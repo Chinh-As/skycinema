@@ -11,6 +11,7 @@ import {
   movieParamsSchema,
   movieSuggestQuerySchema,
   movieUpdateSchema,
+  seatAvailabilityQuerySchema,
 } from '@skycinema/contracts';
 import {
   createKnexAuthRepository,
@@ -20,6 +21,7 @@ import {
   type AuthRepository,
 } from '../auth';
 import { MovieError } from './movies.helpers';
+import { createMovieShowtimesRepository } from './movie-showtimes.repository';
 import { createMoviesRepository } from './movies.repository';
 
 const PUBLIC_CACHE = 'public, max-age=0, s-maxage=10, must-revalidate';
@@ -82,6 +84,7 @@ const handleMovieError: ErrorRequestHandler = (error, req, res, next) => {
 export function createMoviesRouter(db: Knex) {
   const router = Router();
   const movies = createMoviesRepository(db);
+  const showtimes = createMovieShowtimesRepository(db);
 
   const setPublicCache = (
     res: import('express').Response,
@@ -110,6 +113,17 @@ export function createMoviesRouter(db: Knex) {
   router.get('/movies/suggestions', async (req, res) => {
     const { q } = movieSuggestQuerySchema.parse(req.query);
     res.json(await movies.suggest(q));
+  });
+  router.get('/movies/showtime-options', async (_req, res) => {
+    setPublicCache(res, await showtimes.options());
+  });
+  router.get('/movies/seat-availability', async (req, res) => {
+    setPublicCache(
+      res,
+      await showtimes.seatAvailability(
+        seatAvailabilityQuerySchema.parse(req.query),
+      ),
+    );
   });
   router.get('/movies/:movieId', async (req, res) => {
     const { movieId } = movieParamsSchema.parse(req.params);

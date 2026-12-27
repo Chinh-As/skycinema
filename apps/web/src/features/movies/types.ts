@@ -73,6 +73,7 @@ export type Showtime = {
   priceFrom: number;
   prices?: ScheduleItem['prices'];
   soldOut: boolean;
+  almostFull?: boolean;
   onlineBookingClosed?: boolean;
 };
 
