@@ -58,6 +58,9 @@ function normalizeAgeRating(rating: string): AgeRating {
 
 export default function CheckoutPage() {
   const { bookingId = 'demo-booking-02' } = useParams();
+  return <CheckoutSession key={bookingId} bookingId={bookingId} />;
+}
+function CheckoutSession({ bookingId }: { bookingId: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -83,11 +86,13 @@ export default function CheckoutPage() {
     return null;
   }, [bookingId, location.state]);
 
+  const [createdBooking, setCreatedBooking] =
+    useState<BookingDetailData | null>(null);
   const holdQuery = useQuery({
     queryKey: ['seat-hold-detail', bookingId, Boolean(accessToken)],
     queryFn: ({ signal }) =>
       fetchSeatHoldById(bookingId, { signal, accessToken }),
-    enabled: isHoldUuid,
+    enabled: isHoldUuid && !createdBooking,
     staleTime: 0,
     refetchOnMount: 'always',
     retry: false,
@@ -145,8 +150,6 @@ export default function CheckoutPage() {
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [createdBooking, setCreatedBooking] =
-    useState<BookingDetailData | null>(null);
 
   const {
     register,
@@ -334,15 +337,15 @@ export default function CheckoutPage() {
 
     try {
       if (effectiveHold) {
+        if (isLiveHoldExpired(effectiveHold, Date.now())) {
+          setRemainingSeconds(0);
+          setSubmitError(
+            'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
+          );
+          return;
+        }
         let bookingRecord = createdBooking;
         if (!bookingRecord) {
-          if (isLiveHoldExpired(effectiveHold, Date.now())) {
-            setRemainingSeconds(0);
-            setSubmitError(
-              'Phiên giữ ghế đã hết hạn. Vui lòng quay lại chọn ghế mới.',
-            );
-            return;
-          }
           bookingRecord = await createBooking(
             {
               holdId: effectiveHold.holdId,
@@ -360,7 +363,8 @@ export default function CheckoutPage() {
           void queryClient.invalidateQueries({
             queryKey: ['showtime-seat-map', effectiveHold.showtimeId],
           });
-          void queryClient.invalidateQueries({
+          // The hold has been consumed. A retry must use this booking, not fetch the hold again.
+          void queryClient.cancelQueries({
             queryKey: ['seat-hold-detail', effectiveHold.holdId],
           });
           void queryClient.invalidateQueries({
@@ -438,7 +442,9 @@ export default function CheckoutPage() {
   }
 
   const liveError =
-    (isHoldUuid && holdQuery.isError ? holdQuery.error : null) ??
+    (isHoldUuid && !createdBooking && holdQuery.isError
+      ? holdQuery.error
+      : null) ??
     (!isHoldUuid && effectiveHold === null && bookingQuery.isError
       ? bookingQuery.error
       : null);
@@ -534,6 +540,7 @@ export default function CheckoutPage() {
   const isExpired =
     (!isLiveHold && booking?.status === 'expired') ||
     (hasHoldTimer && remainingSeconds <= 0);
+  const detailsLocked = isSubmitting || Boolean(createdBooking);
   const isUrgent =
     hasHoldTimer &&
     remainingSeconds > 0 &&
@@ -588,10 +595,16 @@ export default function CheckoutPage() {
             size="sm"
             className="min-h-11 sm:min-h-9"
           >
-            <Link to={`/showtimes/${activeShowtimeId}/seats`}>
-              <ArrowLeft className="size-4" aria-hidden="true" />
-              <span>Quay lại chọn ghế</span>
-            </Link>
+            {createdBooking ? (
+              <Link to={`/bookings/${createdBooking.id}`}>
+                Chi tiết đơn {createdBooking.bookingCode}
+              </Link>
+            ) : (
+              <Link to={`/showtimes/${activeShowtimeId}/seats`}>
+                <ArrowLeft className="size-4" aria-hidden="true" />
+                <span>Quay lại chọn ghế</span>
+              </Link>
+            )}
           </Button>
         </div>
 
@@ -624,7 +637,7 @@ export default function CheckoutPage() {
               combos={combos}
               isLoading={combosLoading}
               errorMessage={combosErrorMessage}
-              isExpired={isExpired}
+              isExpired={isExpired || detailsLocked}
               onRetry={() =>
                 void (realHold ? catalog.refetch() : combosQuery.refetch())
               }
@@ -661,6 +674,7 @@ export default function CheckoutPage() {
                       {...control}
                       type="text"
                       autoComplete="name"
+                      readOnly={detailsLocked}
                       disabled={isExpired}
                       placeholder="Nguyễn Văn An…"
                       {...register('fullName')}
@@ -682,7 +696,7 @@ export default function CheckoutPage() {
                     <Input
                       {...control}
                       type="email"
-                      readOnly={Boolean(user?.email)}
+                      readOnly={detailsLocked || Boolean(user?.email)}
                       autoComplete="email"
                       spellCheck={false}
                       disabled={isExpired}
@@ -702,6 +716,7 @@ export default function CheckoutPage() {
                       {...control}
                       type="tel"
                       autoComplete="tel"
+                      readOnly={detailsLocked}
                       disabled={isExpired}
                       placeholder="0901234567…"
                       {...register('phone')}
