@@ -151,6 +151,29 @@ describe('share page HTML', () => {
     expect(html.match(/<script/g)).toHaveLength(2);
   });
 
+  it('shortens a long cast and shows one heading', () => {
+    const html = render({ cast: 'Một, Hai, Ba, Bốn' });
+    expect(html).toContain('Một, Hai, Ba<span class="short">…</span>');
+    expect(html).toContain('<span class="full">, Bốn</span>');
+    expect(html).toContain('<details class="more">');
+    expect(html.match(/<h1/g)).toHaveLength(1);
+    expect(render({ cast: 'Một, Hai' })).not.toContain(
+      '<details class="more">',
+    );
+  });
+
+  it('labels today in the day picker', () => {
+    const html = render({}, [showtime(1, 401, new Date().toISOString())]);
+    expect(html).toContain('<span>Hôm nay</span>');
+  });
+
+  it('offers presale for an upcoming movie', () => {
+    const html = render({ releaseState: 'coming-soon' }, [
+      showtime(1, 401, '2030-01-05T03:00:00.000Z'),
+    ]);
+    expect(html).toContain('Đặt vé trước');
+  });
+
   it('links open shows and keeps closed shows as text', () => {
     const html = render({}, [
       showtime(1, 401, '2027-01-05T03:00:00.000Z', {
@@ -174,11 +197,14 @@ describe('share page HTML', () => {
   it('works without a poster, director or cast', () => {
     const html = render({ posterUrl: null, backdropUrl: null });
     expect(html).not.toContain('og:image');
-    expect(html.match(/Đang cập nhật/g)).toHaveLength(2);
+    expect(html).not.toContain('Đạo diễn');
+    expect(html).not.toContain('Diễn viên');
   });
 
   it('links back to the web app like the site header', () => {
-    const html = render({ genres: [{ id: uuid(7), name: 'Hài' }] });
+    const html = render({
+      genres: [{ id: uuid(7), name: 'Phim Hài', slug: 'phim-hai' }],
+    });
     for (const path of [
       '/',
       '/movies',
@@ -194,11 +220,11 @@ describe('share page HTML', () => {
 
   it('selects the first day that still sells tickets', () => {
     const html = render({}, [
-      showtime(1, 401, '2027-01-02T03:00:00.000Z', {
+      showtime(1, 401, '2030-01-05T03:00:00.000Z', {
         onlineBookingClosed: true,
       }),
-      showtime(2, 401, '2027-01-03T03:00:00.000Z'),
-      showtime(3, 401, '2027-01-04T03:00:00.000Z'),
+      showtime(2, 401, '2030-01-06T03:00:00.000Z'),
+      showtime(3, 401, '2030-01-07T03:00:00.000Z'),
     ]);
     const labels = html.match(/<label>.*?<\/label>/g) ?? [];
     expect(labels).toHaveLength(3);
@@ -207,7 +233,7 @@ describe('share page HTML', () => {
       true,
       false,
     ]);
-    expect(labels[1]).toContain('<span>CN</span><strong>03/01</strong>');
+    expect(labels[1]).toContain('<span>CN</span><strong>06/01</strong>');
     expect(html.match(/class="day"/g)).toHaveLength(3);
   });
 

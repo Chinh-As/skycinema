@@ -88,6 +88,22 @@ async function chooseFilter(
   await expect(page).toHaveURL((url) => url.searchParams.get(param) === value);
 }
 
+async function applyMovieFilter(
+  page: Page,
+  { label, param, value }: { label: string; param: string; value: string },
+) {
+  await page.getByRole('button', { name: /^Bộ lọc/ }).click();
+  const form = page.getByRole('form', { name: 'Bộ lọc theo suất chiếu' });
+  if (param === 'format') {
+    await form.getByRole('button', { name: value, exact: true }).click();
+  } else {
+    await form.getByLabel(label, { exact: true }).selectOption(value);
+  }
+  await form.getByRole('button', { name: 'Áp dụng' }).click();
+  await expect(form).toBeHidden();
+  await expect(page).toHaveURL((url) => url.searchParams.get(param) === value);
+}
+
 test('lọc phim theo ngày, rạp, định dạng và khung giờ khớp lịch chiếu', async ({
   page,
 }) => {
@@ -102,7 +118,7 @@ test('lọc phim theo ngày, rạp, định dạng và khung giờ khớp lịch
   await page.goto('/movies');
 
   for (const filter of [dateFilter, ...filtersFor(target)]) {
-    await chooseFilter(page, filter);
+    await applyMovieFilter(page, filter);
     expected = expected.filter(filter.matches);
     const titles = [...new Set(expected.map((row) => row.movieTitle))];
     await expect(
@@ -114,6 +130,32 @@ test('lọc phim theo ngày, rạp, định dạng và khung giờ khớp lịch
       expect((await shown.allTextContents()).sort()).toEqual(titles.sort());
     }
   }
+});
+
+test('chọn nhiều thể loại và giữ bộ lọc khi quay lại từ trang chi tiết', async ({
+  page,
+}) => {
+  await page.goto('/movies');
+  const chips = page
+    .getByRole('group', { name: 'Thể loại', exact: true })
+    .locator('button[aria-pressed]');
+  await chips.nth(1).click();
+  await chips.nth(2).click();
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get('genre')?.split(',').length === 2,
+  );
+  await expect(page.getByText(/^Tìm thấy \d+ phim$/)).toBeAttached();
+  const filtered = page.url();
+
+  await page
+    .getByRole('article')
+    .first()
+    .getByRole('heading')
+    .getByRole('link')
+    .click();
+  await expect(page).toHaveURL(/\/movies\/[0-9a-f-]{36}/);
+  await page.getByRole('link', { name: 'Quay lại danh sách' }).click();
+  await expect(page).toHaveURL(filtered);
 });
 
 test('lọc suất chiếu, chọn suất và mở đúng sơ đồ ghế', async ({ page }) => {

@@ -27,6 +27,7 @@ const DUNE = uuid(301);
 const HEXED = uuid(302);
 const CINEMA = uuid(401);
 const DRAMA = { id: uuid(211), name: 'Phim Chính Kịch', slug: 'chinh-kich' };
+const ACTION = { id: uuid(212), name: 'Phim Hành Động', slug: 'hanh-dong' };
 
 const dune: MovieDto = {
   id: DUNE,
@@ -84,10 +85,51 @@ const schedule = [
 
 const requests: URL[] = [];
 let related: MovieDto[] = [];
+let availability: { showtimeId: string; availability: string }[] | null = [];
+
+function showtimeOptions() {
+  const unique = (values: string[]) => [...new Set(values)].sort();
+  const dayOf = (iso: string) =>
+    new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(0, 10);
+  return {
+    data: {
+      dates: unique(schedule.map((row) => dayOf(row.startsAtIso))),
+      cinemas: [
+        ...new Map(
+          schedule.map((row) => [
+            row.cinemaId,
+            { id: row.cinemaId, name: row.cinemaName },
+          ]),
+        ).values(),
+      ],
+      movies: [
+        ...new Map(
+          schedule.map((row) => [
+            row.movieId,
+            {
+              id: row.movieId,
+              title: row.movieTitle,
+              dates: unique(
+                schedule
+                  .filter((other) => other.movieId === row.movieId)
+                  .map((other) => dayOf(other.startsAtIso)),
+              ),
+            },
+          ]),
+        ).values(),
+      ].sort((a, b) => a.title.localeCompare(b.title, 'vi')),
+    },
+  };
+}
 
 function reply(url: URL) {
   const { pathname, searchParams: query } = url;
-  if (pathname.endsWith('/genres')) return { data: [DRAMA] };
+  if (pathname.endsWith('/genres')) return { data: [DRAMA, ACTION] };
+  if (pathname.endsWith('/showtime-options')) return showtimeOptions();
+  if (pathname.endsWith('/seat-availability')) {
+    if (!availability) throw new Error('seat availability is down');
+    return { data: availability };
+  }
   if (pathname.endsWith('/related')) return { data: related };
   if (pathname.endsWith('/suggestions')) return { data: [dune] };
   if (pathname.endsWith('/movies')) {
@@ -111,6 +153,16 @@ function reply(url: URL) {
 function lastRequest(path: string) {
   return requests.filter((url) => url.pathname.endsWith(path)).at(-1)!
     .searchParams;
+}
+
+function lastListRequest() {
+  return requests
+    .filter(
+      (url) =>
+        url.pathname.endsWith('/movies') &&
+        url.searchParams.get('pageSize') !== '1',
+    )
+    .at(-1)!.searchParams;
 }
 
 function open(url: string, element: ReactNode, loaderData: unknown = null) {
@@ -143,6 +195,7 @@ function open(url: string, element: ReactNode, loaderData: unknown = null) {
 beforeEach(() => {
   requests.length = 0;
   related = [];
+  availability = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string) => {
@@ -153,6 +206,12 @@ beforeEach(() => {
       });
     }),
   );
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: () => undefined,
@@ -166,31 +225,93 @@ afterEach(() => {
 });
 
 describe('movie list', () => {
-  it('filters by genre, sorts and shows the number of results', async () => {
+  it('filters by many genres, sorts and shows the number of results', async () => {
     const router = open('/movies', <MoviesPage />);
-    expect(await screen.findByText('Tìm thấy 1 phim')).toBeVisible();
-    await screen.findByRole('option', { name: DRAMA.name });
+    expect(await screen.findByText('Tìm thấy 1 phim')).toBeInTheDocument();
+    expect(lastListRequest().get('sort')).toBe('nextShowtime');
 
-    fireEvent.change(screen.getByLabelText('Thể loại'), {
-      target: { value: DRAMA.id },
-    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Hành động' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Thêm/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chính kịch' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Chính kịch' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     fireEvent.change(screen.getByLabelText('Sắp xếp'), {
       target: { value: 'newest' },
     });
     await waitFor(() =>
-      expect(Object.fromEntries(lastRequest('/movies'))).toMatchObject({
-        genreId: DRAMA.id,
+      expect(Object.fromEntries(lastListRequest())).toMatchObject({
+        genreId: `${ACTION.id},${DRAMA.id}`,
         sort: '-releaseDate',
         page: '1',
       }),
     );
-    expect(router.state.location.search).toBe(`?genre=${DRAMA.id}&sort=newest`);
+    const search = new URLSearchParams(router.state.location.search);
+    expect(search.get('genre')).toBe(`${ACTION.id},${DRAMA.id}`);
+    expect(search.get('sort')).toBe('newest');
+  });
+
+  it('counts both tabs and suspends showtime filters for coming soon', async () => {
+    open('/movies?format=3D', <MoviesPage />);
+    expect(
+      await screen.findByRole('tab', { name: 'Đang chiếu 1 phim' }),
+    ).toHaveAttribute('aria-selected', 'true');
+    const comingSoon = await screen.findByRole('tab', {
+      name: 'Sắp chiếu 1 phim',
+    });
+    fireEvent.click(comingSoon);
+    await waitFor(() =>
+      expect(lastListRequest().get('releaseState')).toBe('coming-soon'),
+    );
+    expect(lastListRequest().has('format')).toBe(false);
+    expect(screen.getByRole('button', { name: /^Bộ lọc/ })).toBeDisabled();
+    expect(screen.getByText(/đang tạm ngưng/)).toBeInTheDocument();
+  });
+
+  it('applies the filter panel only on submit and removes one condition', async () => {
+    const router = open('/movies', <MoviesPage />);
+    const trigger = await screen.findByRole('button', { name: 'Bộ lọc' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'IMAX' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Áp dụng' })).toBeNull();
+    expect(router.state.location.search).toBe('');
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('button', { name: 'IMAX' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'IMAX' }));
+    fireEvent.change(screen.getByLabelText('Khung giờ'), {
+      target: { value: 'evening' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }));
+    expect(router.state.location.search).toBe('?format=IMAX&slot=evening');
+    expect(
+      screen.getByRole('button', { name: 'Bộ lọc (2)' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ lọc IMAX' }));
+    expect(router.state.location.search).toBe('?slot=evening');
+  });
+
+  it('opens the trailer from a card', async () => {
+    open('/movies', <MoviesPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Xem trailer phim Dune/ }),
+    );
+    expect(
+      await screen.findByTitle(`Trailer phim ${dune.title}`),
+    ).toBeInTheDocument();
   });
 
   it('does not call the API with an invalid genre id', async () => {
     open('/movies?genre=abc', <MoviesPage />);
     expect(
-      await screen.findByText('Chưa tìm thấy phim phù hợp'),
+      await screen.findByText('Chưa tìm thấy bộ phim phù hợp'),
     ).toBeInTheDocument();
     expect(requests.some((url) => url.pathname.endsWith('/movies'))).toBe(
       false,
@@ -228,7 +349,7 @@ describe('movie detail', () => {
       await screen.findByText('Dành cho người từ đủ 13 tuổi'),
     ).toBeVisible();
     expect(screen.getByText('Dune: Part Three')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Chính Kịch/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Chính kịch/ })).toHaveAttribute(
       'href',
       `/movies?genre=${DRAMA.id}`,
     );
@@ -237,11 +358,24 @@ describe('movie detail', () => {
     ).toBeInTheDocument();
   });
 
+  it('opens the full cast in place', async () => {
+    openDetail({
+      cast: 'Timothée Chalamet, Zendaya, Florence Pugh, Jason Momoa',
+    });
+    expect(await screen.findByText(/Florence Pugh…$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem thêm' }));
+    expect(screen.getByText(/Florence Pugh, Jason Momoa$/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Thu gọn' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
   it('hides the trailer button and a repeated original title', async () => {
     openDetail({ trailerUrl: null, originalTitle: dune.title });
     await screen.findByText('Dành cho người từ đủ 13 tuổi');
     expect(screen.queryByRole('button', { name: 'Xem trailer' })).toBeNull();
-    expect(screen.queryByText('Tên gốc')).toBeNull();
+    expect(screen.queryByText(/Tên gốc/)).toBeNull();
   });
 
   it('lists movies of the same genre and hides the empty section', async () => {
@@ -318,6 +452,29 @@ describe('showtimes page', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Xem .*06\/01/ }));
     expect(await screen.findByRole('link', { name: /22:30/ })).toBeVisible();
     expect(router.state.location.search).toContain('date=2030-01-06');
+  });
+
+  it('marks nearly full and sold out showtimes', async () => {
+    availability = [{ showtimeId: uuid(901), availability: 'low' }];
+    open('/showtimes', <ShowtimesPage />);
+    expect(
+      await screen.findByRole('link', { name: /10:00.*Sắp hết chỗ/ }),
+    ).toBeVisible();
+    expect(
+      requests.filter((url) => url.pathname.endsWith('/showtime-options')),
+    ).toHaveLength(1);
+    cleanup();
+
+    availability = [{ showtimeId: uuid(901), availability: 'sold-out' }];
+    open('/showtimes', <ShowtimesPage />);
+    expect(await screen.findByText('Hết chỗ')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /10:00/ })).toBeNull();
+  });
+
+  it('still lists showtimes when seat availability fails', async () => {
+    availability = null;
+    open('/showtimes', <ShowtimesPage />);
+    expect(await screen.findByRole('link', { name: /10:00/ })).toBeVisible();
   });
 
   it('ignores a movie that no longer has showtimes', async () => {

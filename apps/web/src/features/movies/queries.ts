@@ -2,7 +2,12 @@ import { queryOptions } from '@tanstack/react-query';
 import { moviesApi, type MovieListParams } from './api/movies-api';
 import { showtimesApi, type ShowtimeListParams } from './api/showtimes-api';
 import { cinemaKeys, movieKeys, showtimeKeys } from './hooks/query-keys';
-import type { MovieFilters } from './movie-filters';
+import {
+  CLEARED_SHOWTIME_FILTERS,
+  usesShowtimeFilters,
+  type MovieFilters,
+} from './movie-filters';
+import type { ReleaseState } from './types';
 
 const SHOWTIME_FILTER_STALE_TIME_MS = 60_000;
 
@@ -12,7 +17,20 @@ export function movieListParams(
   filters: MovieFilters,
   pageSize = MOVIES_PAGE_SIZE,
 ): MovieListParams {
-  return { ...filters, pageSize };
+  const bySchedule = usesShowtimeFilters(filters);
+  return {
+    ...filters,
+    ...(!bySchedule && CLEARED_SHOWTIME_FILTERS),
+    sort: filters.sort ?? (bySchedule ? 'nextShowtime' : null),
+    pageSize,
+  };
+}
+
+export function movieCountParams(
+  filters: MovieFilters,
+  releaseState: ReleaseState,
+): MovieListParams {
+  return movieListParams({ ...filters, releaseState, sort: null, page: 1 }, 1);
 }
 
 export const movieQueries = {

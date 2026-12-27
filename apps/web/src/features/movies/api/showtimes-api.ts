@@ -1,7 +1,11 @@
 import {
   scheduleListSchema,
+  seatAvailabilityResponseSchema,
+  showtimeOptionsResponseSchema,
   TIME_SLOT_HOURS,
   type ScheduleItem,
+  type SeatAvailability,
+  type ShowtimeOptionsDto,
 } from '@skycinema/contracts';
 import { apiGet } from '@/lib/api';
 import { toDateKey } from '@/lib/format';
@@ -35,12 +39,30 @@ function loadPages(filters: URLSearchParams) {
   });
 }
 
-let pending: Promise<ScheduleItem[]> | undefined;
-function loadAll() {
-  pending ??= loadPages(new URLSearchParams()).finally(() => {
-    pending = undefined;
-  });
+let pending: Promise<ShowtimeOptionsDto> | undefined;
+function loadOptions() {
+  pending ??= apiGet('/movies/showtime-options')
+    .then((body) => showtimeOptionsResponseSchema.parse(body).data)
+    .finally(() => {
+      pending = undefined;
+    });
   return pending;
+}
+
+async function loadSeatAvailability({
+  cinemaId,
+  movieId,
+  date,
+}: ShowtimeListParams) {
+  const filters = toFilters({ cinemaId, movieId, date });
+  try {
+    const { data } = seatAvailabilityResponseSchema.parse(
+      await apiGet('/movies/seat-availability?' + filters),
+    );
+    return new Map(data.map((row) => [row.showtimeId, row.availability]));
+  } catch {
+    return new Map<string, SeatAvailability>();
+  }
 }
 
 function hourText(hour: number) {
@@ -67,7 +89,10 @@ function toFilters({
   return filters;
 }
 
-function toShowtime(row: ScheduleItem): ShowtimeWithMovie {
+function toShowtime(
+  row: ScheduleItem,
+  availability?: SeatAvailability,
+): ShowtimeWithMovie {
   return {
     id: row.id,
     cinemaId: row.cinemaId,
@@ -78,7 +103,8 @@ function toShowtime(row: ScheduleItem): ShowtimeWithMovie {
     endsAt: row.endsAtIso,
     priceFrom: row.minPriceVnd ?? 0,
     prices: row.prices,
-    soldOut: false,
+    soldOut: availability === 'sold-out',
+    almostFull: availability === 'low',
     onlineBookingClosed: row.onlineBookingClosed,
     movie: {
       id: row.movieId,
@@ -91,49 +117,29 @@ function toShowtime(row: ScheduleItem): ShowtimeWithMovie {
 }
 
 async function listCinemas(): Promise<Cinema[]> {
-  const rows = await loadAll();
-  return [
-    ...new Map(
-      rows.map((row) => [
-        row.cinemaId,
-        { id: row.cinemaId, name: row.cinemaName },
-      ]),
-    ).values(),
-  ];
+  return (await loadOptions()).cinemas;
 }
 
 async function listDates(): Promise<string[]> {
-  return [
-    ...new Set((await loadAll()).map((row) => toDateKey(row.startsAtIso))),
-  ];
+  return (await loadOptions()).dates;
 }
 
 async function listMovies(): Promise<ShowtimeMovie[]> {
-  const movies = new Map<string, ShowtimeMovie>();
-  for (const { movieId, movieTitle, startsAtIso } of await loadAll()) {
-    const movie = movies.get(movieId) ?? {
-      id: movieId,
-      title: movieTitle,
-      dates: [],
-    };
-    const date = toDateKey(startsAtIso);
-    if (!movie.dates.includes(date)) movie.dates.push(date);
-    movies.set(movieId, movie);
-  }
-  return [...movies.values()].sort((a, b) =>
-    a.title.localeCompare(b.title, 'vi'),
-  );
+  return (await loadOptions()).movies;
 }
 
 async function list(params: ShowtimeListParams): Promise<ShowtimeWithMovie[]> {
-  const rows = await loadPages(toFilters(params));
+  const [rows, availability] = await Promise.all([
+    loadPages(toFilters(params)),
+    loadSeatAvailability(params),
+  ]);
   return rows
     .filter(
       (row) =>
         row.minPriceVnd !== null &&
         (!params.fromDate || toDateKey(row.startsAtIso) >= params.fromDate),
     )
-    .map(toShowtime);
+    .map((row) => toShowtime(row, availability.get(row.id)));
 }
 
 async function nextForMovie(movieId: string): Promise<NextShowtime | null> {

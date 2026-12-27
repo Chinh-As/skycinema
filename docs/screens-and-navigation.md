@@ -43,7 +43,10 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 
 ### 3.2. Danh sách phim `/movies` — An, có khung
 
-- Ô tìm theo tên phim, đạo diễn, diễn viên có autocomplete, tab đang/sắp chiếu, bộ lọc thể loại/rạp/ngày/định dạng/khung giờ, nút **Xóa bộ lọc**, số phim tìm được và ô **Sắp xếp**.
+- Ô tìm theo tên phim, đạo diễn, diễn viên có autocomplete, tab đang/sắp chiếu kèm số phim, ô **Sắp xếp** (suất gần nhất, mới khởi chiếu, tên, thời lượng).
+- Thể loại là các chip chọn được nhiều mục, phim thuộc một trong các thể loại đã chọn đều hiện; chip ít dùng nằm trong **Thêm**.
+- Nút **Bộ lọc** mở bảng rạp/ngày/định dạng/khung giờ, bấm **Áp dụng** mới lọc. Điều kiện đang dùng hiện thành chip bỏ được từng cái, kèm **Xóa tất cả**. Tab Sắp chiếu không lọc theo suất.
+- Card có poster, tuổi phân loại, tên, thể loại, thời lượng, suất gần nhất, nút trailer và **Đặt vé** hoặc **Chi tiết**.
 - Grid poster 2 cột mobile nếu đủ chỗ, tăng dần ở tablet/desktop; phân trang phía dưới. Autocomplete là danh sách chọn được bằng bàn phím.
 - Chọn gợi ý hoặc card đến `/movies/:movieId`; đặt vé đến phần lịch chiếu của phim.
 - Bộ lọc lưu trên query string để refresh/back không mất ngữ cảnh, ví dụ `/movies?cinema=demo-cinema-01&date=2026-12-20` trong fixture. Không dùng query string để cấp quyền hoặc xác nhận thanh toán.
@@ -51,11 +54,12 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 
 ### 3.3. Chi tiết phim `/movies/:id` — An, có khung
 
-- Poster, tên, phân loại tuổi, thể loại, thời lượng, ngày khởi chiếu, mô tả và trailer; chưa có thông tin thì hiển thị rõ thay vì bịa.
+- Poster, tên, phân loại tuổi, thể loại, thời lượng, ngày khởi chiếu, mô tả, đạo diễn, diễn viên và trailer trên nền ảnh ngang của phim; chưa có đạo diễn, diễn viên thì ẩn dòng đó.
+- Mô tả dài thu còn 4 dòng, diễn viên còn 3 người; một nút **Xem thêm** mở cả hai.
 - Cuối trang có tối đa 4 phim cùng thể loại; không có thì ẩn mục này.
 - Dưới nhãn tuổi có câu giải thích; có tên gốc nếu khác tên phim; bấm thể loại đến `/movies` đã lọc sẵn.
 - Section `id="showtimes"`: chọn ngày/rạp/định dạng, nhóm các giờ chiếu theo rạp; mỗi nút giờ có giờ kết thúc dự kiến/phòng/định dạng/giá từ nếu có dữ liệu. Ngày phim không có suất hiện mờ.
-- **Chọn ghế** hoặc nút giờ chiếu đến `/showtimes/:showtimeId/seats`; hết bán/hết chỗ thì disable và có nhãn.
+- **Chọn ghế** hoặc nút giờ chiếu đến `/showtimes/:showtimeId/seats`; hết bán/hết chỗ thì disable và có nhãn; còn tối đa 10% chỗ thì có nhãn "Sắp hết chỗ".
 - **Quay lại danh sách** đến `/movies` và giữ bộ lọc nếu đi từ danh sách. ID không tồn tại có thông báo, không render trang trắng.
 - Nút **Chia sẻ**: điện thoại mở bảng chia sẻ của máy, máy tính chép link `/share/movies/:id`; không chép được thì hiện link để tự chép.
 
@@ -69,7 +73,7 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 
 ### 3.4. Lịch chiếu `/showtimes` — An hiển thị, Việt cung cấp dữ liệu; thêm
 
-- Bộ lọc giống yêu cầu đề, thêm lọc theo phim; nhóm suất theo phim hoặc rạp, hiển thị poster nhỏ/tên/ngày/giờ/định dạng.
+- Bộ lọc giống yêu cầu đề, thêm lọc theo phim; nhóm suất theo phim hoặc rạp, hiển thị poster/tên/ngày/giờ/định dạng. Poster rộng 96, 136, 176px (điện thoại, máy tính bảng, máy tính) khi nhóm theo phim; 80, 96, 112px khi nhóm theo rạp.
 - Tên phim đến chi tiết; nút giờ đến trang chọn ghế. Có empty/loading/error state.
 - UI do An sở hữu; không tạo logic sửa lịch hoặc bảng suất thứ hai ở mô-đun phim.
 

@@ -15,10 +15,13 @@ export function canBook({
     : nextShowtime !== null;
 }
 
+export function showtimeDay(startsAt: string, now = new Date()) {
+  return toDateKey(startsAt) === toDateKey(now)
+    ? 'Hôm nay'
+    : `${formatWeekday(startsAt)} ${formatDayMonth(startsAt)}`;
+}
+
 export function showtimeLabel(startsAt: string, now = new Date()) {
-  const day =
-    toDateKey(startsAt) === toDateKey(now)
-      ? 'hôm nay'
-      : `${formatWeekday(startsAt)} ${formatDayMonth(startsAt)}`;
-  return `${formatTime(startsAt)}, ${day}`;
+  const day = showtimeDay(startsAt, now);
+  return `${formatTime(startsAt)}, ${day === 'Hôm nay' ? 'hôm nay' : day}`;
 }

@@ -10,12 +10,16 @@ function backdropSrcSet(url: string) {
   return `${url.replace(TMDB_WIDE, '$1w780/')} 780w, ${url} 1280w`;
 }
 
-function BackdropLayer({
+export function BackdropLayer({
   movie,
-  active,
+  active = true,
+  loading = 'lazy',
+  sizes = '(min-width: 768px) 680px, 100vw',
 }: {
   movie: MovieDetail;
-  active: boolean;
+  active?: boolean;
+  loading?: 'lazy' | 'eager';
+  sizes?: string;
 }) {
   const [failed, setFailed] = useState<readonly string[]>([]);
   const usable = (url: string | null) =>
@@ -36,9 +40,9 @@ function BackdropLayer({
           key={src}
           src={src}
           srcSet={backdropSrcSet(src)}
-          sizes="(min-width: 768px) 680px, 100vw"
+          sizes={sizes}
           alt=""
-          loading="lazy"
+          loading={loading}
           decoding="async"
           onError={() => setFailed((urls) => [...urls, src])}
           className={cn(

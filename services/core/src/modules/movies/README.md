@@ -14,14 +14,16 @@ Schema zod dùng chung FE/BE: [packages/contracts/src/movies.ts](../../../../../
 
 ## API công khai (khách, không cần đăng nhập)
 
-| Phương thức | Đường dẫn                         | Mô tả                                                                                               |
-| ----------- | --------------------------------- | --------------------------------------------------------------------------------------------------- |
-| GET         | `/api/v1/movies`                  | Danh sách phim `active`, tìm không dấu, lọc, sắp xếp, phân trang                                    |
-| GET         | `/api/v1/movies/featured`         | Phim nổi bật cho trang chủ theo `featuredRank`; chưa chọn phim nào thì trả tối đa 7 phim đang chiếu |
-| GET         | `/api/v1/movies/suggestions?q=`   | Gợi ý autocomplete, tối đa 6 phim                                                                   |
-| GET         | `/api/v1/movies/:movieId`         | Chi tiết phim `active` (nháp/ngừng → 404)                                                           |
-| GET         | `/api/v1/movies/:movieId/related` | Tối đa 4 phim cùng thể loại: có suất trước, rồi tới số thể loại chung                               |
-| GET         | `/api/v1/genres`                  | Danh sách thể loại                                                                                  |
+| Phương thức | Đường dẫn                          | Mô tả                                                                                               |
+| ----------- | ---------------------------------- | --------------------------------------------------------------------------------------------------- |
+| GET         | `/api/v1/movies`                   | Danh sách phim `active`, tìm không dấu, lọc, sắp xếp, phân trang                                    |
+| GET         | `/api/v1/movies/featured`          | Phim nổi bật cho trang chủ theo `featuredRank`; chưa chọn phim nào thì trả tối đa 7 phim đang chiếu |
+| GET         | `/api/v1/movies/suggestions?q=`    | Gợi ý autocomplete, tối đa 6 phim                                                                   |
+| GET         | `/api/v1/movies/:movieId`          | Chi tiết phim `active` (nháp/ngừng → 404)                                                           |
+| GET         | `/api/v1/movies/:movieId/related`  | Tối đa 4 phim cùng thể loại: có suất trước, rồi tới số thể loại chung                               |
+| GET         | `/api/v1/movies/showtime-options`  | Ngày, rạp, phim đang có suất cho bộ lọc, khỏi tải toàn bộ lịch chiếu                                |
+| GET         | `/api/v1/movies/seat-availability` | Suất sắp hết hoặc đã hết chỗ; lọc theo `cinemaId`, `movieId`, `date`                                |
+| GET         | `/api/v1/genres`                   | Danh sách thể loại                                                                                  |
 
 Tham số của `GET /api/v1/movies` (tham số lạ → 400):
 
@@ -29,14 +31,15 @@ Tham số của `GET /api/v1/movies` (tham số lạ → 400):
 | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `releaseState`                                                                                                      | `now-showing` \| `coming-soon` (so ngày giờ Việt Nam)                                                                                                           | `now-showing`                                      |
 | `q`                                                                                                                 | ≤ 100 ký tự, không phân biệt dấu/hoa thường. Tìm theo tên phim, tên gốc; từ 3 ký tự thì tìm thêm đầu từ trong tên đạo diễn, diễn viên. Khớp tên phim đứng trước |                                                    |
-| `genreId`                                                                                                           | UUID thể loại                                                                                                                                                   |                                                    |
+| `genreId`                                                                                                           | Một hoặc nhiều UUID thể loại, cách nhau bằng dấu phẩy (tối đa 20). Phim thuộc ít nhất một thể loại được giữ lại                                                 |                                                    |
 | `cinemaId`, `date` (`YYYY-MM-DD`), `format` (`2D`/`3D`/`IMAX`), `timeSlot` (`morning`/`afternoon`/`evening`/`late`) | Chỉ giữ phim có một suất còn đặt được online khớp mọi điều kiện: đang mở bán, đủ giá, phòng có ghế khả dụng, rạp và phòng hoạt động, còn hơn 15 phút mới chiếu  |                                                    |
-| `sort`                                                                                                              | `featured` \| `releaseDate` \| `-releaseDate` \| `title`                                                                                                        | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
+| `sort`                                                                                                              | `featured` \| `nextShowtime` \| `releaseDate` \| `-releaseDate` \| `title` \| `duration`                                                                        | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
 | `page`, `pageSize`                                                                                                  | Số nguyên ≥ 1; `pageSize` ≤ 100                                                                                                                                 | 1, 12                                              |
 
 Danh sách, phim nổi bật và chi tiết kèm `nextShowtime` (`id`, `startsAtIso`, `cinemaName`): suất gần nhất còn đặt được
 online, tính trong phạm vi bộ lọc đang chọn; không có suất thì `null`. Khi không truyền `sort`, phim đang chiếu có suất
-đứng trước phim chưa có suất.
+đứng trước phim chưa có suất. `sort=nextShowtime` xếp theo suất gần nhất khớp bộ lọc, phim chưa có suất đứng cuối; nếu có
+`q` thì phim khớp tên vẫn đứng trước.
 
 Danh sách, phim nổi bật và thể loại trả `Cache-Control: public, max-age=0, s-maxage=10, must-revalidate` kèm `ETag`: trình
 duyệt luôn hỏi lại và nhận 304 nếu dữ liệu chưa đổi, CDN giữ bản chung tối đa 10 giây. Admin sửa phim thì khách thấy bản
@@ -44,6 +47,14 @@ mới ở lần tải sau, chậm nhất khoảng 10 giây khi đi qua CDN.
 
 `GET /api/v1/showtimes` vẫn trả suất sẽ chiếu trong 15 phút tới với `onlineBookingClosed: true`; trang lịch chiếu hiện
 "Ngừng bán online" và không cho chọn ghế. Bộ lọc phim bỏ qua các suất này.
+
+`GET /api/v1/movies/seat-availability` (`movie-showtimes.repository.ts`) chỉ đọc bảng đặt chỗ, không giữ hay nhả ghế:
+
+- Chỉ trả suất cần báo. Suất không có trong kết quả là còn nhiều chỗ.
+- `sold-out`: mọi ghế khả dụng đã thuộc đơn `confirmed`. Ghế đang giữ có thể được nhả nên chưa tính là hết.
+- `low`: còn tối đa 10% số chỗ (`LOW_SEATS_RATIO`, làm tròn lên). Ghế đang giữ hoặc chờ thanh toán còn hạn tính là đã có
+  người; ghế đôi tính 2 chỗ; ghế bảo trì không tính.
+- `nextShowtime` ưu tiên suất chưa bán hết.
 
 ## API quản trị (`Authorization: Bearer <JWT>`, vai trò `admin`)
 

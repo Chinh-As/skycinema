@@ -219,7 +219,7 @@ export function ShareLayout({
   children,
 }: {
   title: string;
-  heading: string;
+  heading?: string;
   head: ReactNode;
   children: ReactNode;
 }) {
@@ -243,13 +243,17 @@ export function ShareLayout({
         </a>
         <Header />
         <main id="content" tabIndex={-1}>
-          <div className="band">
-            <span className="cloud" aria-hidden="true" />
-            <div className="wrap">
-              <h1>{heading}</h1>
+          {heading && (
+            <div className="band">
+              <span className="cloud" aria-hidden="true" />
+              <div className="wrap">
+                <h1>{heading}</h1>
+              </div>
             </div>
+          )}
+          <div className={heading ? 'wrap content' : 'wrap content plain'}>
+            {children}
           </div>
-          <div className="wrap content">{children}</div>
         </main>
         <Footer />
       </body>

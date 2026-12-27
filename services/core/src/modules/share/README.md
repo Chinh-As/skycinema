@@ -33,9 +33,10 @@ Chỉ đọc, không có bảng riêng:
 
 ## Khi sửa
 
-- Trang phải giống `/movies/:movieId`. Màu, header, footer, công tắc chép từ `apps/web/src/styles.css` và
+- Trang phải giống `/movies/:movieId`. Màu, header, footer, công tắc, khối thông tin phim, vé giờ chiếu chép từ `apps/web/src/styles.css` và
   `apps/web/src/components`; đổi ở web thì sửa cả ở đây.
 - Trang không biết khách đã đăng nhập hay chưa nên luôn hiện Đăng nhập và Đăng ký. Không gọi `/auth/refresh` từ đây.
+- Nút **Xem thêm** là `<details>`, mở mô tả và diễn viên bằng CSS `:has()`, nên không cần JavaScript.
 - CSP chặn thuộc tính `style`; mọi kiểu dáng phải nằm trong `share-styles.ts`.
 - Trang cần `/theme-init.js`, `/share-page.js`, `/fonts/*.woff2`, `/images/sky/*`, `/images/footer/*`, `/tmdb-logo.svg`
   do web cung cấp.

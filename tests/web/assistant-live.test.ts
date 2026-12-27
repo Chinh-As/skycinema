@@ -24,6 +24,9 @@ describe('Live public-only assistant (T054)', () => {
   it('queries only public /movies and /showtimes endpoints and never sends Authorization header', async () => {
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes('/movies/showtime-options')) {
+        return Response.json({ data: { dates: [], cinemas: [], movies: [] } });
+      }
       if (url.includes('/movies')) {
         return new Response(
           JSON.stringify({

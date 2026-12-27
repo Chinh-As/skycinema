@@ -7,10 +7,11 @@ Mô-đun **Phim, Thể loại & Lịch chiếu** (Đặng Quốc An — TV2), k�
 ### Khách hàng (`CustomerLayout`)
 
 - `/` (`pages/home-page.tsx`): Trang chủ với phim nổi bật, tìm kiếm nhanh và điều hướng đặt vé.
-- `/movies` (`pages/movies-page.tsx`): Danh sách phim đang chiếu/sắp chiếu, tìm kiếm không dấu theo tên phim, đạo diễn, diễn viên, lọc theo thể loại/rạp/ngày/định dạng/khung giờ, sắp xếp (`sort` trên URL), số phim tìm được.
+- `/movies` (`pages/movies-page.tsx`): Danh sách phim đang chiếu/sắp chiếu, tìm kiếm không dấu theo tên phim, đạo diễn, diễn viên, chọn nhiều thể loại (`genre=a,b` trên URL), lọc theo rạp/ngày/định dạng/khung giờ trong bảng **Bộ lọc** (`movie-filters.tsx`), sắp xếp (`sort` trên URL), số phim trên từng tab. Thẻ phim là `movie-listing-card.tsx`; trang chủ vẫn dùng `movie-card.tsx`.
 - Thẻ phim, phim nổi bật và trang chi tiết dùng `nextShowtime` của API (`next-showtime.ts`): có suất thì hiện suất gần nhất và nút "Đặt vé", chưa có thì hiện "Chưa có lịch chiếu" và nút "Chi tiết".
-- `/movies/:movieId` (`pages/movie-detail-page.tsx`): Chi tiết phim và lịch chiếu theo suất. Phim sắp chiếu đã mở bán sớm vẫn hiện lịch chiếu và nút "Đặt vé"; chưa có suất thì báo "Chưa mở bán".
-- `/showtimes` (`pages/showtimes-page.tsx`): Lịch chiếu công khai, lọc được theo phim (`movie` trên URL); ngày phim không chiếu hiện mờ (`isEmpty` của `date-strip.tsx`) và liên kết sang chọn ghế (`/showtimes/:showtimeId/seats`).
+- `/movies/:movieId` (`pages/movie-detail-page.tsx`): Chi tiết phim (`movie-info.tsx`) và lịch chiếu theo suất (`movie-showtimes.tsx`). Phim sắp chiếu đã mở bán sớm vẫn hiện lịch chiếu và nút "Đặt vé"; chưa có suất thì báo "Chưa mở bán".
+- `/showtimes` (`pages/showtimes-page.tsx`): Lịch chiếu công khai, nhóm theo phim hoặc rạp (`schedule-list.tsx`), lọc được theo phim (`movie` trên URL); ngày phim không chiếu hiện mờ (`isEmpty` của `date-strip.tsx`) và liên kết sang chọn ghế (`/showtimes/:showtimeId/seats`).
+- Bộ lọc ngày, rạp, phim lấy từ `/movies/showtime-options`. Suất gần hết hoặc hết chỗ lấy từ `/movies/seat-availability`, ghép vào suất trong `showtimesApi.list()`; API này lỗi thì lịch chiếu vẫn hiện, chỉ thiếu nhãn.
 
 ### Tải dữ liệu bằng route loader
 

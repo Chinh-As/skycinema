@@ -71,13 +71,14 @@ export interface DaySchedule {
 }
 
 export function groupSchedule(showtimes: ScheduleItem[]): DaySchedule[] {
+  const today = formatDay(new Date().toISOString());
   const days = new Map<string, DaySchedule>();
   for (const showtime of showtimes) {
     const iso = showtime.startsAtIso;
     const label = formatDay(iso);
     const day = days.get(label) ?? {
       label,
-      weekday: formatWeekday(iso),
+      weekday: label === today ? 'Hôm nay' : formatWeekday(iso),
       dayMonth: formatDate(iso).slice(0, 5),
       cinemas: [],
     };
