@@ -39,9 +39,11 @@ import {
   type ShowtimeScope,
 } from './assistant-answer';
 import { bookingAnswer, type BookingContext } from './assistant-booking';
+import { hasStudentPrice, startingPrice } from './assistant-budget';
 import { comparisonAnswer } from './assistant-comparison';
 import {
   bookingPlan,
+  groupOf,
   isAgeAllowed,
   type ParsedQuestion,
 } from './assistant-intent';
@@ -640,6 +642,12 @@ function comingSoonAnswer(catalog: Catalog) {
   );
 }
 
+function ticketKind(isStudent: boolean, { say }: Voice) {
+  return isStudent
+    ? say(' cho HSSV-U22', ' for students (HSSV-U22)')
+    : say(' cho người lớn', ' for adults');
+}
+
 async function cheapestAnswer(question: ParsedQuestion, catalog: Catalog) {
   const { voice } = catalog;
   const { say } = voice;
@@ -676,8 +684,11 @@ async function cheapestAnswer(question: ParsedQuestion, catalog: Catalog) {
       },
     );
   }
-  const price = Math.min(...showtimes.map((showtime) => showtime.priceFrom));
-  const cheapest = showtimes.filter((showtime) => showtime.priceFrom === price);
+  const isStudent = groupOf(question, 1).students > 0;
+  const priceOf = (showtime: ShowtimeWithMovie) =>
+    startingPrice(showtime, isStudent);
+  const price = Math.min(...showtimes.map(priceOf));
+  const cheapest = showtimes.filter((showtime) => priceOf(showtime) === price);
   const groups = groupByMovie(cheapest, catalog);
   return reply(
     [
@@ -685,6 +696,7 @@ async function cheapestAnswer(question: ParsedQuestion, catalog: Catalog) {
       ...subject,
       text(`${when ? ` ${when}` : ''} ${say('có giá từ', 'start at')} `),
       strong(voice.price(price)),
+      text(cheapest.some(hasStudentPrice) ? ticketKind(isStudent, voice) : ''),
       text(
         say(
           `, hiện có ${cheapest.length} suất ở mức này.`,
@@ -712,10 +724,13 @@ async function priceAnswer(question: ParsedQuestion, catalog: Catalog) {
       timeSlot: question.timeSlot,
     })
   ).filter((showtime) => inTimeRange(showtime, question));
+  const asksStudent = groupOf(question, 1).students > 0;
+  const forStudents = showtimes.filter(hasStudentPrice);
+  const isStudent = asksStudent && forStudents.length > 0;
   const prices = SHOWTIME_FORMATS.flatMap((format) => {
-    const values = showtimes
+    const values = (isStudent ? forStudents : showtimes)
       .filter((showtime) => showtime.format === format)
-      .map((showtime) => showtime.priceFrom);
+      .map((showtime) => startingPrice(showtime, isStudent));
     return values.length > 0 ? [{ format, min: Math.min(...values) }] : [];
   });
   if (prices.length === 0) {
@@ -735,7 +750,18 @@ async function priceAnswer(question: ParsedQuestion, catalog: Catalog) {
   }
   return reply(
     [
+      ...(asksStudent && !isStudent
+        ? [
+            text(
+              say(
+                'Các suất này chưa có giá riêng cho HSSV-U22. ',
+                'These showtimes have no student price. ',
+              ),
+            ),
+          ]
+        : []),
       text(say('Giá vé tham khảo', 'Tickets')),
+      text(forStudents.length > 0 ? ticketKind(isStudent, catalog.voice) : ''),
       ...(movie ? [text(say(' của ', ' for ')), strong(movie.title)] : []),
       text(say(' từ ', ' start at ')),
       ...prices.flatMap((price, index) => [
@@ -743,6 +769,22 @@ async function priceAnswer(question: ParsedQuestion, catalog: Catalog) {
         strong(priceOf(price.min)),
         text(` (${price.format})`),
       ]),
+      ...(!asksStudent && forStudents.length > 0
+        ? [
+            text(
+              say('. Vé HSSV-U22 từ ', '. Student (HSSV-U22) tickets from '),
+            ),
+            strong(
+              priceOf(
+                Math.min(
+                  ...forStudents.map((showtime) =>
+                    startingPrice(showtime, true),
+                  ),
+                ),
+              ),
+            ),
+          ]
+        : []),
       text(
         say(
           '. Giá chính xác hiện trên từng suất chiếu.',

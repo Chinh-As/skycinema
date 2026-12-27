@@ -1,3 +1,4 @@
+import type { ScheduleItem } from '@skycinema/contracts';
 import type { SeatType } from '../bookings/seat-map-logic';
 
 export type Combo = {
@@ -6,12 +7,19 @@ export type Combo = {
   description: string;
   priceVnd: number;
 };
-export type PriceSheet = Partial<Record<SeatType, number>>;
+export type PriceSheet = ScheduleItem['prices'];
+export type TicketGroup = { people: number; students: number };
 export type CostLine = { label: string; amountVnd: number };
+type Priced = { prices?: PriceSheet; priceFrom: number };
 
 const SEAT_NAMES: Record<SeatType, string> = {
   standard: 'vé ghế thường',
   vip: 'vé ghế VIP',
+  couple: 'ghế đôi',
+};
+const CATEGORY_NAMES: Record<SeatType, string> = {
+  standard: 'vé',
+  vip: 'vé VIP',
   couple: 'ghế đôi',
 };
 
@@ -25,18 +33,73 @@ export function comboServings({ name }: Pick<Combo, 'name'>) {
   return SERVINGS.find(([pattern]) => pattern.test(name))?.[1] ?? 1;
 }
 
-export function ticketLine(
-  prices: PriceSheet,
-  people: number,
-  type: SeatType = 'standard',
-): CostLine | null {
-  const price = prices[type];
-  if (price === undefined) return null;
-  const quantity = type === 'couple' ? Math.ceil(people / 2) : people;
+function rateOf(prices: PriceSheet, type: SeatType) {
+  const isPair = type === 'couple';
+  const category = isPair ? prices.adultCouple : prices.adult;
+  const adult = category ?? prices[type];
+  if (adult === undefined) return null;
   return {
-    label: `${quantity} ${SEAT_NAMES[type]}`,
-    amountVnd: quantity * price,
+    adult,
+    student: isPair ? prices.studentCouple : prices.student,
+    hasCategories: category !== undefined,
   };
+}
+
+export function ticketLines(
+  prices: PriceSheet,
+  { people, students }: TicketGroup,
+  type: SeatType = 'standard',
+): CostLine[] | null {
+  const rate = rateOf(prices, type);
+  if (!rate) return null;
+  const isPair = type === 'couple';
+  const quantity = isPair ? Math.ceil(people / 2) : people;
+  const discounted =
+    rate.student === undefined
+      ? 0
+      : isPair && students < people
+        ? Math.floor(students / 2)
+        : Math.min(isPair ? quantity : students, quantity);
+  const name = rate.hasCategories ? CATEGORY_NAMES[type] : SEAT_NAMES[type];
+  return [
+    {
+      count: quantity - discounted,
+      price: rate.adult,
+      label: rate.hasCategories ? `${name} người lớn` : name,
+    },
+    { count: discounted, price: rate.student ?? 0, label: `${name} HSSV-U22` },
+  ]
+    .filter(({ count }) => count > 0)
+    .map(({ count, price, label }) => ({
+      label: `${count} ${label}`,
+      amountVnd: count * price,
+    }));
+}
+
+export function sheetOf({ prices, priceFrom }: Priced): PriceSheet {
+  return prices ?? { standard: priceFrom };
+}
+
+export function ticketCost(
+  showtime: Priced,
+  group: TicketGroup,
+  type: SeatType | null,
+) {
+  const sheet = sheetOf(showtime);
+  if (type === null && sheet.adult === undefined) {
+    return showtime.priceFrom * group.people;
+  }
+  const lines = ticketLines(sheet, group, type ?? 'standard');
+  return lines && sumLines(lines);
+}
+
+export function hasStudentPrice({ prices }: Priced) {
+  return prices?.student !== undefined;
+}
+
+export function startingPrice(showtime: Priced, isStudent: boolean) {
+  const { adult, student } = sheetOf(showtime);
+  return (isStudent ? student : undefined) ?? adult ?? showtime.priceFrom;
 }
 
 function toComboLines(combos: Combo[]): CostLine[] {

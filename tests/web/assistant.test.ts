@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AssistantIntent, AssistantTurn } from '@skycinema/contracts';
+import type {
+  AssistantIntent,
+  AssistantTurn,
+  ScheduleItem,
+} from '@skycinema/contracts';
 import { assistantApi } from '../../apps/web/src/features/assistant/assistant-api';
 import { helpTopicOf } from '../../apps/web/src/features/assistant/assistant-help';
 import {
@@ -48,6 +52,15 @@ const movies = [
   movie(ids.upcoming, 'Chuyến Tàu Xuân', '2027-01-10'),
 ];
 
+type Prices = ScheduleItem['prices'];
+const LEGACY: Prices = { standard: 75000, vip: 95000, couple: 170000 };
+const FOUR_PRICES: Prices = {
+  adult: 75000,
+  adultCouple: 140000,
+  student: 55000,
+  studentCouple: 110000,
+};
+
 let nextShowtime = 0;
 function showtime(
   movieId: string,
@@ -76,7 +89,7 @@ function showtime(
     endsAtIso: new Date(Date.parse(startsAtIso) + 6_000_000).toISOString(),
     minPriceVnd: 75000,
     onlineBookingClosed,
-    prices: { standard: 75000 },
+    prices: { standard: 75000 } as Prices,
   };
 }
 
@@ -104,10 +117,12 @@ function intent(changes: Partial<AssistantIntent>) {
 }
 
 let soldSeats: Record<string, string[]> = {};
+let missingRows: string[] = [];
 
 function seatMap(showtimeId: string) {
   const row = showtimes.find((item) => item.id === showtimeId);
   const taken = soldSeats[showtimeId] ?? [];
+  const prices = row?.prices ?? {};
   const seat = (code: string, col: number, isPair = false) => ({
     id: `${showtimeId}-${code}`,
     code,
@@ -116,7 +131,10 @@ function seatMap(showtimeId: string) {
     isAvailable: !taken.includes(code),
     type: isPair ? 'couple' : code.startsWith('A') ? 'standard' : 'vip',
     seatCount: isPair ? 2 : 1,
-    priceVnd: isPair ? 170000 : code.startsWith('A') ? 75000 : 95000,
+    priceVnd: isPair
+      ? (prices.adultCouple ?? 170000)
+      : (prices.adult ?? (code.startsWith('A') ? 75000 : 95000)),
+    studentPriceVnd: isPair ? prices.studentCouple : prices.student,
     status: taken.includes(code) ? 'sold' : 'available',
   });
   return json({
@@ -138,7 +156,7 @@ function seatMap(showtimeId: string) {
         ),
         seat('C1-C2', 1, true),
         seat('C3-C4', 2, true),
-      ],
+      ].filter(({ row: label }) => !missingRows.includes(label)),
       onlineBookingClosed: false,
       serverNowIso: NOW,
       layoutSource: 'cinemas_api',
@@ -213,6 +231,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: new Date(NOW), toFake: ['Date'] });
   calls.length = 0;
   soldSeats = {};
+  missingRows = [];
   showtimes = [
     showtime(ids.showing, ids.cinemaA, '2026-12-22T03:10:00Z', true),
     showtime(ids.showing, ids.cinemaA, '2026-12-22T12:30:00Z'),
@@ -1015,6 +1034,192 @@ describe('seats, group prices and combos', () => {
     );
   });
 
+  const clean = (value: string) => value.replace(/\s/g, ' ');
+  const setPrices = (prices: Prices, minPriceVnd: number) => {
+    showtimes = showtimes.map((row) => ({ ...row, prices, minPriceVnd }));
+  };
+  const linesOf = (answer: AssistantAnswer) =>
+    answer.quote?.lines.map(({ label, amount }) => [label, clean(amount)]);
+
+  it('quotes the seat type the customer asked for', async () => {
+    setPrices(LEGACY, 75000);
+    interpret = intent({ kind: 'price', movieId: ids.showing });
+    const vip = await assistantApi.ask(
+      `2 người xem ${showing} ghế VIP hết bao nhiêu?`,
+    );
+    expect(linesOf(vip)).toEqual([['2 vé ghế VIP', '190.000 đ']]);
+    expect(textOf(vip)).not.toContain('đổi sang');
+    const couple = await assistantApi.ask(
+      `3 người xem ${showing} ghế đôi hết bao nhiêu?`,
+    );
+    expect(linesOf(couple)).toEqual([['2 ghế đôi', '340.000 đ']]);
+  });
+
+  it.each([
+    ['ghế VIP', 'the price list has none', () => undefined],
+    ['ghế đôi', 'the price list has none', () => undefined],
+    [
+      'ghế VIP',
+      'the room has none',
+      () => {
+        setPrices(LEGACY, 75000);
+        missingRows = ['B'];
+      },
+    ],
+  ])('says there is no %s when %s', async (seats, _reason, prepare) => {
+    prepare();
+    interpret = intent({ kind: 'price', movieId: ids.showing });
+    const answer = await assistantApi.ask(
+      `2 người xem ${showing} ${seats} hết bao nhiêu?`,
+    );
+    expect(clean(textOf(answer))).toContain(
+      `Mây chưa tìm thấy suất nào có ${seats}. Nếu đổi sang ghế thường: 2 người xem ${showing} hết khoảng 150.000 đ`,
+    );
+    expect(linesOf(answer)).toEqual([['2 vé ghế thường', '150.000 đ']]);
+    const budget = await assistantApi.ask(`Có 500k cho 2 người ${seats}`);
+    expect(textOf(budget)).toContain(`chưa tìm thấy suất nào có ${seats}`);
+    expect(budget.movies).toEqual([]);
+  });
+
+  it('names the cinema that lacks the asked seat type', async () => {
+    interpret = intent({ kind: 'price', cinemaId: ids.cinemaB });
+    const answer = await assistantApi.ask(
+      '2 người ghế VIP hết bao nhiêu ở Cầu Giấy?',
+    );
+    expect(textOf(answer)).toContain(
+      'suất nào có ghế VIP tại SkyCinema Cầu Giấy. Nếu đổi',
+    );
+  });
+
+  it('names the showtime that lacks the asked seat type', async () => {
+    const viewing = { movieId: null, showtimeId: evening() };
+    const answer = await assistantApi.ask('2 người ghế VIP hết bao nhiêu?', {
+      viewing,
+    });
+    expect(textOf(answer)).toContain('Suất 19:30 không có ghế VIP');
+  });
+
+  it('does not offer VIP prices for a room without VIP seats', async () => {
+    setPrices(LEGACY, 75000);
+    interpret = intent({ kind: 'price', movieId: ids.showing });
+    const ask = () => assistantApi.ask(`2 người xem ${showing} hết bao nhiêu?`);
+    expect(clean(textOf(await ask()))).toContain(
+      'Nếu chọn ghế VIP thì tổng là 190.000 đ',
+    );
+    missingRows = ['B'];
+    expect(textOf(await ask())).not.toContain('VIP');
+  });
+
+  it.each([
+    [
+      'Có 160k cho 2 người ghế VIP',
+      'chưa đủ cho 2 vé ghế VIP. Rẻ nhất hiện là 190.000 đ',
+    ],
+    ['Có 200k cho 2 người ghế VIP', 'hết 190.000 đ, còn dư 10.000 đ'],
+    [
+      'Có 160k cho 2 người ghế đôi',
+      'chưa đủ cho 1 ghế đôi. Rẻ nhất hiện là 170.000 đ',
+    ],
+    ['Có 180k cho 2 người ghế đôi', 'hết 170.000 đ, còn dư 10.000 đ'],
+    [
+      'Có 300k cho 3 người ghế đôi',
+      'chưa đủ cho 2 ghế đôi. Rẻ nhất hiện là 340.000 đ',
+    ],
+    ['Có 250k cho 2 người ghế VIP kèm combo', 'Rẻ nhất hiện là 280.000 đ'],
+    ['Có 280k cho 2 người ghế VIP kèm combo', 'hết 280.000 đ, còn dư 0 đ'],
+  ])(
+    'fits the asked seat type into the budget: %s',
+    async (question, words) => {
+      setPrices(LEGACY, 75000);
+      interpret = intent({ kind: 'price' });
+      expect(clean(textOf(await assistantApi.ask(question)))).toContain(words);
+    },
+  );
+
+  it('uses adult prices unless the customer mentions students', async () => {
+    setPrices(FOUR_PRICES, 55000);
+    interpret = intent({ kind: 'price', movieId: ids.showing });
+    const ask = (question: string) =>
+      assistantApi.ask(question.replace('X', showing ?? ''));
+    const adults = await ask('4 người xem X hết bao nhiêu?');
+    expect(linesOf(adults)).toEqual([['4 vé người lớn', '300.000 đ']]);
+    expect(clean(textOf(adults))).toContain(
+      'Nếu tất cả là HSSV-U22 thì tổng là 220.000 đ',
+    );
+    expect(textOf(adults)).not.toContain('VIP');
+    const students = await ask('2 sinh viên xem X hết bao nhiêu?');
+    expect(linesOf(students)).toEqual([['2 vé HSSV-U22', '110.000 đ']]);
+    const mixed = await ask('2 người lớn và 1 sinh viên xem X hết bao nhiêu?');
+    expect(linesOf(mixed)).toEqual([
+      ['2 vé người lớn', '150.000 đ'],
+      ['1 vé HSSV-U22', '55.000 đ'],
+    ]);
+    const couple = await ask('2 sinh viên xem X ghế đôi hết bao nhiêu?');
+    expect(linesOf(couple)).toEqual([['1 ghế đôi HSSV-U22', '110.000 đ']]);
+  });
+
+  it('checks a budget with adult or student prices', async () => {
+    setPrices(FOUR_PRICES, 55000);
+    interpret = intent({ kind: 'price' });
+    const adults = await assistantApi.ask('Có 120k cho 2 người');
+    expect(clean(textOf(adults))).toContain('Rẻ nhất hiện là 150.000 đ');
+    expect(textOf(adults)).toContain('giá người lớn');
+    const students = await assistantApi.ask('Có 120k cho 2 sinh viên');
+    expect(clean(textOf(students))).toContain('hết 110.000 đ, còn dư 10.000 đ');
+  });
+
+  it('says when a showtime has no student price', async () => {
+    interpret = intent({ kind: 'price', movieId: ids.showing });
+    const answer = await assistantApi.ask(
+      `2 sinh viên xem ${showing} hết bao nhiêu?`,
+    );
+    expect(textOf(answer)).toContain('chưa có giá riêng cho HSSV-U22');
+    expect(linesOf(answer)).toEqual([['2 vé ghế thường', '150.000 đ']]);
+  });
+
+  it('totals picked seats at the student price', async () => {
+    setPrices(FOUR_PRICES, 55000);
+    interpret = intent({ kind: 'schedule', movieId: ids.showing });
+    const total = async (question: string) =>
+      clean((await assistantApi.ask(question)).seats?.total ?? '');
+    expect(await total(`2 ghế cạnh nhau ${showing} hôm nay`)).toBe('150.000 đ');
+    expect(
+      await total(`2 ghế cạnh nhau ${showing} hôm nay cho sinh viên`),
+    ).toBe('110.000 đ');
+  });
+
+  it('separates adult and student prices in price questions', async () => {
+    setPrices(FOUR_PRICES, 55000);
+    interpret = intent({ kind: 'price', movieId: ids.showing });
+    const ask = async (question: string) =>
+      clean(textOf(await assistantApi.ask(question)));
+    expect(await ask(`Giá vé ${showing}`)).toContain(
+      `Giá vé tham khảo cho người lớn của ${showing} từ 75.000 đ (2D). Vé HSSV-U22 từ 55.000 đ`,
+    );
+    expect(await ask(`Giá vé sinh viên ${showing}`)).toContain(
+      `cho HSSV-U22 của ${showing} từ 55.000 đ`,
+    );
+    expect(await ask('Suất nào rẻ nhất?')).toContain('75.000 đ cho người lớn');
+  });
+
+  it('still quotes when the seat map cannot be loaded', async () => {
+    setPrices(LEGACY, 75000);
+    interpret = intent({ kind: 'price', movieId: ids.showing });
+    const load = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) =>
+        String(input).endsWith('/seats')
+          ? json({ error: { code: 'INTERNAL', message: 'x' } }, 500)
+          : load(input, init),
+      ),
+    );
+    const answer = await assistantApi.ask(
+      `2 người xem ${showing} ghế VIP hết bao nhiêu?`,
+    );
+    expect(linesOf(answer)).toEqual([['2 vé ghế VIP', '190.000 đ']]);
+  });
+
   it('answers combo questions without the AI', async () => {
     const answer = await assistantApi.ask('Combo cho 3 người');
     expect(textOf(answer).replace(/\s/g, ' ')).toContain('150.000 đ');
@@ -1119,6 +1324,34 @@ describe('comparisons and English answers', () => {
     );
     expect(textOf(answer)).toContain('Suất gần nhất: 14:00 ngày 24/12');
     expect(answer.movies[0]?.times).toHaveLength(1);
+  });
+});
+
+describe('booking help', () => {
+  const help = async (question: string) =>
+    textOf(await assistantApi.ask(question));
+
+  it('says that payments and refunds are simulated', async () => {
+    const refund = await help('Hủy vé được không?');
+    expect(refund).toContain('hoàn tiền giả lập toàn bộ');
+    expect(refund).toContain('mô phỏng thanh toán');
+    expect(await help('Thanh toán bị lỗi')).toContain('hoàn tiền giả lập');
+  });
+
+  it('lists every field a guest fills in', async () => {
+    expect(await help('Có cần đăng nhập không?')).toContain(
+      'họ tên, số điện thoại và email',
+    );
+  });
+
+  it('explains seat types and ticket prices', async () => {
+    for (const question of [
+      'Có những loại ghế nào?',
+      'Có những loại vé nào?',
+    ]) {
+      expect(await help(question)).toContain('người lớn và HSSV-U22');
+    }
+    expect(interpretCalls()).toHaveLength(0);
   });
 });
 

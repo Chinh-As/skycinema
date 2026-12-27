@@ -1,5 +1,5 @@
 import { formatTime, toDateKey } from '../../lib/format';
-import { MAX_SEAT_UNITS } from '../bookings/seat-map-logic';
+import { MAX_SEAT_UNITS, type SeatType } from '../bookings/seat-map-logic';
 import { isBookable } from '../movies/showtime-filters';
 import type { ShowtimeWithMovie } from '../movies/types';
 import {
@@ -24,12 +24,26 @@ import { fetchCombos, fetchSeats } from './assistant-booking-api';
 import {
   combosByCount,
   combosForPeople,
+  hasStudentPrice,
+  sheetOf,
   sumLines,
-  ticketLine,
+  ticketCost,
+  ticketLines,
   type Combo,
+  type CostLine,
+  type TicketGroup,
 } from './assistant-budget';
-import type { BookingPlan, ParsedQuestion } from './assistant-intent';
-import { countFreePlaces, pickSeats, type SeatPick } from './assistant-seats';
+import {
+  groupOf,
+  type BookingPlan,
+  type ParsedQuestion,
+} from './assistant-intent';
+import {
+  countFreePlaces,
+  pickSeats,
+  ticketTotal,
+  type SeatPick,
+} from './assistant-seats';
 import type { AnswerSegment, SeatPreview } from './types';
 import type { Voice } from './assistant-voice';
 
@@ -44,11 +58,18 @@ type SeatMap = Awaited<ReturnType<typeof fetchSeats>>;
 
 const DEFAULT_PEOPLE = 2;
 const MAX_SHOWTIMES_CHECKED = 4;
+const MAX_ROOMS_CHECKED = 8;
+const SEAT_TYPES: SeatType[] = ['standard', 'vip', 'couple'];
 
 const SEAT_WORDS = {
   standard: 'ghế thường',
   vip: 'ghế VIP',
   couple: 'ghế đôi',
+};
+const ENGLISH_SEAT_WORDS = {
+  standard: 'standard seats',
+  vip: 'VIP seats',
+  couple: 'couple seats',
 };
 
 function minutesOf(time: string) {
@@ -219,9 +240,13 @@ function toPreview(
   showtime: ShowtimeWithMovie,
   map: SeatMap,
   pick: SeatPick | null,
-  { catalog, viewed }: BookingContext,
+  { question, catalog, viewed }: BookingContext,
 ): SeatPreview {
   const { voice } = catalog;
+  const group = groupOf(question, DEFAULT_PEOPLE);
+  const hasDiscount =
+    group.students > 0 &&
+    pick?.seats.some((seat) => seat.studentPriceVnd !== undefined);
   const picked = new Set(pick?.seats.map((seat) => seat.code));
   return {
     movieTitle: movieTitle(catalog, showtime),
@@ -245,12 +270,15 @@ function toPreview(
         })),
     })),
     picked: pick ? voice.join(pick.seats.map((seat) => seat.code)) : null,
-    total: pick ? voice.price(pick.totalVnd) : null,
+    total: pick ? voice.price(ticketTotal(pick.seats, group)) : null,
     kind: pick
       ? [
           ...new Set(
             pick.seats.map((seat) => voice.item(SEAT_WORDS[seat.type])),
           ),
+          ...(hasDiscount
+            ? [voice.say('có vé HSSV-U22', 'student price')]
+            : []),
         ].join(', ')
       : null,
     to: `/showtimes/${showtime.id}/seats`,
@@ -326,7 +354,8 @@ async function seatsAnswer(context: BookingContext): Promise<AnswerDraft> {
   const { question, catalog, signal } = context;
   const { voice } = catalog;
   const { say } = voice;
-  const people = question.people ?? DEFAULT_PEOPLE;
+  const group = groupOf(question, DEFAULT_PEOPLE);
+  const { people } = group;
   if (people > MAX_SEAT_UNITS) {
     return reply([], {
       keepsLead: true,
@@ -473,10 +502,7 @@ async function seatsAnswer(context: BookingContext): Promise<AnswerDraft> {
             `Còn ghế đôi không${isViewed ? '' : `, phim ${title}`}?`,
             `Any couple seats left${about}?`,
           ),
-      say(
-        `${people} người xem${isViewed ? '' : ` ${title}`} hết bao nhiêu?`,
-        `How much${about} for ${people} people?`,
-      ),
+      totalQuestion(group, question.seatType, isViewed ? '' : title, voice),
     ].filter((item, index, all) => all.indexOf(item) === index),
   });
 }
@@ -487,32 +513,158 @@ function comboLines(question: ParsedQuestion, combos: Combo[], people: number) {
     : combosByCount(combos, question.comboCount, people);
 }
 
+function groupWords({ people, students }: TicketGroup, { say }: Voice) {
+  const adults = people - students;
+  if (students === 0) {
+    return say(
+      `${people} người`,
+      `${people} ${people === 1 ? 'person' : 'people'}`,
+    );
+  }
+  const studentWords = say(
+    `${students} HSSV-U22`,
+    `${students} ${students === 1 ? 'student' : 'students'}`,
+  );
+  return adults === 0
+    ? studentWords
+    : say(
+        `${adults} người lớn và ${studentWords}`,
+        `${adults} ${adults === 1 ? 'adult' : 'adults'} and ${studentWords}`,
+      );
+}
+
+function seatWord(type: SeatType, { say }: Voice) {
+  return say(SEAT_WORDS[type], ENGLISH_SEAT_WORDS[type]);
+}
+
+function totalQuestion(
+  group: TicketGroup,
+  type: SeatType | null,
+  title: string,
+  voice: Voice,
+) {
+  const who = groupWords(group, voice);
+  return voice.say(
+    `${who} xem${title && ` ${title}`}${type ? ` ${SEAT_WORDS[type]}` : ''} hết bao nhiêu?`,
+    `How much${title && ` for ${title}`} for ${who}${type ? ` with ${ENGLISH_SEAT_WORDS[type]}` : ''}?`,
+  );
+}
+
+function byCost(group: TicketGroup, type: SeatType | null) {
+  const costOf = (showtime: ShowtimeWithMovie) =>
+    ticketCost(showtime, group, type) ?? Infinity;
+  return (a: ShowtimeWithMovie, b: ShowtimeWithMovie) => costOf(a) - costOf(b);
+}
+
+async function seatTypesIn({ id }: ShowtimeWithMovie, signal?: AbortSignal) {
+  try {
+    const { seats } = await fetchSeats(id, signal);
+    return new Set(
+      seats
+        .filter(({ status }) => status !== 'unavailable')
+        .map(({ type }) => type),
+    );
+  } catch {
+    signal?.throwIfAborted();
+    return null;
+  }
+}
+
+async function withSeatType(
+  showtimes: ShowtimeWithMovie[],
+  type: SeatType,
+  group: TicketGroup,
+  signal?: AbortSignal,
+) {
+  const roomOf = ({ cinemaId, roomName }: ShowtimeWithMovie) =>
+    `${cinemaId} ${roomName}`;
+  const priced = showtimes.filter(
+    (showtime) => ticketCost(showtime, group, type) !== null,
+  );
+  const rooms = new Map<string, ShowtimeWithMovie>();
+  for (const showtime of [...priced].sort(byCost(group, type))) {
+    if (!rooms.has(roomOf(showtime))) rooms.set(roomOf(showtime), showtime);
+  }
+  const checked = await Promise.all(
+    [...rooms].slice(0, MAX_ROOMS_CHECKED).map(async ([room, showtime]) => {
+      const types = await seatTypesIn(showtime, signal);
+      return types === null || types.has(type) ? room : null;
+    }),
+  );
+  return priced.filter((showtime) => checked.includes(roomOf(showtime)));
+}
+
+async function chooseTickets(context: BookingContext, group: TicketGroup) {
+  const { question, viewed, signal } = context;
+  const asked = question.seatType;
+  const inScope =
+    isAboutViewed(context) && viewed
+      ? [viewed]
+      : await showtimesInScope(context);
+  const exact = question.atTime ? closestTo(inScope, question.atTime) : null;
+  const candidates = exact ? [exact] : inScope;
+  if (asked) {
+    const [match] = (await withSeatType(candidates, asked, group, signal)).sort(
+      byCost(group, asked),
+    );
+    const tickets = match && ticketLines(sheetOf(match), group, asked);
+    if (tickets) {
+      return { showtime: match, type: asked, tickets, types: null };
+    }
+  }
+  const [showtime] = [...candidates].sort(byCost(group, null));
+  if (!showtime) return null;
+  const types = await seatTypesIn(showtime, signal);
+  const sheet = sheetOf(showtime);
+  const type =
+    SEAT_TYPES.find(
+      (item) =>
+        item !== asked &&
+        (types === null || types.has(item)) &&
+        ticketLines(sheet, group, item) !== null,
+    ) ?? 'standard';
+  const tickets =
+    ticketLines(sheet, group, type) ??
+    ticketLines({ standard: showtime.priceFrom }, group) ??
+    [];
+  return { showtime, type, tickets, types };
+}
+
 async function quoteAnswer(context: BookingContext): Promise<AnswerDraft> {
-  const { question, catalog, viewed, signal } = context;
+  const { question, catalog, signal } = context;
   const { voice } = catalog;
   const { say } = voice;
-  const people = question.people ?? 1;
+  const group = groupOf(question, 1);
+  const { people } = group;
   const isViewed = isAboutViewed(context);
-  const showtimes =
-    isViewed && viewed ? [viewed] : await showtimesInScope(context);
-  const showtime = question.atTime
-    ? closestTo(showtimes, question.atTime)
-    : [...showtimes].sort((a, b) => a.priceFrom - b.priceFrom)[0];
-  if (!showtime) return nothingFound(context);
+  const chosen = await chooseTickets(context, group);
+  if (!chosen) return nothingFound(context);
 
-  const prices = showtime.prices ?? { standard: showtime.priceFrom };
-  const tickets =
-    ticketLine(prices, people, question.seatType ?? 'standard') ??
-    ticketLine({ standard: showtime.priceFrom }, people);
+  const { showtime, type, tickets, types } = chosen;
+  const asked = question.seatType;
+  const isSubstitute = asked !== null && asked !== type;
+  const isOneShowtime = isViewed || question.atTime !== null;
+  const sheet = sheetOf(showtime);
   const extras = question.wantsCombos
     ? comboLines(question, await fetchCombos(showtime.cinemaId, signal), people)
     : [];
-  const lines = [...(tickets ? [tickets] : []), ...extras];
+  const lines = [...tickets, ...extras];
   const total = sumLines(lines);
-  const vip =
-    question.seatType === null ? ticketLine(prices, people, 'vip') : null;
+  const totalWith = (seats: CostLine[] | null) =>
+    seats && sumLines([...seats, ...extras]);
+  const vipTotal =
+    asked === null && (types === null || types.has('vip'))
+      ? totalWith(ticketLines(sheet, group, 'vip'))
+      : null;
+  const studentTotal =
+    question.students === null && hasStudentPrice(showtime)
+      ? totalWith(ticketLines(sheet, { people, students: people }, type))
+      : null;
   const title = movieTitle(catalog, showtime);
   const name = isViewed ? '' : ` ${title}`;
+  const who = groupWords(group, voice);
+  const when = describeScope(question, catalog);
+  const scope = when ? ` ${when}` : '';
 
   return reply(
     [
@@ -526,12 +678,32 @@ async function quoteAnswer(context: BookingContext): Promise<AnswerDraft> {
             ),
           ]
         : []),
-      ...(vip
+      ...(group.students > 0 && !hasStudentPrice(showtime)
         ? [
             text(
               say(
-                `Nếu chọn ghế VIP thì tổng là ${voice.price(sumLines([vip, ...extras]))}. `,
-                `With VIP seats the total is ${voice.price(sumLines([vip, ...extras]))}. `,
+                'Suất này chưa có giá riêng cho HSSV-U22 nên Mây tính theo giá chung. ',
+                'This showtime has no student price, so I used the regular price. ',
+              ),
+            ),
+          ]
+        : []),
+      ...(studentTotal !== null && studentTotal < total
+        ? [
+            text(
+              say(
+                `Đây là giá vé người lớn. Nếu tất cả là HSSV-U22 thì tổng là ${voice.price(studentTotal)}. `,
+                `These are adult prices. If everyone is a student (HSSV-U22), the total is ${voice.price(studentTotal)}. `,
+              ),
+            ),
+          ]
+        : []),
+      ...(vipTotal !== null && vipTotal !== total
+        ? [
+            text(
+              say(
+                `Nếu chọn ghế VIP thì tổng là ${voice.price(vipTotal)}. `,
+                `With VIP seats the total is ${voice.price(vipTotal)}. `,
               ),
             ),
           ]
@@ -556,20 +728,36 @@ async function quoteAnswer(context: BookingContext): Promise<AnswerDraft> {
     {
       keepsLead: true,
       lead: [
+        ...(isSubstitute
+          ? [
+              text(
+                isOneShowtime
+                  ? say(
+                      `Suất ${formatTime(showtime.startsAt)} không có ${seatWord(asked, voice)}. `,
+                      `The ${formatTime(showtime.startsAt)} showtime has no ${seatWord(asked, voice)}. `,
+                    )
+                  : say(
+                      `Mây chưa tìm thấy suất nào có ${seatWord(asked, voice)}${scope}. `,
+                      `I couldn't find a showtime with ${seatWord(asked, voice)}${scope}. `,
+                    ),
+              ),
+              text(
+                say(
+                  `Nếu đổi sang ${seatWord(type, voice)}: `,
+                  `With ${seatWord(type, voice)} instead: `,
+                ),
+              ),
+            ]
+          : []),
         ...say<AnswerSegment[]>(
-          [text(`${people} người xem `), strong(title), text(' hết khoảng ')],
-          [
-            strong(title),
-            text(
-              ` for ${people} ${people === 1 ? 'person' : 'people'} costs about `,
-            ),
-          ],
+          [text(`${who} xem `), strong(title), text(' hết khoảng ')],
+          [strong(title), text(` for ${who} costs about `)],
         ),
         strong(voice.price(total)),
         text(
-          isViewed || question.atTime
+          isOneShowtime
             ? '.'
-            : `${say(', tính theo suất rẻ nhất', ', based on the cheapest showtime')}${hasOwnScope(question) ? ` ${describeScope(question, catalog)}` : ''}.`,
+            : `${say(', tính theo suất rẻ nhất', ', based on the cheapest showtime')}${scope}.`,
         ),
       ],
       quote: {
@@ -600,13 +788,65 @@ async function quoteAnswer(context: BookingContext): Promise<AnswerDraft> {
   );
 }
 
+function ticketWords(
+  group: TicketGroup,
+  type: SeatType | null,
+  { say }: Voice,
+) {
+  const { people, students } = group;
+  const count = type === 'couple' ? Math.ceil(people / 2) : people;
+  const plural = count === 1 ? '' : 's';
+  const seats = {
+    standard: say('vé ghế thường', `standard seat${plural}`),
+    vip: say('vé ghế VIP', `VIP seat${plural}`),
+    couple: say('ghế đôi', `couple seat${plural}`),
+  };
+  const noun = type ? seats[type] : say('vé', `ticket${plural}`);
+  const who =
+    students === 0
+      ? ''
+      : students === people
+        ? say(' HSSV-U22', ' at the student price')
+        : say(
+            ` (có ${students} HSSV-U22)`,
+            ` (${students} at the student price)`,
+          );
+  return `${count} ${noun}${who}`;
+}
+
 async function budgetAnswer(context: BookingContext): Promise<AnswerDraft> {
   const { question, catalog, signal } = context;
   const { voice } = catalog;
   const { say } = voice;
-  const people = question.people ?? 1;
+  const { seatType } = question;
+  const group = groupOf(question, 1);
+  const { people } = group;
   const budget = question.budget ?? 0;
-  const showtimes = await showtimesInScope(context);
+  const inScope = await showtimesInScope(context);
+  const showtimes = seatType
+    ? await withSeatType(inScope, seatType, group, signal)
+    : inScope;
+  const when = describeScope(question, catalog);
+  if (seatType && inScope.length > 0 && showtimes.length === 0) {
+    const word = seatWord(seatType, voice);
+    return reply([], {
+      keepsLead: true,
+      lead: [
+        text(
+          say(
+            `Mây chưa tìm thấy suất nào có ${word}${when ? ` ${when}` : ''}. Bạn thử loại ghế khác nhé.`,
+            `I couldn't find a showtime with ${word}${when ? ` ${when}` : ''}. Please try another seat type.`,
+          ),
+        ),
+      ],
+      suggestions: [
+        say(
+          `Có ${voice.price(budget)} cho ${groupWords(group, voice)}`,
+          `${voice.price(budget)} for ${groupWords(group, voice)}`,
+        ),
+      ],
+    });
+  }
   const cinemaIds = [...new Set(showtimes.map(({ cinemaId }) => cinemaId))];
   const menus = new Map(
     await Promise.all(
@@ -615,16 +855,32 @@ async function budgetAnswer(context: BookingContext): Promise<AnswerDraft> {
   );
   const extrasAt = (cinemaId: string) =>
     comboLines(question, menus.get(cinemaId) ?? [], people);
-  const costOf = ({ cinemaId, priceFrom }: ShowtimeWithMovie) =>
-    priceFrom * people +
-    (question.wantsCombos ? sumLines(extrasAt(cinemaId)) : 0);
+  const costOf = (showtime: ShowtimeWithMovie) =>
+    (ticketCost(showtime, group, seatType) ?? Infinity) +
+    (question.wantsCombos ? sumLines(extrasAt(showtime.cinemaId)) : 0);
   const { genreIds } = pickCandidates({ ...question, movieIds: [] }, catalog);
   const needs = describeNeeds(question, genreIds, catalog);
+  const tickets = ticketWords(group, seatType, voice);
   const purpose = say(
-    `${people} vé${needs ? ` phim${needs}` : ''}${question.wantsCombos ? ' kèm combo' : ''}`,
-    `${people} ${people === 1 ? 'ticket' : 'tickets'}${needs ? ` to ${needs}` : ''}${question.wantsCombos ? ' with combos' : ''}`,
+    `${tickets}${needs ? ` phim${needs}` : ''}${question.wantsCombos ? ' kèm combo' : ''}`,
+    `${tickets}${needs ? ` to ${needs}` : ''}${question.wantsCombos ? ' with combos' : ''}`,
   );
-  const when = describeScope(question, catalog);
+  const priceNote = (showtime: ShowtimeWithMovie) => {
+    if (group.students > 0) {
+      return hasStudentPrice(showtime)
+        ? ''
+        : say(
+            ' Suất này chưa có giá riêng cho HSSV-U22 nên Mây tính theo giá chung.',
+            ' This showtime has no student price, so I used the regular price.',
+          );
+    }
+    return question.students === null && hasStudentPrice(showtime)
+      ? say(
+          ' Mây tính theo giá người lớn, vé HSSV-U22 có giá riêng.',
+          ' I used adult prices. Student (HSSV-U22) tickets have their own price.',
+        )
+      : '';
+  };
 
   const [cheapest] = [...showtimes].sort((a, b) => costOf(a) - costOf(b));
   if (!cheapest) return nothingFound(context);
@@ -640,14 +896,16 @@ async function budgetAnswer(context: BookingContext): Promise<AnswerDraft> {
           ),
         ),
         strong(voice.price(costOf(cheapest))),
-        text(say(' ở suất dưới đây.', ', shown below.')),
+        text(
+          `${say(' ở suất dưới đây.', ', shown below.')}${priceNote(cheapest)}`,
+        ),
       ],
       movies: movieCards(groupByMovie([cheapest], catalog), catalog),
       suggestions: question.wantsCombos
         ? [
             say(
-              `Có ${voice.price(budget)} cho ${people} người`,
-              `${voice.price(budget)} for ${people} people`,
+              `Có ${voice.price(budget)} cho ${groupWords(group, voice)}`,
+              `${voice.price(budget)} for ${groupWords(group, voice)}`,
             ),
           ]
         : [say('Suất nào rẻ nhất?', 'Which showtime is the cheapest?')],
@@ -676,6 +934,7 @@ async function budgetAnswer(context: BookingContext): Promise<AnswerDraft> {
           ? `${say(', đủ thêm', ', enough to add')} ${voice.join(extras.map(({ label }) => voice.item(label)))} (${voice.price(sumLines(extras))}).`
           : '.',
       ),
+      text(priceNote(example)),
     ],
     {
       keepsLead: true,
@@ -697,12 +956,7 @@ async function budgetAnswer(context: BookingContext): Promise<AnswerDraft> {
         ),
       ],
       movies: movieCards(groups.slice(0, MAX_CARDS), catalog),
-      suggestions: [
-        say(
-          `${people} người xem ${exampleTitle} hết bao nhiêu?`,
-          `How much for ${exampleTitle} for ${people} people?`,
-        ),
-      ],
+      suggestions: [totalQuestion(group, seatType, exampleTitle, voice)],
     },
   );
 }

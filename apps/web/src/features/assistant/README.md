@@ -29,16 +29,18 @@ Mây đậu sát lề phải, cách đáy khoảng 1/3 màn hình. Khi khách d�
 
 `bookingPlan` trong `assistant-intent.ts` nhận ra bốn loại câu; `assistant-booking.ts` tra API công khai và soạn câu trả lời. Phép tính nằm ở hàm thuần, AI không tính tiền và không chọn ghế.
 
-| Loại     | Ví dụ                                   | Dữ liệu                                               |
-| -------- | --------------------------------------- | ----------------------------------------------------- |
-| `seats`  | "Suất 19:30 còn 2 ghế cạnh nhau không?" | `GET /showtimes/:showtimeId/seats`                    |
-| `quote`  | "4 người xem Dune hết bao nhiêu?"       | `prices` của `GET /showtimes`, `GET /bookings/combos` |
-| `budget` | "Có 300 nghìn cho 2 người"              | như trên                                              |
-| `combos` | "Combo cho 2 người"                     | `GET /bookings/combos`                                |
+| Loại     | Ví dụ                                   | Dữ liệu                                                          |
+| -------- | --------------------------------------- | ---------------------------------------------------------------- |
+| `seats`  | "Suất 19:30 còn 2 ghế cạnh nhau không?" | `GET /showtimes/:showtimeId/seats`                               |
+| `quote`  | "4 người xem Dune hết bao nhiêu?"       | `prices` của `GET /showtimes`, sơ đồ ghế, `GET /bookings/combos` |
+| `budget` | "Có 300 nghìn cho 2 người"              | như trên                                                         |
+| `combos` | "Combo cho 2 người"                     | `GET /bookings/combos`                                           |
 
 - `pickSeats` chỉ lấy ghế `available`, có số cột liên tiếp (lối đi làm đứt số cột), ưu tiên gần giữa phòng. Không đủ một dãy thì chia hai nhóm cùng hàng hoặc kề hàng; ghế đôi tính 2 chỗ.
 - Suất đang hỏi không đủ ghế thì xét thêm tối đa 3 suất cùng ngày.
 - API ghế và combo được gọi không kèm token, cookie. Mây không giữ ghế; thẻ ghế luôn nhắc người khác có thể chọn trước.
+- `quote`, `budget` tính theo loại ghế khách hỏi. Bảng giá của suất có thể có giá VIP dù phòng không có ghế VIP, nên Mây xem thêm sơ đồ ghế (mỗi phòng một lần, tối đa 8 phòng). Không có loại ghế đó thì nói rõ, giá loại khác chỉ là phương án thay thế. Không tải được sơ đồ thì dùng bảng giá.
+- Suất có bốn giá (người lớn, HSSV-U22, đơn và đôi): mặc định tính giá người lớn, khách nhắc sinh viên, học sinh thì tính giá HSSV-U22. `minPriceVnd` của suất này là giá HSSV-U22 nên không dùng để tính tiền cho người lớn. Suất ba giá cũ (thường, VIP, đôi) vẫn dùng được.
 - Giá hiện là dự kiến, giá chính thức do trang chọn ghế và đơn đặt vé tính.
 - Câu về combo, và câu về ghế, tính tiền ở trang chọn ghế, không gọi AI.
 

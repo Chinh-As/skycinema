@@ -2,16 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   combosByCount,
   combosForPeople,
+  startingPrice,
   sumLines,
-  ticketLine,
+  ticketCost,
+  ticketLines,
 } from '../../apps/web/src/features/assistant/assistant-budget';
 import {
   countFreePlaces,
   pickSeats,
+  ticketTotal,
   type Seat,
 } from '../../apps/web/src/features/assistant/assistant-seats';
 import {
   bookingPlan,
+  groupOf,
   parseConversation,
   parseQuestion,
 } from '../../apps/web/src/features/assistant/assistant-intent';
@@ -109,7 +113,9 @@ describe('seats next to each other', () => {
   it('keeps the asked seat type and adds the real prices', () => {
     const found = pickSeats(ROWS, room(), { count: 3, type: 'standard' });
     expect(found?.seats.every((seat) => seat.type === 'standard')).toBe(true);
-    expect(found?.totalVnd).toBe(210_000);
+    expect(ticketTotal(found?.seats ?? [], { people: 3, students: 0 })).toBe(
+      210_000,
+    );
   });
 
   it('counts a couple seat as two places', () => {
@@ -132,14 +138,61 @@ describe('cost of a group', () => {
     priceVnd: 90_000,
   };
   const prices = { standard: 70_000, vip: 90_000, couple: 170_000 };
+  const fourPrices = {
+    adult: 75_000,
+    adultCouple: 140_000,
+    student: 55_000,
+    studentCouple: 110_000,
+  };
+  const adults = (people: number) => ({ people, students: 0 });
 
   it('sells couple seats by the pair', () => {
-    expect(ticketLine(prices, 4)?.amountVnd).toBe(280_000);
-    expect(ticketLine(prices, 3, 'couple')).toEqual({
-      label: '2 ghế đôi',
-      amountVnd: 340_000,
-    });
-    expect(ticketLine({}, 2, 'vip')).toBeNull();
+    expect(ticketLines(prices, adults(4))).toEqual([
+      { label: '4 vé ghế thường', amountVnd: 280_000 },
+    ]);
+    for (const people of [3, 4]) {
+      expect(ticketLines(prices, adults(people), 'couple')).toEqual([
+        { label: '2 ghế đôi', amountVnd: 340_000 },
+      ]);
+    }
+    expect(ticketLines({}, adults(2), 'vip')).toBeNull();
+  });
+
+  it('never replaces a missing seat type with a cheaper one', () => {
+    const showtime = { prices: { standard: 75_000 }, priceFrom: 75_000 };
+    expect(ticketCost(showtime, adults(2), 'vip')).toBeNull();
+    expect(ticketCost(showtime, adults(2), 'couple')).toBeNull();
+    expect(ticketCost(showtime, adults(2), null)).toBe(150_000);
+  });
+
+  it('charges adults the adult price when a showtime has four prices', () => {
+    const showtime = { prices: fourPrices, priceFrom: 55_000 };
+    expect(ticketCost(showtime, adults(4), null)).toBe(300_000);
+    expect(ticketCost(showtime, adults(4), 'vip')).toBe(300_000);
+    expect(ticketCost(showtime, { people: 4, students: 4 }, null)).toBe(
+      220_000,
+    );
+    expect(startingPrice(showtime, false)).toBe(75_000);
+    expect(startingPrice(showtime, true)).toBe(55_000);
+    expect(ticketLines(fourPrices, { people: 3, students: 1 })).toEqual([
+      { label: '2 vé người lớn', amountVnd: 150_000 },
+      { label: '1 vé HSSV-U22', amountVnd: 55_000 },
+    ]);
+  });
+
+  it('gives the student price to a couple seat only when both are students', () => {
+    const pairs = (people: number, students: number) =>
+      ticketLines(fourPrices, { people, students }, 'couple');
+    expect(pairs(3, 3)).toEqual([
+      { label: '2 ghế đôi HSSV-U22', amountVnd: 220_000 },
+    ]);
+    expect(pairs(2, 1)).toEqual([
+      { label: '1 ghế đôi người lớn', amountVnd: 140_000 },
+    ]);
+    expect(pairs(4, 2)).toEqual([
+      { label: '1 ghế đôi người lớn', amountVnd: 140_000 },
+      { label: '1 ghế đôi HSSV-U22', amountVnd: 110_000 },
+    ]);
   });
 
   it('finds the cheapest combos that serve everyone', () => {
@@ -211,6 +264,44 @@ describe('questions about seats and money', () => {
     expect(read('Suất 7h30 tối').atTime).toBe('19:30');
     expect(read('Suất 19:30').atTime).toBe('19:30');
     expect(read('Suất sau 19h').atTime).toBeNull();
+  });
+
+  it.each([
+    ['4 người hết bao nhiêu', 4, 0],
+    ['2 người lớn hết bao nhiêu', 2, 0],
+    ['2 sinh viên hết bao nhiêu', 2, 2],
+    ['2 bạn sinh viên hết bao nhiêu', 2, 2],
+    ['3 vé HSSV-U22 hết bao nhiêu', 3, 3],
+    ['2 người lớn và 1 sinh viên hết bao nhiêu', 3, 1],
+    ['4 người trong đó 2 học sinh hết bao nhiêu', 4, 2],
+    ['How much for 2 adults and 1 student?', 3, 1],
+  ])('counts adults and students in "%s"', (question, people, students) => {
+    const parsed = parseQuestion(question, context);
+    expect(groupOf(parsed, 1)).toEqual({ people, students });
+    expect(bookingPlan(parsed)).toBe('quote');
+  });
+
+  it('keeps or replaces the student count in the next question', () => {
+    const ask = (...questions: string[]) =>
+      groupOf(
+        parseConversation(
+          questions.at(-1) ?? '',
+          questions.slice(0, -1),
+          context,
+        ),
+        1,
+      );
+    const first = '4 người xem Dune hết bao nhiêu?';
+    expect(ask(first, 'Sinh viên thì sao?')).toEqual({
+      people: 4,
+      students: 4,
+    });
+    expect(
+      ask('2 sinh viên xem Dune hết bao nhiêu?', 'Thêm combo thì sao?'),
+    ).toEqual({ people: 2, students: 2 });
+    expect(
+      ask('2 sinh viên xem Dune hết bao nhiêu?', '3 người lớn hết bao nhiêu?'),
+    ).toEqual({ people: 3, students: 0 });
   });
 
   it('keeps the movie and the time through the next questions', () => {

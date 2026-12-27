@@ -41,6 +41,7 @@ export type QuestionNeeds = {
 
 export type BookingNeeds = {
   people: number | null;
+  students: number | 'all' | null;
   seatType: SeatType | null;
   wantsSeats: boolean;
   wantsCombos: boolean;
@@ -146,6 +147,12 @@ const PEOPLE = new RegExp(
 const PLACES = new RegExp(
   `${COUNT} (?:ghe|ve|cho|(?:(?:vip|standard|regular|adjacent|good) )?(?:seats?|tickets?))\\b`,
 );
+const ADULTS = new RegExp(`${COUNT} (?:ve )?(?:nguoi lon|adults?)\\b`);
+const STUDENTS = new RegExp(
+  `${COUNT} (?:ve )?(?:hssv|hoc sinh|sinh vien|u22|students?)\\b`,
+);
+const STUDENT = /\b(hssv|hoc sinh|sinh vien|u22|students?)\b/;
+const ADULT = /\b(nguoi lon|adults?)\b/;
 const SEAT_PAIRS = new RegExp(`${COUNT} (?:ghe (?:cap )?doi|couple seats?)\\b`);
 const COMBOS = new RegExp(`${COUNT} (?:combos?|phan bap|bap|popcorns?)\\b`);
 const TWO_PEOPLE =
@@ -478,12 +485,32 @@ function toCount(match: RegExpMatchArray | null) {
 
 function findPeople(plain: string) {
   const pairs = toCount(plain.match(SEAT_PAIRS));
+  const adults = toCount(plain.match(ADULTS));
+  const students = toCount(plain.match(STUDENTS));
+  if (adults !== null && students !== null) return adults + students;
   return (
     toCount(plain.match(PEOPLE)) ??
+    students ??
     (pairs === null ? toCount(plain.match(PLACES)) : pairs * 2) ??
     (ALONE.test(plain) ? 1 : null) ??
     (TWO_PEOPLE.test(plain) ? 2 : null)
   );
+}
+
+function findStudents(plain: string): BookingNeeds['students'] {
+  if (STUDENT.test(plain)) return toCount(plain.match(STUDENTS)) ?? 'all';
+  return ADULT.test(plain) ? 0 : null;
+}
+
+export function groupOf(
+  { people, students }: Pick<BookingNeeds, 'people' | 'students'>,
+  defaultPeople: number,
+) {
+  const count = people ?? defaultPeople;
+  return {
+    people: count,
+    students: students === 'all' ? count : Math.min(students ?? 0, count),
+  };
 }
 
 function findSeatType(plain: string): SeatType | null {
@@ -525,6 +552,7 @@ function findBookingNeeds(
 ): BookingNeeds {
   return {
     people: findPeople(plain),
+    students: findStudents(plain),
     seatType: findSeatType(plain),
     wantsSeats: WANTS_SEATS.test(plain),
     wantsCombos: WANTS_COMBOS.test(plain),
@@ -699,6 +727,7 @@ export function completeIntent(
         ].slice(0, MAX_COMPARED)
       : [],
     people: parsed.people,
+    students: parsed.students,
     seatType: parsed.seatType,
     wantsSeats: parsed.wantsSeats,
     wantsCombos: parsed.wantsCombos,
@@ -829,6 +858,11 @@ function followUp(
     maxMinutes: current.maxMinutes ?? previous.maxMinutes,
     cheapest: current.cheapest || previous.cheapest,
     people: current.people ?? previous.people,
+    students:
+      current.students ??
+      (current.people === null || previous.students === 'all'
+        ? previous.students
+        : null),
     seatType: current.seatType ?? previous.seatType,
     wantsSeats:
       current.wantsSeats || (previous.wantsSeats && !bookingPlan(current)),

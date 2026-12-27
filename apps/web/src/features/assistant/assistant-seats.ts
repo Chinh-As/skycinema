@@ -1,10 +1,18 @@
 import type { SeatItem, SeatType } from '../bookings/seat-map-logic';
+import type { TicketGroup } from './assistant-budget';
 
 export type Seat = Pick<
   SeatItem,
-  'code' | 'row' | 'col' | 'type' | 'status' | 'priceVnd' | 'seatCount'
+  | 'code'
+  | 'row'
+  | 'col'
+  | 'type'
+  | 'status'
+  | 'priceVnd'
+  | 'studentPriceVnd'
+  | 'seatCount'
 >;
-export type SeatPick = { groups: Seat[][]; seats: Seat[]; totalVnd: number };
+export type SeatPick = { groups: Seat[][]; seats: Seat[] };
 export type SeatWish = { count: number; type: SeatType | null };
 
 type Run = { seats: Seat[]; rowIndex: number; from: number; cost: number };
@@ -100,12 +108,7 @@ function findSplit(
 
 function toPick(runs: Run[]): SeatPick {
   const groups = runs.map((run) => run.seats);
-  const seats = groups.flat();
-  return {
-    groups,
-    seats,
-    totalVnd: seats.reduce((sum, seat) => sum + seat.priceVnd, 0),
-  };
+  return { groups, seats: groups.flat() };
 }
 
 export function pickSeats(
@@ -129,6 +132,20 @@ export function pickSeats(
   if (split) return toPick(split);
   const couples = type === null && count % 2 === 0 ? pairs() : null;
   return couples && toPick([couples]);
+}
+
+export function ticketTotal(
+  seats: readonly Seat[],
+  { people, students }: TicketGroup,
+) {
+  let left = students === people ? Infinity : students;
+  return seats.reduce((sum, seat) => {
+    if (seat.studentPriceVnd === undefined || left < seat.seatCount) {
+      return sum + seat.priceVnd;
+    }
+    left -= seat.seatCount;
+    return sum + seat.studentPriceVnd;
+  }, 0);
 }
 
 export function countFreePlaces(seats: readonly Seat[]) {

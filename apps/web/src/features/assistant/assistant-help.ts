@@ -55,9 +55,9 @@ const TOPICS: HelpTopic[] = [
     id: 'payment-failed',
     pattern:
       /\b(thanh toan|giao dich|tra tien|chuyen khoan)( \w+){0,2} (loi|that bai|khong duoc|chua duoc|khong thanh cong|chua thanh cong)\b|\b(loi|khong) thanh toan( duoc)?\b|\btru tien\b|\bpayment( \w+){0,2} (failed|error|declined|not working)\b|\b(can t|cannot|unable to) pay\b/,
-    text: 'Nếu ghế còn trong thời gian giữ, bạn mở lại đơn rồi bấm "Tiếp tục thanh toán". Quá thời gian giữ thì ghế được trả lại, bạn chọn suất và đặt lại từ đầu nhé. Nếu tiền tới sau khi đơn đã hết hạn, đơn không được khôi phục và khoản đó được chuyển sang hoàn tiền.',
+    text: 'Nếu ghế còn trong thời gian giữ, bạn mở lại đơn rồi bấm "Tiếp tục thanh toán". Quá thời gian giữ thì ghế được trả lại, bạn chọn suất và đặt lại từ đầu nhé. Nếu thanh toán được ghi nhận sau khi đơn đã hết hạn, đơn không được khôi phục và khoản đó được hoàn tiền giả lập. SkyCinema đang mô phỏng thanh toán, không trừ tiền thật.',
     english:
-      'If your seats are still on hold, reopen the order and press "Tiếp tục thanh toán" (continue payment). After the hold ends the seats are released, so please choose a showtime and book again. If money arrives after the order has expired, the order is not restored and that amount goes to refund.',
+      'If your seats are still on hold, reopen the order and press "Tiếp tục thanh toán" (continue payment). After the hold ends the seats are released, so please choose a showtime and book again. If a payment is recorded after the order has expired, the order is not restored and you get a simulated refund. Payments on SkyCinema are simulated, so no real money is charged.',
     links: [MY_BOOKINGS, LOOKUP],
     suggestions: ['Giữ ghế được bao lâu?'],
   },
@@ -82,28 +82,28 @@ const TOPICS: HelpTopic[] = [
   {
     id: 'seat-types',
     pattern:
-      /\b(loai ghe|ky hieu ghe|mau ghe|chu thich ghe)\b|\bghe (vip|doi|thuong)( \w+)? (la gi|khac|the nao|nhu the nao)\b|\b(seat types?|types? of seats?|kinds? of seats?)\b|\bwhat( is| are)?( a)? (vip|couple) seats?\b/,
-    text: 'Phòng chiếu có thể có ghế thường, ghế VIP và ghế đôi. Ghế đôi bán theo cặp nên tính là 2 chỗ. Chú thích dưới sơ đồ ghế cho biết màu và giá của từng loại trong suất bạn chọn.',
+      /\b(loai ghe|(co|nhung)( \w+)? loai ve|ky hieu ghe|mau ghe|chu thich ghe)\b|\bghe (vip|doi|thuong)( \w+)? (la gi|khac|the nao|nhu the nao)\b|\b(seat types?|types? of seats?|kinds? of seats?)\b|\bwhat( is| are)?( a)? (vip|couple) seats?\b/,
+    text: 'Phòng chiếu có thể có ghế thường, ghế VIP và ghế đôi. Ghế đôi bán theo cặp nên tính là 2 chỗ. Có suất tính giá riêng cho người lớn và HSSV-U22, bạn chọn loại vé ở trang chọn ghế. Chú thích dưới sơ đồ cho biết màu và giá của từng loại ghế.',
     english:
-      'A room may have standard, VIP and couple seats. Couple seats are sold in pairs, so they count as 2 seats. The legend under the seat map shows the colour and price of each type.',
+      'A room may have standard, VIP and couple seats. Couple seats are sold in pairs, so they count as 2 seats. Some showtimes have separate adult and student (HSSV-U22) prices, which you choose on the seat page. The legend under the seat map shows the colour and price of each type.',
     suggestions: ['Đặt tối đa mấy ghế?', 'Giữ ghế được bao lâu?'],
   },
   {
     id: 'cancel',
     pattern:
       /\b(huy|doi|hoan|tra)( \w+)? (ve|suat|don|tien|cho)\b.*\b(duoc khong|duoc ko|the nao|lam sao|ra sao|khi nao|bao lau|o dau|mat phi)\b|\bchinh sach (huy|doi|hoan)\b|\b(can i|how do i|how to|how can i|could i)( \w+){0,2} (cancel|refund|change|exchange)\b|\b(cancellation|refund) policy\b/,
-    text: 'Vé đã thanh toán hủy được trước giờ chiếu ít nhất 60 phút, nếu vé chưa soát, và bạn được hoàn toàn bộ tiền. Bạn mở chi tiết vé rồi bấm "Hủy đặt chỗ". SkyCinema chưa có chức năng đổi vé, nên muốn đổi suất thì bạn hủy vé cũ và đặt lại.',
+    text: 'Vé đã thanh toán hủy được trước giờ chiếu ít nhất 60 phút, nếu vé chưa soát, và được hoàn tiền giả lập toàn bộ. SkyCinema đang mô phỏng thanh toán nên không có tiền thật được trừ hay hoàn. Bạn mở chi tiết vé rồi bấm "Hủy đặt chỗ". SkyCinema chưa có chức năng đổi vé, nên muốn đổi suất thì bạn hủy vé cũ và đặt lại.',
     english:
-      'You can cancel a paid ticket up to 60 minutes before the showtime if it has not been scanned, and you get a full refund. Open the ticket page and press "Hủy đặt chỗ" (cancel booking). Tickets can\'t be exchanged, so to change showtime please cancel and book again.',
+      'You can cancel a paid ticket up to 60 minutes before the showtime if it has not been scanned, and you get a full simulated refund. Payments on SkyCinema are simulated, so no real money is charged or returned. Open the ticket page and press "Hủy đặt chỗ" (cancel booking). Tickets can\'t be exchanged, so to change showtime please cancel and book again.',
     links: [LOOKUP, MY_BOOKINGS],
   },
   {
     id: 'sign-in',
     pattern:
       /\b(can|phai|bat buoc|khong)( \w+)? (dang nhap|dang ky|tai khoan)\b|\b(need|have|required?)( \w+){0,3} (sign in|log in|login|account|register)\b/,
-    text: 'Bạn không cần đăng nhập để đặt vé, chỉ cần nhập họ tên và email nhận vé. Đăng nhập trước khi đặt thì vé được lưu ở Vé của tôi, xem lại dễ hơn.',
+    text: 'Bạn không cần đăng nhập để đặt vé, chỉ cần nhập họ tên, số điện thoại và email nhận vé. Đăng nhập trước khi đặt thì vé được lưu ở Vé của tôi, xem lại dễ hơn.',
     english:
-      "You don't need an account. Just enter your name and an email for the tickets. If you sign in before booking, your tickets are also saved in My tickets.",
+      "You don't need an account. Just enter your name, phone number and an email for the tickets. If you sign in before booking, your tickets are also saved in My tickets.",
     links: [{ label: 'Đăng nhập', to: '/login' }],
     suggestions: ['Vé gửi về đâu?'],
   },

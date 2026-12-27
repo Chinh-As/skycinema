@@ -41,6 +41,12 @@ const ENGLISH_GENRES: Record<string, string> = {
 };
 
 const ENGLISH_ITEMS: [string, string][] = [
+  ['ghế đôi người lớn', 'adult couple seat'],
+  ['ghế đôi HSSV-U22', 'student (HSSV-U22) couple seat'],
+  ['vé VIP người lớn', 'adult VIP seat'],
+  ['vé VIP HSSV-U22', 'student (HSSV-U22) VIP seat'],
+  ['vé người lớn', 'adult seat'],
+  ['vé HSSV-U22', 'student (HSSV-U22) seat'],
   ['vé ghế thường', 'standard seat'],
   ['vé ghế VIP', 'VIP seat'],
   ['ghế thường', 'standard'],

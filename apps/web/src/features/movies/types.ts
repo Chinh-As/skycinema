@@ -1,3 +1,4 @@
+import type { ScheduleItem } from '@skycinema/contracts';
 import type { AgeRating } from '../../components/ui/age-rating-badge';
 
 export type MovieStatus = 'draft' | 'active' | 'inactive';
@@ -54,7 +55,7 @@ export type Showtime = {
   format: ShowtimeFormat;
   startsAt: string;
   priceFrom: number;
-  prices?: { standard?: number; vip?: number; couple?: number };
+  prices?: ScheduleItem['prices'];
   soldOut: boolean;
   onlineBookingClosed?: boolean;
 };
