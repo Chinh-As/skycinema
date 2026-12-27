@@ -197,7 +197,7 @@ function MovieForm({ formId, movie, genres, onSaved }: MovieFormProps) {
         onSuccess: () => {
           toast({
             variant: 'success',
-            title: 'Đã cập nhật dữ liệu mẫu trong phiên xem trước',
+            title: movie ? 'Đã lưu thay đổi' : 'Đã thêm phim',
             description: input.title,
           });
           onSaved();

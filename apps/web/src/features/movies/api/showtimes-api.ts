@@ -7,7 +7,12 @@ import { apiGet } from '@/lib/api';
 import { toDateKey } from '@/lib/format';
 import { allOptions } from '../../cinemas/api/scheduling-api';
 import type { TimeSlot } from '../movie-filters';
-import type { Cinema, ShowtimeFormat, ShowtimeWithMovie } from '../types';
+import type {
+  Cinema,
+  NextShowtime,
+  ShowtimeFormat,
+  ShowtimeWithMovie,
+} from '../types';
 
 export type ShowtimeListParams = {
   cinemaId?: string | null;
@@ -16,12 +21,6 @@ export type ShowtimeListParams = {
   format?: ShowtimeFormat | null;
   timeSlot?: TimeSlot | null;
   fromDate?: string;
-};
-
-export type NextShowtime = {
-  id: string;
-  startsAt: string;
-  cinemaName: string;
 };
 
 const NEXT_SHOWTIME_PAGE_SIZE = 20;

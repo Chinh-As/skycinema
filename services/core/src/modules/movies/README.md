@@ -14,13 +14,13 @@ Schema zod dùng chung FE/BE: [packages/contracts/src/movies.ts](../../../../../
 
 ## API công khai (khách, không cần đăng nhập)
 
-| Phương thức | Đường dẫn                       | Mô tả                                                            |
-| ----------- | ------------------------------- | ---------------------------------------------------------------- |
-| GET         | `/api/v1/movies`                | Danh sách phim `active`, tìm không dấu, lọc, sắp xếp, phân trang |
-| GET         | `/api/v1/movies/featured`       | Phim nổi bật (có `featuredRank`) cho trang chủ                   |
-| GET         | `/api/v1/movies/suggestions?q=` | Gợi ý autocomplete, tối đa 6 phim                                |
-| GET         | `/api/v1/movies/:movieId`       | Chi tiết phim `active` (nháp/ngừng → 404)                        |
-| GET         | `/api/v1/genres`                | Danh sách thể loại                                               |
+| Phương thức | Đường dẫn                       | Mô tả                                                                                               |
+| ----------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| GET         | `/api/v1/movies`                | Danh sách phim `active`, tìm không dấu, lọc, sắp xếp, phân trang                                    |
+| GET         | `/api/v1/movies/featured`       | Phim nổi bật cho trang chủ theo `featuredRank`; chưa chọn phim nào thì trả tối đa 7 phim đang chiếu |
+| GET         | `/api/v1/movies/suggestions?q=` | Gợi ý autocomplete, tối đa 6 phim                                                                   |
+| GET         | `/api/v1/movies/:movieId`       | Chi tiết phim `active` (nháp/ngừng → 404)                                                           |
+| GET         | `/api/v1/genres`                | Danh sách thể loại                                                                                  |
 
 Tham số của `GET /api/v1/movies` (tham số lạ → 400):
 
@@ -32,6 +32,14 @@ Tham số của `GET /api/v1/movies` (tham số lạ → 400):
 | `cinemaId`, `date` (`YYYY-MM-DD`), `format` (`2D`/`3D`/`IMAX`), `timeSlot` (`morning`/`afternoon`/`evening`/`late`) | Chỉ giữ phim có một suất còn đặt được online khớp mọi điều kiện: đang mở bán, đủ giá, phòng có ghế khả dụng, rạp và phòng hoạt động, còn hơn 15 phút mới chiếu |                                                    |
 | `sort`                                                                                                              | `featured` \| `releaseDate` \| `-releaseDate` \| `title`                                                                                                       | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
 | `page`, `pageSize`                                                                                                  | Số nguyên ≥ 1; `pageSize` ≤ 100                                                                                                                                | 1, 12                                              |
+
+Danh sách, phim nổi bật và chi tiết kèm `nextShowtime` (`id`, `startsAtIso`, `cinemaName`): suất gần nhất còn đặt được
+online, tính trong phạm vi bộ lọc đang chọn; không có suất thì `null`. Khi không truyền `sort`, phim đang chiếu có suất
+đứng trước phim chưa có suất.
+
+Danh sách, phim nổi bật và thể loại trả `Cache-Control: public, max-age=0, s-maxage=10, must-revalidate` kèm `ETag`: trình
+duyệt luôn hỏi lại và nhận 304 nếu dữ liệu chưa đổi, CDN giữ bản chung tối đa 10 giây. Admin sửa phim thì khách thấy bản
+mới ở lần tải sau, chậm nhất khoảng 10 giây khi đi qua CDN.
 
 `GET /api/v1/showtimes` vẫn trả suất sẽ chiếu trong 15 phút tới với `onlineBookingClosed: true`; trang lịch chiếu hiện
 "Ngừng bán online" và không cho chọn ghế. Bộ lọc phim bỏ qua các suất này.

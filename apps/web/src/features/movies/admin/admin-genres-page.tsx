@@ -66,7 +66,7 @@ function InlineEditRow({
           toast({
             variant: 'success',
             title: `Đã đổi tên thành ${result.name}`,
-            description: 'Dữ liệu mẫu trong phiên xem trước',
+            description: 'Các phim thuộc thể loại này cũng hiện tên mới.',
           });
           onDone();
         },
@@ -156,7 +156,7 @@ function CreateGenreDialog({
         toast({
           variant: 'success',
           title: `Đã thêm thể loại ${result.name}`,
-          description: 'Dữ liệu mẫu trong phiên xem trước',
+          description: 'Bạn có thể chọn thể loại này khi thêm hoặc sửa phim.',
         });
         close();
       },
@@ -227,7 +227,6 @@ export default function AdminGenresPage() {
         toast({
           variant: 'success',
           title: `Đã xóa thể loại ${genre.name}`,
-          description: 'Dữ liệu mẫu trong phiên xem trước',
         });
       },
       onError: (error) => {

@@ -29,7 +29,16 @@ export type Movie = {
 
 export type ReleaseState = 'now-showing' | 'coming-soon';
 
-export type MovieListItem = Movie & { releaseState: ReleaseState };
+export type NextShowtime = {
+  id: string;
+  startsAt: string;
+  cinemaName: string;
+};
+
+export type MovieListItem = Movie & {
+  releaseState: ReleaseState;
+  nextShowtime?: NextShowtime | null;
+};
 
 export type MovieDetail = MovieListItem & { genres: Genre[] };
 

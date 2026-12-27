@@ -219,7 +219,10 @@ export default function AdminMoviesPage() {
               status === 'inactive'
                 ? `Đã ngừng hoạt động ${movie.title}`
                 : `Đã kích hoạt lại ${movie.title}`,
-            description: 'Dữ liệu mẫu trong phiên xem trước',
+            description:
+              status === 'inactive'
+                ? 'Phim đã ẩn khỏi trang khách.'
+                : 'Phim đã hiện lại trên trang khách.',
           });
         },
         onError: (error) =>
@@ -239,7 +242,6 @@ export default function AdminMoviesPage() {
         toast({
           variant: 'success',
           title: `Đã xóa ${movie.title}`,
-          description: 'Dữ liệu mẫu trong phiên xem trước',
         });
       },
       onError: (error) => {

@@ -19,8 +19,8 @@ import { formatDate, formatDuration } from '../../../lib/format';
 import { MovieShowtimes } from '../components/movie-showtimes';
 import { Poster } from '../components/poster';
 import { TrailerDialog } from '../components/trailer-dialog';
-import { useShowtimes } from '../hooks/use-showtimes';
 import type { movieDetailLoader } from '../loaders';
+import { canBook } from '../next-showtime';
 import {
   applyShowtimeChanges,
   parseShowtimeFilters,
@@ -193,8 +193,6 @@ export default function MovieDetailPage() {
     () => parseShowtimeFilters(searchParams),
     [searchParams],
   );
-  const comingSoon = movie.releaseState === 'coming-soon';
-  const presale = useShowtimes({ movieId: movie.id }, { enabled: comingSoon });
 
   function updateFilters(changes: Partial<ShowtimeFilters>) {
     setSearchParams((current) => applyShowtimeChanges(current, changes), {
@@ -231,7 +229,7 @@ export default function MovieDetailPage() {
         <div className="mt-4">
           <MovieInfo
             movie={movie}
-            bookable={!comingSoon || Boolean(presale.data?.length)}
+            bookable={canBook(movie)}
             onBook={() => scrollToShowtimes(true)}
             onTrailer={() => setTrailerOpen(true)}
           />

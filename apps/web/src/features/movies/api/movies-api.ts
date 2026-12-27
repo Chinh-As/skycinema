@@ -29,7 +29,16 @@ export type MovieListParams = {
 const uuid = z.uuid();
 
 export function toMovieDetail(movie: MovieDto): MovieDetail {
-  return { ...movie, genreIds: movie.genres.map((genre) => genre.id) };
+  const { nextShowtime: next } = movie;
+  return {
+    ...movie,
+    genreIds: movie.genres.map((genre) => genre.id),
+    nextShowtime: next && {
+      id: next.id,
+      startsAt: next.startsAtIso,
+      cinemaName: next.cinemaName,
+    },
+  };
 }
 
 function toSearch(values: Record<string, string | number | null | undefined>) {

@@ -135,6 +135,11 @@ export const genreSchema = z.object({
   name: z.string(),
   slug: z.string(),
 });
+export const nextShowtimeSchema = z.object({
+  id,
+  startsAtIso: z.iso.datetime(),
+  cinemaName: z.string(),
+});
 export const movieSchema = z.object({
   id,
   title: z.string(),
@@ -152,6 +157,7 @@ export const movieSchema = z.object({
   cast: z.string().nullable(),
   featuredRank: z.number().int().nullable(),
   genres: z.array(genreSchema),
+  nextShowtime: nextShowtimeSchema.nullable().optional(),
 });
 export const adminMovieSchema = movieSchema.extend({
   showtimeCount: z.number().int().nonnegative(),
@@ -192,6 +198,7 @@ export type MovieListQuery = z.infer<typeof movieListQuerySchema>;
 export type AdminMovieListQuery = z.infer<typeof adminMovieListQuerySchema>;
 export type MovieDto = z.infer<typeof movieSchema>;
 export type AdminMovieDto = z.infer<typeof adminMovieSchema>;
+export type NextShowtimeDto = z.infer<typeof nextShowtimeSchema>;
 export type GenreDto = z.infer<typeof genreSchema>;
 export type AdminGenreDto = z.infer<typeof adminGenreSchema>;
 export type MovieSort = (typeof MOVIE_SORTS)[number];
