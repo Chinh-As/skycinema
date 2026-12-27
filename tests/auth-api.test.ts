@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createApp } from '../services/core/src/app';
 import {
   createAuthEmailDispatcher,
+  createGoogleOAuthProvider,
   createPkcePair,
   DuplicateEmailError,
   EmailDeliveryError,
@@ -2052,6 +2053,135 @@ describe('Core Auth API, Refresh Rotation, Profile, Admin Users & RBAC', () => {
       expect(
         verifyOAuthStateCookie(expired.cookie.split('=')[1], expired.state),
       ).toBeNull();
+    });
+
+    it('keeps OAuth state cookie, callback redirect_uri, and refresh session on the same frontend origin across login, link, and reload', async () => {
+      const normalizedProvider = createGoogleOAuthProvider({
+        clientId: 'client-cloud',
+        clientSecret: 'secret-cloud',
+        appBaseUrl: 'http://localhost:5173',
+        redirectUri:
+          'https://skycinema.onrender.com/api/v1/auth/google/callback',
+        onRedirectUriNormalized: () => {},
+      });
+      const proxyProvider: GoogleOAuthProvider = {
+        isConfigured: () => normalizedProvider.isConfigured(),
+        buildAuthorizationUrl: (params) =>
+          normalizedProvider.buildAuthorizationUrl(params),
+        exchangeCodeForIdentity: async ({ code }) => ({
+          sub:
+            code === 'link-code' ? 'google-sub-linked-1' : 'google-sub-new-1',
+          email:
+            code === 'link-code'
+              ? 'linked.google@gmail.com'
+              : 'brandnew.google@gmail.com',
+          emailVerified: true,
+          name: code === 'link-code' ? 'Linked Google' : 'Brand New Google',
+        }),
+      };
+
+      const oauthApp = createApp({
+        authRepository: repo,
+        authEmailDispatcher: emailDispatcher,
+        googleOAuthProvider: proxyProvider,
+      });
+
+      // 1) Google Login starts on frontend origin -> redirect_uri matches APP_BASE_URL origin
+      const loginStartRes = await request(oauthApp).get(
+        '/api/v1/auth/google?returnTo=/profile',
+      );
+      expect(loginStartRes.status).toBe(302);
+      const loginGoogleUrl = new URL(loginStartRes.headers.location);
+      expect(loginGoogleUrl.searchParams.get('redirect_uri')).toBe(
+        'http://localhost:5173/api/v1/auth/google/callback',
+      );
+      const loginState = loginGoogleUrl.searchParams.get('state')!;
+      const loginStateCookie = ([] as string[])
+        .concat(loginStartRes.headers['set-cookie'] ?? [])
+        .find((c) => c.startsWith(`${OAUTH_STATE_COOKIE_NAME}=`))!
+        .split(';')[0];
+
+      // 2) Same-origin callback validates state cookie, clears state, and issues SameSite=Strict refresh cookie
+      const loginCbRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${encodeURIComponent(loginState)}&code=login-code`,
+        )
+        .set('Cookie', loginStateCookie);
+      expect(loginCbRes.status).toBe(302);
+      expect(loginCbRes.headers.location).toBe('http://localhost:5173/profile');
+      const cbCookies = ([] as string[]).concat(
+        loginCbRes.headers['set-cookie'] ?? [],
+      );
+      expect(
+        cbCookies.some((c) => c.startsWith(`${OAUTH_STATE_COOKIE_NAME}=;`)),
+      ).toBe(true);
+      const refreshHeader = cbCookies.find((c) =>
+        c.startsWith('sky_refresh_token='),
+      );
+      expect(refreshHeader).toContain('SameSite=Strict');
+      expect(refreshHeader).toContain('HttpOnly');
+      expect(refreshHeader).toContain('Path=/api/v1/auth');
+      const firstRefreshCookie = refreshHeader!.split(';')[0];
+
+      // 3) Returning to frontend & reloading preserves session via /auth/refresh with same-origin Origin
+      const refresh1 = await request(oauthApp)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', firstRefreshCookie);
+      expect(refresh1.status).toBe(200);
+      expect(refresh1.body.data.user.email).toBe('brandnew.google@gmail.com');
+      const rotatedCookie = cookiePair(refresh1.headers['set-cookie']);
+
+      const refresh2 = await request(oauthApp)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', rotatedCookie);
+      expect(refresh2.status).toBe(200);
+      expect(refresh2.body.data.user.email).toBe('brandnew.google@gmail.com');
+
+      // 4) Logged-in password user links Google from /profile with same-origin state & callback and keeps session
+      const { accessToken: customerToken, cookie: customerRefreshCookie } =
+        await loginAs('customer@skycinema.demo');
+      const linkUrlRes = await request(oauthApp)
+        .post('/api/v1/auth/google/link-url')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(linkUrlRes.status).toBe(200);
+      const linkGoogleUrl = new URL(linkUrlRes.body.data.url);
+      expect(linkGoogleUrl.searchParams.get('redirect_uri')).toBe(
+        'http://localhost:5173/api/v1/auth/google/callback',
+      );
+      const linkState = linkGoogleUrl.searchParams.get('state')!;
+      const linkStateCookie = ([] as string[])
+        .concat(linkUrlRes.headers['set-cookie'] ?? [])
+        .find((c) => c.startsWith(`${OAUTH_STATE_COOKIE_NAME}=`))!
+        .split(';')[0];
+
+      const linkCbRes = await request(oauthApp)
+        .get(
+          `/api/v1/auth/google/callback?state=${encodeURIComponent(linkState)}&code=link-code`,
+        )
+        .set('Cookie', [linkStateCookie, customerRefreshCookie]);
+      expect(linkCbRes.status).toBe(302);
+      expect(linkCbRes.headers.location).toBe(
+        'http://localhost:5173/profile?oauth=linked',
+      );
+
+      // Session survives redirect back to /profile?oauth=linked and lists linked Google account
+      const afterLinkRefresh = await request(oauthApp)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'http://localhost:5173')
+        .set('Cookie', customerRefreshCookie);
+      expect(afterLinkRefresh.status).toBe(200);
+      const refreshedToken = afterLinkRefresh.body.data.accessToken as string;
+
+      const oauthAccountsRes = await request(oauthApp)
+        .get('/api/v1/users/me/oauth-accounts')
+        .set('Authorization', `Bearer ${refreshedToken}`);
+      expect(oauthAccountsRes.status).toBe(200);
+      expect(oauthAccountsRes.body.data.accounts).toHaveLength(1);
+      expect(oauthAccountsRes.body.data.accounts[0].providerEmail).toBe(
+        'linked.google@gmail.com',
+      );
     });
 
     it('documents all Google OAuth endpoints in OpenAPI', async () => {

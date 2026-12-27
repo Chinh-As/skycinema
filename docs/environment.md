@@ -45,7 +45,7 @@ Với npm, database và Mailpit có thể chạy bằng Compose; không cần đ
 | CORS_ORIGIN                   | backend                  | danh sách origin phân cách dấu phẩy, không chứa đường dẫn                             |
 | TRUST_PROXY_HOPS              | backend                  | npm trực tiếp 0; Compose theo cấu hình hiện tại 1; cloud theo reverse proxy thực tế   |
 
-Hai URL Notification là hai hợp đồng đang dùng trong code, không đổi tên hoặc gộp chúng chỉ trong file env. GOOGLE_REDIRECT_URI phải khớp đường dẫn callback đã đăng ký với Google cho đúng môi trường. Không dùng key Gemini/TMDB/Google trong VITE_*.
+Hai URL Notification là hai hợp đồng đang dùng trong code, không đổi tên hoặc gộp chúng chỉ trong file env. `GOOGLE_REDIRECT_URI` phải nằm cùng origin với `APP_BASE_URL` (đi qua proxy frontend `/api/v1/auth/google/callback`, ví dụ `https://skycinema-ecru.vercel.app/api/v1/auth/google/callback` trên cloud — không trỏ thẳng domain `onrender.com`, để cookie `sky_oauth_state` và `sky_refresh_token` nằm cùng domain; nếu bỏ trống hoặc cấu hình lệch origin, Core sẽ tự chuẩn hóa về `${APP_BASE_URL}/api/v1/auth/google/callback`) và phải khớp Authorized redirect URI đã đăng ký trên Google Cloud Console. Không dùng key Gemini/TMDB/Google trong VITE_*.
 
 ## Khóa nào cần khớp giữa dịch vụ
 

@@ -4,6 +4,8 @@ import {
   createGoogleOAuthProvider,
   createOAuthStateValue,
   createPkcePair,
+  GOOGLE_CALLBACK_PATH,
+  resolveGoogleRedirectUri,
   signOAuthStateCookie,
   verifyOAuthStateCookie,
   type OAuthStatePayload,
@@ -241,5 +243,111 @@ describe('createGoogleOAuthProvider', () => {
         codeVerifier: 'verifier',
       }),
     ).rejects.toThrow('Google token response missing id_token');
+  });
+
+  it('resolves same-origin callback URI and normalizes cross-origin or wrong-path overrides', () => {
+    expect(
+      resolveGoogleRedirectUri({
+        appBaseUrl: 'https://skycinema-ecru.vercel.app/',
+      }),
+    ).toEqual({
+      redirectUri: `https://skycinema-ecru.vercel.app${GOOGLE_CALLBACK_PATH}`,
+      originMismatch: false,
+      pathMismatch: false,
+    });
+
+    expect(
+      resolveGoogleRedirectUri({
+        appBaseUrl: 'https://skycinema-ecru.vercel.app',
+        configuredRedirectUri:
+          'https://skycinema-ecru.vercel.app/api/v1/auth/google/callback',
+      }),
+    ).toEqual({
+      redirectUri:
+        'https://skycinema-ecru.vercel.app/api/v1/auth/google/callback',
+      originMismatch: false,
+      pathMismatch: false,
+    });
+
+    expect(
+      resolveGoogleRedirectUri({
+        appBaseUrl: 'https://skycinema-ecru.vercel.app',
+        configuredRedirectUri:
+          'https://skycinema.onrender.com/api/v1/auth/google/callback',
+      }),
+    ).toEqual({
+      redirectUri:
+        'https://skycinema-ecru.vercel.app/api/v1/auth/google/callback',
+      originMismatch: true,
+      pathMismatch: false,
+    });
+
+    expect(
+      resolveGoogleRedirectUri({
+        appBaseUrl: 'https://skycinema-ecru.vercel.app',
+        configuredRedirectUri:
+          'https://skycinema-ecru.vercel.app/auth/google/callback',
+      }),
+    ).toEqual({
+      redirectUri:
+        'https://skycinema-ecru.vercel.app/api/v1/auth/google/callback',
+      originMismatch: false,
+      pathMismatch: true,
+    });
+  });
+
+  it('uses the normalized same-origin redirect_uri in both authorization URL and token exchange', async () => {
+    const onNormalized = vi.fn();
+    let capturedBody = '';
+    const fetchImpl = vi.fn(
+      async (_url: RequestInfo | URL, init?: RequestInit) => {
+        capturedBody = String(init?.body ?? '');
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    );
+
+    const provider = createGoogleOAuthProvider({
+      clientId: 'client-123',
+      clientSecret: 'client-secret-456',
+      appBaseUrl: 'https://skycinema-ecru.vercel.app',
+      redirectUri: 'https://skycinema.onrender.com/api/v1/auth/google/callback',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      onRedirectUriNormalized: onNormalized,
+    });
+
+    expect(onNormalized).toHaveBeenCalledWith({
+      configuredRedirectUri:
+        'https://skycinema.onrender.com/api/v1/auth/google/callback',
+      effectiveRedirectUri:
+        'https://skycinema-ecru.vercel.app/api/v1/auth/google/callback',
+      appBaseUrl: 'https://skycinema-ecru.vercel.app',
+      originMismatch: true,
+      pathMismatch: false,
+    });
+
+    const authUrl = new URL(
+      provider.buildAuthorizationUrl({
+        state: 'state-same-origin',
+        codeChallenge: 'challenge-same-origin',
+      }),
+    );
+    expect(authUrl.searchParams.get('redirect_uri')).toBe(
+      'https://skycinema-ecru.vercel.app/api/v1/auth/google/callback',
+    );
+
+    await expect(
+      provider.exchangeCodeForIdentity({
+        code: 'auth-code',
+        codeVerifier: 'verifier',
+      }),
+    ).rejects.toThrow('Google token response missing id_token');
+
+    const tokenParams = new URLSearchParams(capturedBody);
+    expect(tokenParams.get('redirect_uri')).toBe(
+      'https://skycinema-ecru.vercel.app/api/v1/auth/google/callback',
+    );
   });
 });
