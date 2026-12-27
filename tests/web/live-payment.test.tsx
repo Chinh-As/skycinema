@@ -116,6 +116,45 @@ function renderLivePayment(path: string) {
 }
 
 describe('LivePayment', () => {
+  it('opens trusted MoMo Sandbox checkout and hides simulator controls', async () => {
+    apiMocks.fetchBookingById.mockResolvedValue(makeBooking());
+    apiMocks.fetchBookingPaymentStatus.mockResolvedValue({
+      paymentTransactionId: 'tx-1',
+      status: 'pending',
+      gateway: 'momo_sandbox',
+      gatewayCheckoutUrl: 'https://test-payment.momo.vn/v2/gateway/pay',
+    });
+    renderLivePayment('/payments');
+    expect(
+      await screen.findByRole('link', { name: 'Mở MoMo Sandbox' }),
+    ).toHaveAttribute('href', 'https://test-payment.momo.vn/v2/gateway/pay');
+    expect(
+      screen.queryByRole('button', { name: 'Xác nhận thanh toán' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Mô phỏng thất bại' }),
+    ).not.toBeInTheDocument();
+  });
+  it.each([null, 'https://evil.example/pay'])(
+    'waits without exposing invalid MoMo URL %s or trusting browser resultCode',
+    async (gatewayCheckoutUrl) => {
+      apiMocks.fetchBookingById.mockResolvedValue(makeBooking());
+      apiMocks.fetchBookingPaymentStatus.mockResolvedValue({
+        paymentTransactionId: 'tx-1',
+        status: 'pending',
+        gateway: 'momo_sandbox',
+        gatewayCheckoutUrl,
+      });
+      renderLivePayment('/payments/result?resultCode=0');
+      expect(
+        await screen.findByText('Đang khởi tạo giao dịch MoMo Sandbox…'),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('link', { name: 'Mở MoMo Sandbox' }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText('Đặt vé thành công')).not.toBeInTheDocument();
+    },
+  );
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();

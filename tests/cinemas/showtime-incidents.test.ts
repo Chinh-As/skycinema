@@ -470,6 +470,48 @@ describe.skipIf(!databaseUrl)(
         }),
       ).toBe(false);
     });
+    it('keeps provider-pending refunds queued without exhausting the error budget or sending completion email', async () => {
+      await env.database('core_refund_jobs').update({ status: 'done' });
+      const id = await show(),
+        paid = await booking(id);
+      await cancel(id);
+      const refundId = randomUUID();
+      const refund = vi.fn(
+        async (tx: string, input: { reason: string; amountVnd: number }) => ({
+          data: {
+            paymentId: tx,
+            refundId,
+            amountVnd: input.amountVnd,
+            reason: input.reason,
+            status: 'pending',
+            completedAtIso: null,
+          },
+        }),
+      );
+      const gateway = client(refund as ReturnType<typeof client>['refund']);
+      for (let i = 0; i < 10; i++) {
+        await dispatchNextRefundJob({
+          database: env.database,
+          client: gateway.api,
+          now: () => new Date(Date.now() + i * 31000),
+        });
+      }
+      const job = await env
+        .database('core_refund_jobs')
+        .where({ booking_id: paid.id })
+        .first();
+      expect(job).toMatchObject({ status: 'pending', attempt_count: 0 });
+      expect(
+        (await env.database('bookings').where({ id: paid.id }).first())
+          .refund_status,
+      ).toBe('pending');
+      expect(
+        await env
+          .database('core_notification_outbox')
+          .where({ idempotency_key: `refund_completed:${paid.id}` }),
+      ).toHaveLength(0);
+      expect(refund).toHaveBeenCalledTimes(10);
+    });
     it('claims a refund job only once across workers and recovers an abandoned lease', async () => {
       await env.database('core_refund_jobs').update({ status: 'done' });
       const id = await show(),
