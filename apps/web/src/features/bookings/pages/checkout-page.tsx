@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { cinemaParamsSchema } from '@skycinema/contracts';
 import type { BookingDetailData } from '@skycinema/contracts';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
@@ -59,6 +59,7 @@ export default function CheckoutPage() {
   const { bookingId = 'demo-booking-02' } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user, accessToken } = useAuth();
   const isHoldUuid = UUID_REGEX.test(bookingId);
@@ -86,6 +87,8 @@ export default function CheckoutPage() {
     queryFn: ({ signal }) =>
       fetchSeatHoldById(bookingId, { signal, accessToken }),
     enabled: isHoldUuid,
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false,
   });
 
@@ -125,6 +128,8 @@ export default function CheckoutPage() {
     queryFn: ({ signal }) =>
       fetchBookingById(bookingId, { accessToken, signal }),
     enabled: !isHoldUuid && liveHoldHandoff === null,
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false,
   });
 
@@ -350,6 +355,15 @@ export default function CheckoutPage() {
           );
           setCreatedBooking(bookingRecord);
           clearLiveHoldHandoff(effectiveHold.holdId);
+          void queryClient.invalidateQueries({
+            queryKey: ['showtime-seat-map', effectiveHold.showtimeId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['seat-hold-detail', effectiveHold.holdId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['bookings-history-all'],
+          });
         }
         const payment = await createBookingPayment(bookingRecord.id, {
           accessToken,

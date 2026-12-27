@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Clock } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router';
 import {
   AgeRatingBadge,
@@ -7,9 +7,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDate, formatPrice, formatTime } from '@/lib/format';
-import { cn } from '@/lib/utils';
 import type { ComboItem } from '../bookings-logic';
-import { formatCountdown } from '../seat-map-logic';
+import { HoldCountdownCard } from './hold-countdown-card';
 
 export interface CheckoutSummaryAsideProps {
   showtimeId: string;
@@ -46,7 +45,6 @@ export function CheckoutSummaryAside({
   totalVnd,
   remainingSeconds,
   isExpired,
-  isUrgent,
   isSubmitting,
   submitDisabled,
 }: CheckoutSummaryAsideProps) {
@@ -55,33 +53,12 @@ export function CheckoutSummaryAside({
       aria-label="Tóm tắt đơn đặt chỗ"
       className="w-full overflow-hidden rounded-panel border border-border bg-card shadow-panel lg:sticky lg:top-24 lg:w-[360px] lg:shrink-0"
     >
-      <div
-        className={cn(
-          'border-b border-border px-5 py-4',
-          isExpired
-            ? 'bg-destructive-soft text-destructive'
-            : isUrgent
-              ? 'bg-status-draft-soft text-status-draft'
-              : 'bg-accent text-accent-foreground',
-        )}
-      >
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Clock className="size-4 shrink-0" aria-hidden="true" />
-          <span>
-            {isExpired
-              ? 'Đã hết thời gian giữ ghế'
-              : 'Thời gian giữ ghế còn lại: '}
-            {!isExpired && (
-              <span className="tabular-nums">
-                {formatCountdown(remainingSeconds)}
-              </span>
-            )}
-          </span>
-        </div>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Giá vé &amp; combo được tính và khóa bởi máy chủ.
-        </p>
-      </div>
+      <HoldCountdownCard
+        remainingSeconds={remainingSeconds}
+        isExpired={isExpired}
+        subtitle="Giá vé & combo được tính và khóa bởi máy chủ."
+        className="border-b border-border"
+      />
 
       <div className="space-y-5 p-5 sm:p-6">
         <div className="space-y-1.5 border-b border-border pb-4 text-sm">

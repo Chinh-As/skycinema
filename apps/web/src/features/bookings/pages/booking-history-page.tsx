@@ -95,6 +95,8 @@ export default function BookingHistoryPage() {
         { accessToken, signal },
       ),
     enabled: Boolean(accessToken) && demo.state === null,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   const liveData = demo.state === 'empty' ? undefined : bookingsQuery.data;

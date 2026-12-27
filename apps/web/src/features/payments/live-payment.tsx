@@ -1,8 +1,12 @@
-import { useState, useEffect } from 'react';
-import { formatCountdown } from './demo-payment';
+import { useState, useEffect, useRef } from 'react';
 import { BoardingPassQrGraphic } from '../bookings/components/boarding-pass-qr';
+import { HoldCountdownCard } from '../bookings/components/hold-countdown-card';
+import {
+  computeRemainingHoldSeconds,
+  computeServerClockOffsetMs,
+} from '../bookings/seat-map-logic';
 import { simulateBookingPayment } from '../bookings/bookings-api';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation } from 'react-router';
 import { SkyBand } from '../../components/sky/sky-band';
 import { Button } from '../../components/ui/button';
@@ -16,6 +20,9 @@ import {
 export default function LivePayment({ reference }: { reference: string }) {
   const { accessToken } = useAuth();
   const { pathname } = useLocation();
+  const queryClient = useQueryClient();
+  const serverClockOffsetMsRef = useRef(0);
+  const invalidatedBookingIdRef = useRef<string | null>(null);
   const query = useQuery({
     queryKey: ['live-payment', reference, Boolean(accessToken)],
     queryFn: async ({ signal }) => {
@@ -42,19 +49,52 @@ export default function LivePayment({ reference }: { reference: string }) {
         : 3000,
   });
   const [now, setNow] = useState(Date.now);
+  const serverNowIso = query.data?.booking.serverNowIso ?? undefined;
   const expires = query.data?.booking.holdExpiresAtIso;
   const deadline = expires ? Date.parse(expires) : 0;
   const waiting = query.data?.transaction?.status === 'pending';
+  const currentBookingId = query.data?.booking.bookingId;
+  const currentShowtimeId = query.data?.booking.showtimeId;
+  const currentStatus = query.data?.booking.status;
+  useEffect(() => {
+    if (serverNowIso) {
+      serverClockOffsetMsRef.current = computeServerClockOffsetMs(
+        serverNowIso,
+        Date.now(),
+      );
+    }
+  }, [serverNowIso]);
+  useEffect(() => {
+    if (
+      currentBookingId &&
+      currentStatus &&
+      currentStatus !== 'pending_payment' &&
+      invalidatedBookingIdRef.current !== currentBookingId
+    ) {
+      invalidatedBookingIdRef.current = currentBookingId;
+      void queryClient.invalidateQueries({ queryKey: ['booking-detail'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['bookings-history-all'],
+      });
+      if (currentShowtimeId) {
+        void queryClient.invalidateQueries({
+          queryKey: ['showtime-seat-map', currentShowtimeId],
+        });
+      }
+    }
+  }, [currentBookingId, currentShowtimeId, currentStatus, queryClient]);
   useEffect(() => {
     if (!waiting) return;
     // Sync the countdown immediately so a fresh deadline never renders stale.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setNow(Date.now());
-    if (deadline > 0 && Date.now() >= deadline) return;
+    if (deadline > 0 && Date.now() + serverClockOffsetMsRef.current >= deadline)
+      return;
     const timer = setInterval(() => {
       const current = Date.now();
       setNow(current);
-      if (deadline > 0 && current >= deadline) clearInterval(timer);
+      if (deadline > 0 && current + serverClockOffsetMsRef.current >= deadline)
+        clearInterval(timer);
     }, 1000);
     return () => clearInterval(timer);
   }, [waiting, deadline]);
@@ -71,6 +111,16 @@ export default function LivePayment({ reference }: { reference: string }) {
     },
     onSettled: async () => {
       await query.refetch();
+      void queryClient.invalidateQueries({ queryKey: ['booking-detail'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['bookings-history-all'],
+      });
+      const showtimeId = query.data?.booking.showtimeId;
+      if (showtimeId) {
+        void queryClient.invalidateQueries({
+          queryKey: ['showtime-seat-map', showtimeId],
+        });
+      }
     },
   });
   const { reset: resetSimulation } = simulation;
@@ -156,35 +206,46 @@ export default function LivePayment({ reference }: { reference: string }) {
             </p>
           )}
           {waiting && deadline > 0 && (
-            <p className="font-semibold tabular-nums">
-              Còn lại {formatCountdown(deadline, now)}
-            </p>
-          )}
-          {waiting && booking.canSimulatePayment && deadline > now && (
-            <div className="space-y-3">
-              <p>Thanh toán thử nghiệm, không trừ tiền.</p>
-              <div className="flex flex-wrap gap-3">
-                <Button
-                  disabled={simulation.isPending || simulation.isSuccess}
-                  onClick={() => simulation.mutate('succeeded')}
-                >
-                  Xác nhận thanh toán
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={simulation.isPending || simulation.isSuccess}
-                  onClick={() => simulation.mutate('failed')}
-                >
-                  Mô phỏng thất bại
-                </Button>
-              </div>
-              {simulation.isError && (
-                <p role="alert">
-                  Chưa xác nhận được giao dịch. Hãy kiểm tra lại trạng thái đơn.
-                </p>
+            <HoldCountdownCard
+              remainingSeconds={computeRemainingHoldSeconds(
+                booking.holdExpiresAtIso,
+                // eslint-disable-next-line react-hooks/refs
+                now + serverClockOffsetMsRef.current,
               )}
-            </div>
+              isExpired={expired}
+              subtitle="Trang tự cập nhật khi có kết quả thanh toán."
+              className="rounded-control border border-border"
+            />
           )}
+          {waiting &&
+            booking.canSimulatePayment &&
+            // eslint-disable-next-line react-hooks/refs
+            deadline > now + serverClockOffsetMsRef.current && (
+              <div className="space-y-3">
+                <p>Thanh toán thử nghiệm, không trừ tiền.</p>
+                <div className="flex flex-wrap gap-3">
+                  <Button
+                    disabled={simulation.isPending || simulation.isSuccess}
+                    onClick={() => simulation.mutate('succeeded')}
+                  >
+                    Xác nhận thanh toán
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={simulation.isPending || simulation.isSuccess}
+                    onClick={() => simulation.mutate('failed')}
+                  >
+                    Mô phỏng thất bại
+                  </Button>
+                </div>
+                {simulation.isError && (
+                  <p role="alert">
+                    Chưa xác nhận được giao dịch. Hãy kiểm tra lại trạng thái
+                    đơn.
+                  </p>
+                )}
+              </div>
+            )}
           <Button asChild>
             <Link to={'/bookings/' + encodeURIComponent(booking.bookingId)}>
               {booking.ticketCode

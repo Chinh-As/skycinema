@@ -323,6 +323,51 @@ describe('BookingDetailPage', () => {
     );
   });
 
+  it('allows cancelling a pending_payment booking with refundStatus none and invalidates seat map cache', async () => {
+    bookingMocks.fetchBookingById
+      .mockResolvedValueOnce(
+        bookingRecord({
+          status: 'pending_payment',
+          ticketCode: null,
+          qrPayload: null,
+          tickets: [],
+          visibility: 'full',
+        }),
+      )
+      .mockResolvedValueOnce(
+        bookingRecord({
+          status: 'cancelled',
+          refundStatus: 'none',
+          refundAmountVnd: 0,
+          ticketCode: null,
+          qrPayload: null,
+          tickets: [],
+        }),
+      );
+    bookingMocks.cancelBookingRequest.mockResolvedValue({
+      bookingId,
+      bookingStatus: 'cancelled',
+      refundStatus: 'none',
+      refundAmountVnd: 0,
+      refundId: null,
+    });
+
+    const { queryClient } = renderBookingDetail();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Hủy đặt chỗ' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Xác nhận hủy đặt chỗ' }),
+    );
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      `Đã hủy đơn ${bookingCode} và giải phóng ghế.`,
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ['showtime-seat-map', 'showtime-1'],
+    });
+  });
+
   it('continues payment for an active pending booking and navigates to the sanitized checkout path', async () => {
     bookingMocks.fetchBookingById.mockResolvedValueOnce(
       bookingRecord({
