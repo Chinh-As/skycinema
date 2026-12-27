@@ -135,6 +135,28 @@ describe('LivePayment', () => {
       screen.queryByRole('button', { name: 'Mô phỏng thất bại' }),
     ).not.toBeInTheDocument();
   });
+  it('removes the sandbox link at the server deadline before the next poll', async () => {
+    apiMocks.fetchBookingById.mockResolvedValue(
+      makeBooking({
+        serverNowIso: '2031-01-01T00:00:00.000Z',
+        holdExpiresAtIso: '2031-01-01T00:00:00.500Z',
+      }),
+    );
+    apiMocks.fetchBookingPaymentStatus.mockResolvedValue({
+      paymentTransactionId: 'tx-1',
+      status: 'pending',
+      gateway: 'momo_sandbox',
+      gatewayCheckoutUrl: 'https://test-payment.momo.vn/v2/gateway/pay',
+    });
+    renderLivePayment('/payments');
+    const link = await screen.findByRole('link', { name: 'Mở MoMo Sandbox' });
+    await waitFor(() => expect(link).not.toBeInTheDocument(), {
+      timeout: 2000,
+    });
+    expect(apiMocks.fetchBookingById.mock.calls.length).toBeGreaterThanOrEqual(
+      2,
+    );
+  });
   it.each([null, 'https://evil.example/pay'])(
     'waits without exposing invalid MoMo URL %s or trusting browser resultCode',
     async (gatewayCheckoutUrl) => {
