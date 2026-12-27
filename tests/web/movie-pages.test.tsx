@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../../apps/web/src/components/ui/toast';
 import { revalidateOnPathChange } from '../../apps/web/src/features/movies/loaders';
 import MovieDetailPage from '../../apps/web/src/features/movies/pages/movie-detail-page';
 import MoviesPage from '../../apps/web/src/features/movies/pages/movies-page';
@@ -131,7 +132,9 @@ function open(url: string, element: ReactNode, loaderData: unknown = null) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <RouterProvider router={router} />
+      <ToastProvider>
+        <RouterProvider router={router} />
+      </ToastProvider>
     </QueryClientProvider>,
   );
   return router;

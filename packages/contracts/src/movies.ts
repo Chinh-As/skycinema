@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
 export const AGE_RATINGS = ['P', 'K', 'T13', 'T16', 'T18'] as const;
+export const AGE_RATING_NOTES: Record<(typeof AGE_RATINGS)[number], string> = {
+  P: 'Phù hợp với mọi độ tuổi',
+  K: 'Dưới 13 tuổi cần xem cùng cha mẹ hoặc người giám hộ',
+  T13: 'Dành cho người từ đủ 13 tuổi',
+  T16: 'Dành cho người từ đủ 16 tuổi',
+  T18: 'Dành cho người từ đủ 18 tuổi',
+};
 export const MOVIE_STATUSES = ['draft', 'active', 'inactive'] as const;
 export const RELEASE_STATES = ['now-showing', 'coming-soon'] as const;
 export const MOVIE_SORTS = [

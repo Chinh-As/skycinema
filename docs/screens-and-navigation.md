@@ -57,6 +57,15 @@ Header sáng, logo bên trái; desktop menu bên phải. Mobile nút menu mở d
 - Section `id="showtimes"`: chọn ngày/rạp/định dạng, nhóm các giờ chiếu theo rạp; mỗi nút giờ có giờ kết thúc dự kiến/phòng/định dạng/giá từ nếu có dữ liệu. Ngày phim không có suất hiện mờ.
 - **Chọn ghế** hoặc nút giờ chiếu đến `/showtimes/:showtimeId/seats`; hết bán/hết chỗ thì disable và có nhãn.
 - **Quay lại danh sách** đến `/movies` và giữ bộ lọc nếu đi từ danh sách. ID không tồn tại có thông báo, không render trang trắng.
+- Nút **Chia sẻ**: điện thoại mở bảng chia sẻ của máy, máy tính chép link `/share/movies/:id`; không chép được thì hiện link để tự chép.
+
+### 3.3b. Trang chia sẻ phim `/share/movies/:id` — An, SSR
+
+- Core dựng sẵn HTML, có thẻ Open Graph để mạng xã hội hiện tên phim, mô tả, ảnh.
+- Giao diện giống trang chi tiết: nền trời, header, footer, công tắc Ban ngày/Ban đêm. Các tab, **Đăng nhập**, **Đăng ký** đều đưa về trang tương ứng của web.
+- Trang không đọc phiên đăng nhập nên không hiện tên tài khoản; không có trợ lý Mây và bộ lọc rạp/định dạng.
+- Có thông tin phim, trailer và lịch chiếu chọn theo ngày, nhóm theo rạp; bấm giờ chiếu đến `/showtimes/:showtimeId/seats`, **Xem chi tiết** đến `/movies/:id`.
+- Công tắc Ban ngày/Ban đêm dùng chung lựa chọn với web. Tắt JavaScript vẫn đọc và bấm được.
 
 ### 3.4. Lịch chiếu `/showtimes` — An hiển thị, Việt cung cấp dữ liệu; thêm
 

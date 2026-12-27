@@ -1,3 +1,4 @@
+import { AGE_RATING_NOTES } from '@skycinema/contracts';
 import { ArrowLeft, Play } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -16,10 +17,10 @@ import { Button } from '../../../components/ui/button';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { useReducedMotion } from '../../../hooks/use-reduced-motion';
 import { formatDate, formatDuration } from '../../../lib/format';
-import { AGE_RATING_NOTES } from '../age-rating-notes';
 import { MovieShowtimes } from '../components/movie-showtimes';
 import { Poster } from '../components/poster';
 import { RelatedMovies } from '../components/related-movies';
+import { ShareButton } from '../components/share-button';
 import { TrailerDialog } from '../components/trailer-dialog';
 import type { movieDetailLoader } from '../loaders';
 import { applyFilterChanges } from '../movie-filters';
@@ -137,25 +138,24 @@ function MovieInfo({
           <CrewRow label="Đạo diễn" value={movie.director} />
           <CrewRow label="Diễn viên" value={movie.cast} />
         </dl>
-        {(bookable || movie.trailerUrl) && (
-          <div className="flex flex-wrap gap-3">
-            {bookable && (
-              <Button size="lg" onClick={onBook}>
-                Đặt vé
-              </Button>
-            )}
-            {movie.trailerUrl && (
-              <Button
-                size="lg"
-                variant={bookable ? 'secondary' : 'default'}
-                onClick={onTrailer}
-              >
-                <Play aria-hidden="true" />
-                Xem trailer
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap gap-3">
+          {bookable && (
+            <Button size="lg" onClick={onBook}>
+              Đặt vé
+            </Button>
+          )}
+          {movie.trailerUrl && (
+            <Button
+              size="lg"
+              variant={bookable ? 'secondary' : 'default'}
+              onClick={onTrailer}
+            >
+              <Play aria-hidden="true" />
+              Xem trailer
+            </Button>
+          )}
+          <ShareButton movie={movie} />
+        </div>
       </div>
     </section>
   );

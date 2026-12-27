@@ -52,7 +52,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ['services/*/src/**/*.ts'],
+    files: ['services/*/src/**/*.tsx'],
+    plugins: { 'jsx-a11y': jsxA11y },
+    rules: jsxA11y.configs.recommended.rules,
+  },
+  {
+    files: ['services/*/src/**/*.{ts,tsx}'],
     rules: {
       'no-console': 'error',
     },

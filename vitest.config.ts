@@ -19,7 +19,10 @@ export default defineConfig({
     },
     coverage: {
       provider: 'v8',
-      include: ['services/*/src/**/*.ts', 'packages/contracts/src/**/*.ts'],
+      include: [
+        'services/*/src/**/*.{ts,tsx}',
+        'packages/contracts/src/**/*.ts',
+      ],
       exclude: ['services/*/src/server.ts'],
       reporter: ['text-summary', 'lcovonly'],
       thresholds: {

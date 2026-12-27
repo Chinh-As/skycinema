@@ -5,6 +5,21 @@
       "destination": "https://skycinema.onrender.com/api/:path*"
     },
     {
+      "source": "/share/:path*",
+      "destination": "https://skycinema.onrender.com/share/:path*"
+    },
+    {
+      "source": "/movies/:movieId",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|WhatsApp/|TelegramBot|Twitterbot|Discordbot|LinkedInBot|Slackbot).*"
+        }
+      ],
+      "destination": "https://skycinema.onrender.com/share/movies/:movieId"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

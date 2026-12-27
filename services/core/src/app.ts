@@ -55,6 +55,7 @@ import {
 import type { AssistantModel } from './modules/assistant/assistant.model';
 import { createAssistantRouter } from './modules/assistant/assistant.router';
 import { createGeminiModel } from './modules/assistant/gemini-model';
+import { createShareRouter } from './modules/share/share.router';
 
 export interface CreateAppOptions {
   database?: Knex;
@@ -183,6 +184,14 @@ export function createAppWithLifecycle({
   app.use('/api/v1/admin', createAdminMoviesRouter(database, resolvedAuthRepo));
   app.use('/api/v1/assistant', createAssistantRouter(database, assistantModel));
   app.use('/api/v1', createSchedulingRouter(database));
+  app.use(
+    '/share',
+    createShareRouter(database, {
+      origin: env.APP_PUBLIC_URL,
+      limit: env.RATE_LIMIT_MAX,
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+    }),
+  );
 
   const resolvedBookingsRepository =
     bookingsRepository ?? new PgBookingsRepository(database);
