@@ -514,7 +514,9 @@ describe('TicketLookupPage', () => {
         'Vui lòng nhập mã đặt chỗ (VD: SKC-20261220-8F2K).',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText(/Mã đặt chỗ/)).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Mã đặt chỗ/)).toHaveFocus(),
+    );
     expect(screen.getByLabelText(/Email đặt vé/)).toHaveValue(
       'guest@example.com',
     );
