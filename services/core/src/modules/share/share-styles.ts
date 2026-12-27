@@ -187,7 +187,7 @@ header { position: sticky; z-index: 40; top: 0; border-bottom: 1px solid var(--h
 .poster img { width: 100%; height: 100%; object-fit: cover }
 .poster span { align-self: end; padding: 12px; font-weight: 600; overflow-wrap: anywhere }
 .facts { display: grid; align-content: start; justify-items: start; gap: 8px; padding-top: 4px }
-.facts h1 { font-size: 27px; line-height: 1.12 }
+.facts h1 { font-size: 27px; line-height: 1.12; text-wrap: balance }
 .facts h1.long { font-size: 23px }
 .original { margin-top: 4px; color: var(--muted-foreground); font-size: 15px }
 .state { display: flex; align-items: center; gap: 8px; color: var(--accent-foreground); font-size: 14px; font-weight: 600 }

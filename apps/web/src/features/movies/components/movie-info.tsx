@@ -155,7 +155,10 @@ export function MovieInfo({
           className="-mt-16 self-start rounded-[12px]! sm:-mt-32 lg:mt-0 shadow-[0_22px_40px_-22px_var(--float-shadow)] ring-1 ring-white/40 lg:row-span-2 lg:rounded-[16px]!"
         />
 
-        <div className="grid content-start justify-items-start gap-2 self-start pt-1 lg:gap-2.5 lg:pt-0">
+        <div
+          data-may-avoid
+          className="grid content-start justify-items-start gap-2 self-start pt-1 lg:gap-2.5 lg:pt-0"
+        >
           <p className="flex items-center gap-2 text-sm font-semibold text-accent-foreground">
             <span
               aria-hidden="true"
