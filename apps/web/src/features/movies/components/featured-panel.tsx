@@ -12,6 +12,7 @@ import {
 } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import { useNextShowtime } from '../hooks/use-showtimes';
+import { canBook } from '../next-showtime';
 import type { MovieDetail } from '../types';
 import { FeaturedBackdrop } from './featured-backdrop';
 
@@ -33,9 +34,12 @@ const ON_DARK =
 
 function NextShowtime({ movie }: { movie: MovieDetail }) {
   const nowShowing = movie.releaseState === 'now-showing';
-  const query = useNextShowtime(movie.id, { enabled: nowShowing });
+  const query = useNextShowtime(movie.id, {
+    enabled: nowShowing && movie.nextShowtime === undefined,
+  });
+  const next = movie.nextShowtime ?? query.data;
 
-  if (!nowShowing) {
+  if (!nowShowing && !next) {
     return (
       <>
         <CalendarDays aria-hidden="true" className="size-4 shrink-0" />
@@ -44,7 +48,6 @@ function NextShowtime({ movie }: { movie: MovieDetail }) {
     );
   }
 
-  const next = query.data;
   return (
     <>
       <CalendarDays aria-hidden="true" className="size-4 shrink-0" />
@@ -59,7 +62,7 @@ function NextShowtime({ movie }: { movie: MovieDetail }) {
         </Link>
       ) : (
         <span>
-          {query.isPending
+          {movie.nextShowtime === undefined && query.isPending
             ? 'Đang tìm suất gần nhất…'
             : query.isError
               ? 'Chưa tải được suất gần nhất'
@@ -131,7 +134,7 @@ export function FeaturedPanel({
         </div>
 
         <div className="flex flex-wrap gap-2 md:gap-3">
-          {nowShowing && (
+          {canBook(movie) && (
             <Button
               asChild
               variant="light"
@@ -149,15 +152,17 @@ export function FeaturedPanel({
               <span className="sr-only"> phim {movie.title}</span>
             </Link>
           </Button>
-          <Button
-            variant="outline"
-            onClick={onTrailer}
-            aria-label={`Xem trailer phim ${movie.title}`}
-            className={ON_DARK}
-          >
-            <Play aria-hidden="true" />
-            Trailer
-          </Button>
+          {movie.trailerUrl && (
+            <Button
+              variant="outline"
+              onClick={onTrailer}
+              aria-label={`Xem trailer phim ${movie.title}`}
+              className={ON_DARK}
+            >
+              <Play aria-hidden="true" />
+              Trailer
+            </Button>
+          )}
         </div>
       </div>
 

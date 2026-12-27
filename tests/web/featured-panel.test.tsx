@@ -102,6 +102,45 @@ describe('featured movie panel', () => {
     expect(screen.getByText('Tâm lý')).toBeInTheDocument();
   });
 
+  it('uses the showtime sent with the movie without another request', () => {
+    const id = '00000000-0000-4000-8000-000000000903';
+    renderPanel({
+      ...movie,
+      nextShowtime: {
+        id,
+        startsAt: '2026-12-26T12:30:00.000Z',
+        cinemaName: 'SkyCinema Nguyễn Trãi',
+      },
+    });
+    expect(screen.getByRole('link', { name: /Suất gần nhất/ })).toHaveAttribute(
+      'href',
+      `/showtimes/${id}/seats`,
+    );
+    expect(screen.getByRole('link', { name: /Đặt vé/ })).toBeInTheDocument();
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it('does not invite booking when no showtime is open', () => {
+    renderPanel({ ...movie, nextShowtime: null });
+    expect(screen.getByText('Chưa có suất đang mở bán')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Đặt vé/ })).toBeNull();
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it('offers the trailer only when the movie has one', () => {
+    renderPanel({ ...movie, nextShowtime: null });
+    expect(screen.queryByRole('button', { name: /Xem trailer/ })).toBeNull();
+    cleanup();
+    renderPanel({
+      ...movie,
+      nextShowtime: null,
+      trailerUrl: 'https://www.youtube.com/watch?v=mWjLTxrXsxk',
+    });
+    expect(
+      screen.getByRole('button', { name: /Xem trailer/ }),
+    ).toBeInTheDocument();
+  });
+
   it('shows the wide image, then the poster, then generated art', () => {
     const { container } = renderPanel({
       ...movie,

@@ -4,6 +4,7 @@ import { Button } from '../../../components/ui/button';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { formatDayMonth, formatDuration } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
+import { canBook, showtimeLabel } from '../next-showtime';
 import type { MovieListItem } from '../types';
 import { Poster } from './poster';
 
@@ -25,6 +26,7 @@ export function MovieCard({
   const Heading = `h${headingLevel}` as const;
   const detailPath = `/movies/${movie.id}`;
   const nowShowing = movie.releaseState === 'now-showing';
+  const { nextShowtime } = movie;
 
   return (
     <article className={cn('movie-card flex flex-col', className)}>
@@ -57,8 +59,23 @@ export function MovieCard({
           <span>· Khởi chiếu {formatDayMonth(movie.releaseDate)}</span>
         )}
       </p>
+      {nextShowtime ? (
+        <p className="mt-1 text-xs text-foreground md:text-sm">
+          Suất gần nhất{' '}
+          <span className="font-semibold whitespace-nowrap">
+            {showtimeLabel(nextShowtime.startsAt)}
+          </span>
+        </p>
+      ) : (
+        nextShowtime === null &&
+        nowShowing && (
+          <p className="mt-1 text-xs text-muted-foreground md:text-sm">
+            Chưa có lịch chiếu
+          </p>
+        )
+      )}
       <div className="mt-3">
-        {nowShowing ? (
+        {canBook(movie) ? (
           <Button asChild className="w-full sm:w-auto sm:px-7">
             <Link to={`${detailPath}#showtimes`} state={linkState}>
               Đặt vé<span className="sr-only"> phim {movie.title}</span>

@@ -15,6 +15,7 @@ import {
 } from '../showtime-filters';
 import type { MovieDetail, Showtime } from '../types';
 import { DateStrip } from './date-strip';
+import { EndTimeNote } from './showtime-button';
 import { ShowtimeFilterBar } from './showtime-filter-bar';
 import { groupByCinema, ShowtimeGroups } from './showtime-group';
 
@@ -102,10 +103,11 @@ export function MovieShowtimes({
     all.filter((showtime) => onDate(showtime, date) && matches(showtime)),
     cinemas.data,
   );
+  const matchingDates = new Set(
+    all.filter(matches).map((showtime) => toDateKey(showtime.startsAt)),
+  );
   const nextDate = dates.data.find(
-    (day) =>
-      day !== date &&
-      all.some((showtime) => onDate(showtime, day) && matches(showtime)),
+    (day) => day !== date && matchingDates.has(day),
   );
   const filtered = Boolean(filters.cinemaId || filters.format);
 
@@ -115,6 +117,7 @@ export function MovieShowtimes({
         dates={dates.data}
         value={date}
         onChange={(day) => onChange({ date: day })}
+        isEmpty={(day) => !matchingDates.has(day)}
       />
       <ShowtimeFilterBar
         value={filters}
@@ -122,7 +125,10 @@ export function MovieShowtimes({
         onChange={onChange}
       />
       {groups.length > 0 ? (
-        <ShowtimeGroups groups={groups} className="mt-2" />
+        <>
+          <EndTimeNote />
+          <ShowtimeGroups groups={groups} />
+        </>
       ) : (
         <div className="grid justify-items-start gap-3 rounded-panel border border-dashed border-border bg-card px-5 py-6">
           <p className="text-foreground">

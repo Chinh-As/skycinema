@@ -16,11 +16,14 @@ import { Button } from '../../../components/ui/button';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { useReducedMotion } from '../../../hooks/use-reduced-motion';
 import { formatDate, formatDuration } from '../../../lib/format';
+import { AGE_RATING_NOTES } from '../age-rating-notes';
 import { MovieShowtimes } from '../components/movie-showtimes';
 import { Poster } from '../components/poster';
+import { RelatedMovies } from '../components/related-movies';
 import { TrailerDialog } from '../components/trailer-dialog';
-import { useShowtimes } from '../hooks/use-showtimes';
 import type { movieDetailLoader } from '../loaders';
+import { applyFilterChanges } from '../movie-filters';
+import { canBook } from '../next-showtime';
 import {
   applyShowtimeChanges,
   parseShowtimeFilters,
@@ -31,6 +34,14 @@ import type { MovieDetail } from '../types';
 function backPath(state: unknown) {
   const search = (state as { moviesSearch?: unknown } | null)?.moviesSearch;
   return typeof search === 'string' && search ? `/movies?${search}` : '/movies';
+}
+
+function genrePath(movie: MovieDetail, genreId: string) {
+  const search = applyFilterChanges(new URLSearchParams(), {
+    genreId,
+    releaseState: movie.releaseState,
+  });
+  return `/movies?${search}`;
 }
 
 function BackLink({ to }: { to: string }) {
@@ -86,19 +97,27 @@ function MovieInfo({
         {movie.genres.length > 0 && (
           <ul aria-label="Thể loại" className="flex flex-wrap gap-1.5">
             {movie.genres.map((genre) => (
-              <li
-                key={genre.id}
-                className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[13px] text-foreground"
-              >
-                {genre.name}
+              <li key={genre.id}>
+                <Link
+                  to={genrePath(movie, genre.id)}
+                  className="inline-flex min-h-6 items-center rounded-full border border-border bg-card px-2.5 py-0.5 text-[13px] text-foreground transition-colors hover:border-field hover:bg-accent"
+                >
+                  <span className="sr-only">Xem phim cùng thể loại </span>
+                  {genre.name}
+                </Link>
               </li>
             ))}
           </ul>
         )}
-        <p className="flex items-center gap-2.5 text-base text-foreground">
-          <AgeRatingBadge rating={movie.ageRating} />
-          {formatDuration(movie.durationMinutes)}
-        </p>
+        <div className="grid gap-1">
+          <p className="flex items-center gap-2.5 text-base text-foreground">
+            <AgeRatingBadge rating={movie.ageRating} />
+            {formatDuration(movie.durationMinutes)}
+          </p>
+          <p aria-hidden="true" className="text-sm text-muted-foreground">
+            {AGE_RATING_NOTES[movie.ageRating]}
+          </p>
+        </div>
         <p className="grid text-[15px] leading-6">
           <span className="text-muted-foreground">Khởi chiếu</span>
           <span className="font-semibold text-muted-foreground">
@@ -112,24 +131,31 @@ function MovieInfo({
           {movie.description}
         </p>
         <dl className="grid w-fit grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[15px]">
+          {movie.originalTitle && movie.originalTitle !== movie.title && (
+            <CrewRow label="Tên gốc" value={movie.originalTitle} />
+          )}
           <CrewRow label="Đạo diễn" value={movie.director} />
           <CrewRow label="Diễn viên" value={movie.cast} />
         </dl>
-        <div className="flex flex-wrap gap-3">
-          {bookable && (
-            <Button size="lg" onClick={onBook}>
-              Đặt vé
-            </Button>
-          )}
-          <Button
-            size="lg"
-            variant={bookable ? 'secondary' : 'default'}
-            onClick={onTrailer}
-          >
-            <Play aria-hidden="true" />
-            Xem trailer
-          </Button>
-        </div>
+        {(bookable || movie.trailerUrl) && (
+          <div className="flex flex-wrap gap-3">
+            {bookable && (
+              <Button size="lg" onClick={onBook}>
+                Đặt vé
+              </Button>
+            )}
+            {movie.trailerUrl && (
+              <Button
+                size="lg"
+                variant={bookable ? 'secondary' : 'default'}
+                onClick={onTrailer}
+              >
+                <Play aria-hidden="true" />
+                Xem trailer
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -193,8 +219,6 @@ export default function MovieDetailPage() {
     () => parseShowtimeFilters(searchParams),
     [searchParams],
   );
-  const comingSoon = movie.releaseState === 'coming-soon';
-  const presale = useShowtimes({ movieId: movie.id }, { enabled: comingSoon });
 
   function updateFilters(changes: Partial<ShowtimeFilters>) {
     setSearchParams((current) => applyShowtimeChanges(current, changes), {
@@ -231,7 +255,7 @@ export default function MovieDetailPage() {
         <div className="mt-4">
           <MovieInfo
             movie={movie}
-            bookable={!comingSoon || Boolean(presale.data?.length)}
+            bookable={canBook(movie)}
             onBook={() => scrollToShowtimes(true)}
             onTrailer={() => setTrailerOpen(true)}
           />
@@ -255,6 +279,7 @@ export default function MovieDetailPage() {
             onChange={updateFilters}
           />
         </section>
+        <RelatedMovies movieId={movie.id} linkState={location.state} />
       </div>
 
       <TrailerDialog

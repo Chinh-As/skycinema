@@ -37,6 +37,10 @@ export function useShowtimeDates() {
   return useQuery(showtimeQueries.dates());
 }
 
+export function useShowtimeMovies() {
+  return useQuery(showtimeQueries.movies());
+}
+
 export function useNextShowtime(
   movieId: string,
   { enabled = true }: { enabled?: boolean } = {},

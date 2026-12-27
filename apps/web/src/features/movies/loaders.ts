@@ -45,12 +45,14 @@ export function moviesLoader({ request }: LoaderFunctionArgs) {
   void queryClient
     .query(movieQueries.list(movieListParams(filters)))
     .catch(ignoreError);
+  void queryClient.query(movieQueries.genres()).catch(ignoreError);
   prefetchShowtimeFilters();
   return null;
 }
 
 export function showtimesLoader() {
   prefetchShowtimeFilters();
+  void queryClient.query(showtimeQueries.movies()).catch(ignoreError);
   return null;
 }
 

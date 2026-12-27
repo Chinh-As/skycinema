@@ -1,4 +1,8 @@
-import type { MovieListQuery, MovieSort } from '@skycinema/contracts';
+import type {
+  AdminMovieSort,
+  MovieListQuery,
+  MovieSort,
+} from '@skycinema/contracts';
 
 export const VN_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 export const TODAY_VN = `(now() AT TIME ZONE '${VN_TIME_ZONE}')::date`;
@@ -8,6 +12,13 @@ export const ORDER_BY: Record<MovieSort, string> = {
   releaseDate: 'm.release_date ASC, m.title ASC',
   '-releaseDate': 'm.release_date DESC, m.title ASC',
   title: 'm.title ASC',
+};
+
+export const ADMIN_ORDER_BY: Record<AdminMovieSort, string> = {
+  created: 'm.created_at DESC',
+  '-releaseDate': ORDER_BY['-releaseDate'],
+  title: ORDER_BY.title,
+  featured: ORDER_BY.featured,
 };
 
 export function resolveSort(

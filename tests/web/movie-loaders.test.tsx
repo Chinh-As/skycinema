@@ -79,6 +79,10 @@ function callsTo(part: string) {
   return fetchMock.mock.calls.filter(([url]) => String(url).includes(part));
 }
 
+function movieCalls(id: string) {
+  return callsTo(`/movies/${id}`).filter(([url]) => String(url).endsWith(id));
+}
+
 function hangUntilAborted(signal: AbortSignal | null | undefined) {
   return new Promise<Response>((_, reject) => {
     signal?.addEventListener('abort', () => reject(signal.reason as Error));
@@ -174,7 +178,7 @@ describe('movie detail loader', () => {
     await router.navigate('/');
     await router.navigate(`/movies/${DUNE}`);
     await screen.findByRole('heading', { level: 1, name: 'Dune' });
-    expect(callsTo(`/movies/${DUNE}`)).toHaveLength(1);
+    expect(movieCalls(DUNE)).toHaveLength(1);
   });
 
   it('does not load the movie again when only the filters change', async () => {
@@ -183,7 +187,7 @@ describe('movie detail loader', () => {
     queryClient.removeQueries({ queryKey: ['movies'] });
     await router.navigate(`/movies/${DUNE}?format=3D`);
     expect(router.state.location.search).toBe('?format=3D');
-    expect(callsTo(`/movies/${DUNE}`)).toHaveLength(1);
+    expect(movieCalls(DUNE)).toHaveLength(1);
   });
 
   it('cancels the pending movie when the customer picks another one', async () => {
@@ -196,7 +200,7 @@ describe('movie detail loader', () => {
     };
     renderApp();
     fireEvent.click(screen.getByText('Mở Dune'));
-    await waitFor(() => expect(callsTo(`/movies/${DUNE}`)).toHaveLength(1));
+    await waitFor(() => expect(movieCalls(DUNE)).toHaveLength(1));
     fireEvent.click(screen.getByText('Mở Hexed'));
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Hexed' }),

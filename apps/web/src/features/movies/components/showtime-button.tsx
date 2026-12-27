@@ -9,8 +9,17 @@ const BOX =
 export function ShowtimeButton({ showtime }: { showtime: Showtime }) {
   const details = (
     <>
-      <span className="text-[22px] font-semibold tabular-nums">
-        {formatTime(showtime.startsAt)}
+      <span className="whitespace-nowrap tabular-nums">
+        <span className="text-[22px] font-semibold">
+          {formatTime(showtime.startsAt)}
+        </span>
+        {showtime.endsAt && (
+          <span className="text-[13px] text-muted-foreground">
+            <span aria-hidden="true"> – </span>
+            <span className="sr-only">, dự kiến kết thúc </span>
+            {formatTime(showtime.endsAt)}
+          </span>
+        )}
       </span>
       <span className="text-[13px] text-muted-foreground">
         {showtime.roomName} · {showtime.format}
@@ -49,6 +58,14 @@ export function ShowtimeButton({ showtime }: { showtime: Showtime }) {
   );
 }
 
+export function EndTimeNote({ className }: { className?: string }) {
+  return (
+    <p className={cn('text-sm text-muted-foreground', className)}>
+      Giờ kết thúc là dự kiến, tính theo thời lượng phim.
+    </p>
+  );
+}
+
 export function ShowtimeList({
   showtimes,
   className,
@@ -59,7 +76,7 @@ export function ShowtimeList({
   return (
     <ul
       className={cn(
-        'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(8.5rem,8.5rem))]',
+        'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,9.5rem))]',
         className,
       )}
     >

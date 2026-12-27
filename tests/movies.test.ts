@@ -211,7 +211,72 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
       expect(titles).toContain('Hexed: Thế Giới Phép Thuật');
     });
 
-    it.each(["' OR 1=1 --", '%', '_'])(
+    it('finds movies by director or cast after title matches', async () => {
+      const [byPerson, byTitle] = [
+        '00000000-0000-4000-8000-000000000301',
+        '00000000-0000-4000-8000-000000000302',
+      ];
+      const before = await database('movies')
+        .whereIn('id', [byPerson, byTitle])
+        .select('id', 'title', 'director', 'cast_members');
+      await database('movies')
+        .where({ id: byPerson })
+        .update({ director: 'Lê Quang Zorba', cast_members: 'An Nhiên' });
+      await database('movies')
+        .where({ id: byTitle })
+        .update({ title: 'Zorba trở lại' });
+      const ids = async (path: string, q: string) => {
+        const response = await request(app)
+          .get(`/api/v1${path}`)
+          .query({ q })
+          .expect(200);
+        return movieItemsResponseSchema
+          .parse(response.body)
+          .data.map((m) => m.id);
+      };
+      try {
+        for (const path of ['/movies', '/movies/suggestions']) {
+          expect(await ids(path, 'zorba')).toEqual([byTitle, byPerson]);
+          expect(await ids(path, 'an nhien')).toEqual([byPerson]);
+          expect(await ids(path, 'orba')).toEqual([byTitle]);
+          expect(await ids(path, 'nh')).not.toContain(byPerson);
+        }
+      } finally {
+        for (const { id, ...values } of before) {
+          await database('movies').where({ id }).update(values);
+        }
+      }
+    });
+
+    it('suggests related movies that share a genre', async () => {
+      const genresOf = (movie: { genres: { id: string }[] }) =>
+        movie.genres.map((genre) => genre.id);
+      const source = movieResponseSchema.parse(
+        (await request(app).get(`/api/v1/movies/${seededMovieId}`)).body,
+      ).data;
+      const response = await request(app)
+        .get(`/api/v1/movies/${seededMovieId}/related`)
+        .expect(200);
+      const { data } = movieItemsResponseSchema.parse(response.body);
+      expect(data.length).toBeGreaterThan(0);
+      expect(data.length).toBeLessThanOrEqual(4);
+      expect(data.map((m) => m.id)).not.toContain(seededMovieId);
+      for (const related of data) {
+        expect(related.status).toBe('active');
+        expect(
+          genresOf(related).some((id) => genresOf(source).includes(id)),
+        ).toBe(true);
+      }
+      const open = data.map((m) => Boolean(m.nextShowtime));
+      expect(open).toEqual([...open].sort((a, b) => Number(b) - Number(a)));
+
+      const missing = await request(app)
+        .get(`/api/v1/movies/${randomUUID()}/related`)
+        .expect(404);
+      expect(errorCode(missing.body)).toBe('MOVIE_NOT_FOUND');
+    });
+
+    it.each(["' OR 1=1 --", '%', '_', '%%%'])(
       'treats %s in q as plain text',
       async (q) => {
         const response = await request(app)
@@ -265,6 +330,65 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         .data.map((m) => m.featuredRank ?? 0);
       expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     });
+
+    it('falls back to now-showing movies when none is ranked', async () => {
+      const ranked = await database('movies')
+        .whereNotNull('featured_rank')
+        .select('id', 'featured_rank');
+      await database('movies').update({ featured_rank: null });
+      try {
+        const response = await request(app)
+          .get('/api/v1/movies/featured')
+          .expect(200);
+        const { data } = movieItemsResponseSchema.parse(response.body);
+        expect(data.length).toBeGreaterThan(0);
+        expect(data.length).toBeLessThanOrEqual(7);
+        expect(
+          data.every(
+            (m) => m.status === 'active' && m.releaseState === 'now-showing',
+          ),
+        ).toBe(true);
+        expect(data[0].id).toBe(seededMovieId);
+        expect(data[0].nextShowtime).not.toBeNull();
+      } finally {
+        for (const { id, featured_rank } of ranked) {
+          await database('movies').where({ id }).update({ featured_rank });
+        }
+      }
+    });
+
+    it('lists movies with open showtimes first unless a sort is given', async () => {
+      const list = async (query: Record<string, string>) => {
+        const response = await request(app)
+          .get('/api/v1/movies')
+          .query({ pageSize: '100', ...query })
+          .expect(200);
+        return movieListResponseSchema.parse(response.body).data;
+      };
+      const open = (await list({})).map((m) => Boolean(m.nextShowtime));
+      expect(open).toContain(true);
+      expect(open).toContain(false);
+      expect(open).toEqual([...open].sort((a, b) => Number(b) - Number(a)));
+
+      const dates = (await list({ sort: 'releaseDate' })).map(
+        (m) => m.releaseDate,
+      );
+      expect(dates).toEqual([...dates].sort());
+    });
+
+    it.each(['/movies', '/movies/featured', '/genres'])(
+      'lets browsers revalidate %s and get 304 when nothing changed',
+      async (path) => {
+        const first = await request(app).get(`/api/v1${path}`).expect(200);
+        expect(first.headers['cache-control']).toBe(
+          'public, max-age=0, s-maxage=10, must-revalidate',
+        );
+        await request(app)
+          .get(`/api/v1${path}`)
+          .set('If-None-Match', first.headers.etag)
+          .expect(304);
+      },
+    );
 
     it('returns detail, 404 for unknown ids and 400 for bad ids', async () => {
       const detail = await request(app)
@@ -418,6 +542,212 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         .send({ ...newMovie, genreIds: [randomUUID()] })
         .expect(400);
       expect(errorCode(unknownGenre.body)).toBe('GENRE_NOT_FOUND');
+    });
+
+    it('filters the admin list by condition and sorts it', async () => {
+      const list = async (query: Record<string, string>) => {
+        const response = await request(app)
+          .get('/api/v1/admin/movies')
+          .query({ pageSize: '100', ...query })
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        return adminMovieListResponseSchema.parse(response.body).data;
+      };
+      const all = await list({});
+      const idsOf = (movies: { id: string }[]) =>
+        movies.map((m) => m.id).sort();
+      const expectCondition = async (
+        condition: string,
+        matches: (movie: (typeof all)[number]) => boolean,
+      ) =>
+        expect(idsOf(await list({ condition }))).toEqual(
+          idsOf(all.filter(matches)),
+        );
+      await expectCondition(
+        'now-showing',
+        (m) => m.releaseState === 'now-showing',
+      );
+      await expectCondition(
+        'coming-soon',
+        (m) => m.releaseState === 'coming-soon',
+      );
+      await expectCondition(
+        'no-showtimes',
+        (m) => m.upcomingShowtimeCount === 0,
+      );
+      await expectCondition('featured', (m) => m.featuredRank !== null);
+      await expectCondition(
+        'missing-media',
+        (m) => m.posterUrl === null || m.trailerUrl === null,
+      );
+
+      const dates = (await list({ sort: '-releaseDate' })).map(
+        (m) => m.releaseDate,
+      );
+      expect(dates).toEqual([...dates].sort().reverse());
+      const ranks = (
+        await list({ sort: 'featured', condition: 'featured' })
+      ).map((m) => m.featuredRank ?? 0);
+      expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+
+      await request(app)
+        .get('/api/v1/admin/movies?condition=anything')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(400);
+    });
+
+    it('changes the age rating or featured rank alone', async () => {
+      const before = await database('movies')
+        .where({ id: seededMovieId })
+        .first();
+      const patch = async (body: object) => {
+        const response = await request(app)
+          .patch(`/api/v1/admin/movies/${seededMovieId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(body)
+          .expect(200);
+        return adminMovieResponseSchema.parse(response.body).data;
+      };
+      try {
+        expect(await patch({ ageRating: 'T16' })).toMatchObject({
+          ageRating: 'T16',
+          title: before.title,
+          featuredRank: before.featured_rank,
+        });
+        expect(await patch({ featuredRank: null })).toMatchObject({
+          ageRating: 'T16',
+          featuredRank: null,
+        });
+      } finally {
+        await database('movies').where({ id: seededMovieId }).update({
+          age_rating: before.age_rating,
+          featured_rank: before.featured_rank,
+        });
+      }
+    });
+
+    it('rejects a release date after a scheduled showtime', async () => {
+      const auth = { Authorization: `Bearer ${adminToken}` };
+      const url = `/api/v1/admin/movies/${seededMovieId}`;
+      const { release_date: original, first_date: firstDate } = await database(
+        'movies as m',
+      )
+        .where('m.id', seededMovieId)
+        .first(
+          database.raw(`to_char(m.release_date, 'YYYY-MM-DD') as release_date`),
+          database.raw(
+            `(SELECT to_char(min(s.starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh'), 'YYYY-MM-DD')
+              FROM showtimes s WHERE s.movie_id = m.id) as first_date`,
+          ),
+        );
+      const rejected = await request(app)
+        .patch(url)
+        .set(auth)
+        .send({ releaseDate: '2099-01-01', title: 'Không được lưu' })
+        .expect(409);
+      expect(errorSchema.parse(rejected.body).error).toMatchObject({
+        code: 'RELEASE_AFTER_SHOWTIME',
+        details: { firstShowtimeDate: firstDate },
+      });
+      const kept = await request(app).get(url).set(auth).expect(200);
+      expect(adminMovieResponseSchema.parse(kept.body).data).toMatchObject({
+        releaseDate: original,
+      });
+      expect(kept.body.data.title).not.toBe('Không được lưu');
+
+      await request(app)
+        .patch(url)
+        .set(auth)
+        .send({ releaseDate: firstDate })
+        .expect(200);
+      await request(app)
+        .patch(url)
+        .set(auth)
+        .send({ releaseDate: original })
+        .expect(200);
+    });
+
+    it('ignores cancelled showtimes when moving the release date', async () => {
+      const auth = { Authorization: `Bearer ${adminToken}` };
+      const created = await request(app)
+        .post('/api/v1/admin/movies')
+        .set(auth)
+        .send(newMovie)
+        .expect(201);
+      const { id } = adminMovieResponseSchema.parse(created.body).data;
+      const room = await database('rooms').first('id');
+      const showtime = {
+        id: randomUUID(),
+        movie_id: id,
+        room_id: room.id,
+        format: '2D',
+        status: 'cancelled',
+        starts_at: '2026-03-01T03:00:00Z',
+        ends_at: '2026-03-01T05:00:00Z',
+      };
+      await database('showtimes').insert(showtime);
+      try {
+        await request(app)
+          .patch(`/api/v1/admin/movies/${id}`)
+          .set(auth)
+          .send({ releaseDate: '2026-06-01' })
+          .expect(200);
+      } finally {
+        await database('showtimes').where({ id: showtime.id }).delete();
+        await database('movies').where({ id }).delete();
+      }
+    });
+
+    it('counts upcoming showtimes and their paid bookings', async () => {
+      const read = async () => {
+        const response = await request(app)
+          .get(`/api/v1/admin/movies/${seededMovieId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200);
+        return adminMovieResponseSchema.parse(response.body).data;
+      };
+      const showtimes = await database('showtimes')
+        .where({ movie_id: seededMovieId, status: 'on_sale' })
+        .where('starts_at', '>', database.fn.now())
+        .select('id');
+      const before = await read();
+      expect(before.upcomingShowtimeCount).toBe(showtimes.length);
+      expect(showtimes.length).toBeGreaterThan(0);
+
+      const holds: string[] = [];
+      for (const status of ['confirmed', 'cancelled']) {
+        const [hold] = await database('seat_holds')
+          .insert({
+            holder_type: 'guest',
+            showtime_id: showtimes[0].id,
+            guest_session_hash: 'a'.repeat(64),
+            status: 'converted',
+            expires_at: new Date(Date.now() + 60_000),
+          })
+          .returning('id');
+        holds.push(hold.id);
+        await database('bookings').insert({
+          booking_code: `TEST-${status}`,
+          seat_hold_id: hold.id,
+          showtime_id: showtimes[0].id,
+          guest_session_hash: 'a'.repeat(64),
+          customer_name: 'Khách thử',
+          customer_email: 'khach@sky.test',
+          customer_phone: '0900000000',
+          seats_subtotal_vnd: 75_000,
+          total_vnd: 75_000,
+          status,
+          hold_expires_at: new Date(),
+        });
+      }
+      try {
+        expect((await read()).upcomingBookingCount).toBe(
+          (before.upcomingBookingCount ?? 0) + 1,
+        );
+      } finally {
+        await database('bookings').whereIn('seat_hold_id', holds).delete();
+        await database('seat_holds').whereIn('id', holds).delete();
+      }
     });
 
     it('refuses to delete a movie that has showtimes', async () => {
@@ -608,6 +938,45 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
         expect(await scheduledMovieIds(scheduleQuery)).toEqual(ids);
       },
     );
+
+    it('returns the nearest open showtime matching the filters', async () => {
+      const nextOf = async (query: Record<string, string>) => {
+        const response = await request(app)
+          .get('/api/v1/movies')
+          .query({ cinemaId, ...query })
+          .expect(200);
+        return movieListResponseSchema
+          .parse(response.body)
+          .data.find((item) => item.id === movie(7))?.nextShowtime;
+      };
+      expect(await nextOf({})).toMatchObject({
+        cinemaName: 'Rạp kiểm thử bộ lọc',
+        startsAtIso: new Date(`${tomorrow}T09:00:00+07:00`).toISOString(),
+      });
+      expect(await nextOf({ format: '2D' })).toMatchObject({
+        startsAtIso: new Date(`${tomorrow}T20:30:00+07:00`).toISOString(),
+      });
+    });
+
+    it('returns null as nearest showtime when the cinema is closed', async () => {
+      const nextOf = async () => {
+        const response = await request(app)
+          .get(`/api/v1/movies/${movie(5)}`)
+          .expect(200);
+        return movieResponseSchema.parse(response.body).data.nextShowtime;
+      };
+      expect(await nextOf()).not.toBeNull();
+      await database('cinemas')
+        .where({ id: cinemaId })
+        .update({ is_active: false });
+      try {
+        expect(await nextOf()).toBeNull();
+      } finally {
+        await database('cinemas')
+          .where({ id: cinemaId })
+          .update({ is_active: true });
+      }
+    });
 
     it.each([
       ['room', 'rooms', imaxRoomId],

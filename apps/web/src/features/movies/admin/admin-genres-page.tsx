@@ -1,11 +1,13 @@
 import { CircleAlert, Plus, Search } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { AdminPageHeader } from '../../../components/admin/admin-page-header';
 import { Button } from '../../../components/ui/button';
 import { Dialog } from '../../../components/ui/dialog';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { Field } from '../../../components/ui/field';
 import { Input } from '../../../components/ui/input';
+import { Select } from '../../../components/ui/select';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Table } from '../../../components/ui/table';
 import { useToast } from '../../../components/ui/toast-context';
@@ -21,6 +23,16 @@ import { useAdminGenres, useGenreMutations } from './use-admin-movies';
 type Confirm =
   | { kind: 'delete'; genre: AdminGenre }
   | { kind: 'blocked'; genre: AdminGenre; movieCount: number };
+
+type MovieUsage = 'all' | 'used' | 'empty';
+
+const USAGE_LABELS: Record<MovieUsage, string> = {
+  all: 'Tất cả',
+  used: 'Đã có phim',
+  empty: 'Chưa có phim',
+};
+
+const moviesPath = (genre: AdminGenre) => `/admin/movies?genre=${genre.id}`;
 
 function validateName(name: string) {
   const parsed = genreNameSchema.safeParse(name);
@@ -66,7 +78,7 @@ function InlineEditRow({
           toast({
             variant: 'success',
             title: `Đã đổi tên thành ${result.name}`,
-            description: 'Dữ liệu mẫu trong phiên xem trước',
+            description: 'Các phim thuộc thể loại này cũng hiện tên mới.',
           });
           onDone();
         },
@@ -156,7 +168,7 @@ function CreateGenreDialog({
         toast({
           variant: 'success',
           title: `Đã thêm thể loại ${result.name}`,
-          description: 'Dữ liệu mẫu trong phiên xem trước',
+          description: 'Bạn có thể chọn thể loại này khi thêm hoặc sửa phim.',
         });
         close();
       },
@@ -204,13 +216,16 @@ export default function AdminGenresPage() {
   const { remove } = useGenreMutations();
   const { toast } = useToast();
   const [term, setTerm] = useState('');
+  const [usage, setUsage] = useState<MovieUsage>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
 
   const keyword = normalizeSearchText(term);
-  const genres = (query.data ?? []).filter((genre) =>
-    normalizeSearchText(genre.name).includes(keyword),
+  const genres = (query.data ?? []).filter(
+    (genre) =>
+      normalizeSearchText(genre.name).includes(keyword) &&
+      (usage === 'all' || genre.movieCount > 0 === (usage === 'used')),
   );
 
   const requestDelete = (genre: AdminGenre) =>
@@ -227,7 +242,6 @@ export default function AdminGenresPage() {
         toast({
           variant: 'success',
           title: `Đã xóa thể loại ${genre.name}`,
-          description: 'Dữ liệu mẫu trong phiên xem trước',
         });
       },
       onError: (error) => {
@@ -280,7 +294,7 @@ export default function AdminGenresPage() {
     body = (
       <EmptyState
         title="Không có thể loại phù hợp"
-        description="Thử từ khóa khác hoặc thêm thể loại mới."
+        description="Thử từ khóa khác, đổi bộ lọc hoặc thêm thể loại mới."
       />
     );
   } else {
@@ -305,7 +319,21 @@ export default function AdminGenresPage() {
               ) : (
                 <tr key={genre.id}>
                   <td className="font-semibold">{genre.name}</td>
-                  <td>{genre.movieCount}</td>
+                  <td>
+                    {genre.movieCount > 0 ? (
+                      <Link
+                        to={moviesPath(genre)}
+                        className="inline-flex min-h-8 items-center font-semibold text-accent-foreground underline-offset-4 hover:underline"
+                      >
+                        {genre.movieCount} phim
+                        <span className="sr-only"> {genre.name}</span>
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        Chưa có phim
+                      </span>
+                    )}
+                  </td>
                   <td>
                     <div className="flex items-center gap-2">
                       <button
@@ -355,25 +383,42 @@ export default function AdminGenresPage() {
             </Button>
           }
         />
-        <Field label="Tìm kiếm">
-          {(control) => (
-            <div className="relative">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+          <Field label="Tìm kiếm">
+            {(control) => (
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  {...control}
+                  type="search"
+                  value={term}
+                  maxLength={50}
+                  onChange={(event) => setTerm(event.target.value)}
+                  placeholder="Tìm theo tên thể loại"
+                  className="pl-10"
+                />
+              </div>
+            )}
+          </Field>
+          <Field label="Số phim">
+            {(control) => (
+              <Select
                 {...control}
-                type="search"
-                value={term}
-                maxLength={50}
-                onChange={(event) => setTerm(event.target.value)}
-                placeholder="Tìm theo tên thể loại"
-                className="pl-10"
-              />
-            </div>
-          )}
-        </Field>
+                value={usage}
+                onChange={(event) => setUsage(event.target.value as MovieUsage)}
+              >
+                {Object.entries(USAGE_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
         <section
           aria-label="Danh sách thể loại"
           className="overflow-hidden rounded-panel border border-border bg-card"
@@ -415,9 +460,16 @@ export default function AdminGenresPage() {
           `${confirm.genre.name} đang có ${confirm.movieCount} phim. Bỏ thể loại này khỏi các phim đó trước rồi xóa.`
         }
         footer={
-          <Button variant="secondary" onClick={() => setConfirm(null)}>
-            Đóng
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setConfirm(null)}>
+              Đóng
+            </Button>
+            {confirm && (
+              <Button asChild>
+                <Link to={moviesPath(confirm.genre)}>Xem các phim này</Link>
+              </Button>
+            )}
+          </>
         }
       />
     </>

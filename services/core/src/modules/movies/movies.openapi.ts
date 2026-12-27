@@ -70,6 +70,17 @@ export function registerMoviesOpenApi(registry: OpenAPIRegistry) {
     },
     {
       method: 'get',
+      path: '/api/v1/movies/{movieId}/related',
+      summary: 'Phim cùng thể loại (tối đa 4), phim đang có suất đứng trước',
+      request: { params: movieParamsSchema },
+      responses: {
+        200: json('Phim cùng thể loại', movieItemsResponseSchema),
+        400: invalid,
+        404: movieNotFound,
+      },
+    },
+    {
+      method: 'get',
       path: '/api/v1/genres',
       summary: 'Danh sách thể loại',
       responses: { 200: json('Thể loại', genreListResponseSchema) },
@@ -123,6 +134,7 @@ export function registerMoviesOpenApi(registry: OpenAPIRegistry) {
         200: json('Phim đã sửa', adminMovieResponseSchema),
         400: invalid,
         404: movieNotFound,
+        409: json('Ngày khởi chiếu muộn hơn suất đã xếp', errorSchema),
       },
     },
     {

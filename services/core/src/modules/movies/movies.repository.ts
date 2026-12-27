@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 import {
   MAX_CINEMA_UNIT_PRICE,
   MOVIE_SUGGESTION_LIMIT,
+  RELATED_MOVIE_LIMIT,
   TIME_SLOT_HOURS,
   type AdminGenreDto,
   type AdminMovieDto,
@@ -11,9 +12,11 @@ import {
   type MovieInput,
   type MovieListQuery,
   type MovieUpdate,
+  type NextShowtimeDto,
 } from '@skycinema/contracts';
 import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
 import {
+  ADMIN_ORDER_BY,
   escapeLike,
   MovieError,
   ORDER_BY,
@@ -42,7 +45,16 @@ interface MovieRow {
   created_at: Date;
   updated_at: Date;
   showtime_count?: string | number;
+  upcoming_showtime_count?: string;
+  upcoming_booking_count?: string;
 }
+
+type ShowtimeFilters = Partial<
+  Pick<MovieListQuery, 'cinemaId' | 'date' | 'format' | 'timeSlot'>
+>;
+
+const FEATURED_FALLBACK_LIMIT = 7;
+const PEOPLE_SEARCH_MIN_LENGTH = 3;
 
 const MOVIE_COLUMNS: Record<keyof MovieInput, string> = {
   title: 'title',
@@ -71,12 +83,23 @@ function selectMovies(db: Knex) {
   );
 }
 
-function whereSearch(query: Knex.QueryBuilder, q: string | undefined) {
+const TITLE_MATCH = `m.search_text LIKE '%' || lower(immutable_unaccent(?)) || '%'`;
+const TITLE_PREFIX = `m.search_text LIKE lower(immutable_unaccent(?)) || '%'`;
+const PEOPLE_MATCH = `lower(immutable_unaccent(' ' || concat_ws(', ', m.director, m.cast_members)))
+  LIKE '% ' || lower(immutable_unaccent(?)) || '%'`;
+
+function whereTitle(query: Knex.QueryBuilder, q: string | undefined) {
+  if (q) query.whereRaw(TITLE_MATCH, [escapeLike(q)]);
+}
+
+function whereTitleOrPeople(query: Knex.QueryBuilder, q: string | undefined) {
   if (!q) return;
-  query.whereRaw(
-    `m.search_text LIKE '%' || lower(immutable_unaccent(?)) || '%'`,
-    [escapeLike(q)],
-  );
+  if (q.length < PEOPLE_SEARCH_MIN_LENGTH) {
+    whereTitle(query, q);
+    return;
+  }
+  const term = escapeLike(q);
+  query.whereRaw(`(${TITLE_MATCH} OR ${PEOPLE_MATCH})`, [term, term]);
 }
 
 function whereGenre(db: Knex, query: Knex.QueryBuilder, genreId?: string) {
@@ -107,20 +130,15 @@ function availableSeats(db: Knex) {
     .whereRaw('seat.room_id = s.room_id AND seat.is_available');
 }
 
-function whereShowing(
+function openShowtimes(
   db: Knex,
-  query: Knex.QueryBuilder,
-  filters: MovieListQuery,
+  { cinemaId, date, format, timeSlot }: ShowtimeFilters = {},
 ) {
-  const { cinemaId, date, format, timeSlot } = filters;
-  if (!cinemaId && !date && !format && !timeSlot) return;
   const local = `(s.starts_at AT TIME ZONE '${VN_TIME_ZONE}')`;
   const showtimes = db('showtimes as s')
     .join('rooms as r', 'r.id', 's.room_id')
     .join('cinemas as c', 'c.id', 'r.cinema_id')
-    .select(db.raw('1'))
-    .whereRaw('s.movie_id = m.id')
-    .andWhere({
+    .where({
       's.status': 'on_sale',
       'r.is_active': true,
       'c.is_active': true,
@@ -138,7 +156,52 @@ function whereShowing(
     showtimes.andWhereRaw(`extract(hour from ${local}) >= ?`, [from]);
     showtimes.andWhereRaw(`extract(hour from ${local}) < ?`, [to]);
   }
-  query.whereExists(showtimes);
+  return showtimes;
+}
+
+function showtimesOfMovie(db: Knex, filters?: ShowtimeFilters) {
+  return openShowtimes(db, filters)
+    .select(db.raw('1'))
+    .whereRaw('s.movie_id = m.id');
+}
+
+function whereShowing(
+  db: Knex,
+  query: Knex.QueryBuilder,
+  filters: ShowtimeFilters,
+) {
+  const { cinemaId, date, format, timeSlot } = filters;
+  if (!cinemaId && !date && !format && !timeSlot) return;
+  query.whereExists(showtimesOfMovie(db, filters));
+}
+
+function orderByShowing(db: Knex, query: Knex.QueryBuilder) {
+  query.orderByRaw('EXISTS ? DESC', [showtimesOfMovie(db)]);
+}
+
+async function loadNextShowtimes(
+  db: Knex,
+  movieIds: string[],
+  filters?: ShowtimeFilters,
+) {
+  if (movieIds.length === 0) return new Map<string, NextShowtimeDto>();
+  const rows = await openShowtimes(db, filters)
+    .whereIn('s.movie_id', movieIds)
+    .distinctOn('s.movie_id')
+    .orderBy(['s.movie_id', 's.starts_at', 's.id'])
+    .select<
+      { movie_id: string; id: string; starts_at: Date; cinema_name: string }[]
+    >('s.movie_id', 's.id', 's.starts_at', 'c.name as cinema_name');
+  return new Map(
+    rows.map((row) => [
+      row.movie_id,
+      {
+        id: row.id,
+        startsAtIso: row.starts_at.toISOString(),
+        cinemaName: row.cinema_name,
+      },
+    ]),
+  );
 }
 
 async function loadGenres(db: Knex, movieIds: string[]) {
@@ -185,6 +248,8 @@ function toAdminMovie(row: MovieRow, genres: GenreDto[]): AdminMovieDto {
   return {
     ...toMovie(row, genres),
     showtimeCount: Number(row.showtime_count ?? 0),
+    upcomingShowtimeCount: Number(row.upcoming_showtime_count ?? 0),
+    upcomingBookingCount: Number(row.upcoming_booking_count ?? 0),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -200,6 +265,25 @@ async function withGenres<T>(
     rows.map((row) => row.id),
   );
   return rows.map((row) => toDto(row, genres.get(row.id) ?? []));
+}
+
+async function withNextShowtimes(
+  db: Knex,
+  rows: MovieRow[],
+  filters?: ShowtimeFilters,
+): Promise<MovieDto[]> {
+  const [movies, showtimes] = await Promise.all([
+    withGenres(db, rows, toMovie),
+    loadNextShowtimes(
+      db,
+      rows.map((row) => row.id),
+      filters,
+    ),
+  ]);
+  return movies.map((movie) => ({
+    ...movie,
+    nextShowtime: showtimes.get(movie.id) ?? null,
+  }));
 }
 
 async function paginate(
@@ -255,10 +339,76 @@ function showtimeCount(db: Knex) {
     .as('showtime_count');
 }
 
+function upcomingShowtimes(db: Knex) {
+  return db('showtimes as s')
+    .whereRaw('s.movie_id = m.id AND s.starts_at > now()')
+    .andWhere('s.status', 'on_sale');
+}
+
+function adminCounts(db: Knex) {
+  return [
+    showtimeCount(db),
+    upcomingShowtimes(db).count('*').as('upcoming_showtime_count'),
+    upcomingShowtimes(db)
+      .joinRaw('JOIN bookings AS b ON b.showtime_id = s.id::text')
+      .andWhere('b.status', 'confirmed')
+      .count('*')
+      .as('upcoming_booking_count'),
+  ];
+}
+
+function whereCondition(
+  db: Knex,
+  query: Knex.QueryBuilder,
+  condition: AdminMovieListQuery['condition'],
+) {
+  switch (condition) {
+    case 'now-showing':
+      query.whereRaw(`m.release_date <= ${TODAY_VN}`);
+      break;
+    case 'coming-soon':
+      query.whereRaw(`m.release_date > ${TODAY_VN}`);
+      break;
+    case 'no-showtimes':
+      query.whereNotExists(upcomingShowtimes(db).select(db.raw('1')));
+      break;
+    case 'featured':
+      query.whereNotNull('m.featured_rank');
+      break;
+    case 'missing-media':
+      query.whereRaw('(m.poster_url IS NULL OR m.trailer_url IS NULL)');
+      break;
+  }
+}
+
+async function assertReleaseBeforeShowtimes(
+  trx: Knex,
+  movieId: string,
+  releaseDate: string,
+) {
+  const row = await trx('showtimes')
+    .where({ movie_id: movieId })
+    .whereNot({ status: 'cancelled' })
+    .first<{ first_date: string | null }>(
+      trx.raw(
+        `to_char(min(starts_at AT TIME ZONE '${VN_TIME_ZONE}'), 'YYYY-MM-DD') as first_date`,
+      ),
+    );
+  const firstDate = row?.first_date;
+  if (!firstDate || releaseDate <= firstDate) return;
+  const shown = firstDate.split('-').reverse().join('/');
+  throw new MovieError(
+    409,
+    'RELEASE_AFTER_SHOWTIME',
+    `Phim đã có suất chiếu từ ${shown}. Chọn ngày khởi chiếu không muộn hơn ngày này.`,
+    { firstShowtimeDate: firstDate },
+  );
+}
+
 export function createMoviesRepository(db: Knex) {
   async function getAdminMovie(movieId: string, database: Knex = db) {
     const row: MovieRow | undefined = await selectMovies(database)
-      .select(showtimeCount(database))
+      .select(adminCounts(database))
       .where('m.id', movieId)
       .first();
     if (!row)
@@ -275,16 +425,22 @@ export function createMoviesRepository(db: Knex) {
           ? `m.release_date <= ${TODAY_VN}`
           : `m.release_date > ${TODAY_VN}`,
       );
-      whereSearch(base, query.q);
+      whereTitleOrPeople(base, query.q);
       whereGenre(db, base, query.genreId);
       whereShowing(db, base, query);
+      if (!query.sort && query.q) {
+        base.orderByRaw(`(${TITLE_MATCH}) DESC`, [escapeLike(query.q)]);
+      }
+      if (!query.sort && query.releaseState === 'now-showing') {
+        orderByShowing(db, base);
+      }
       base.orderByRaw(`${ORDER_BY[resolveSort(query)]}, m.id ASC`);
       const { rows, pagination } = await paginate(
         base,
         query.page,
         query.pageSize,
       );
-      return { data: await withGenres(db, rows, toMovie), pagination };
+      return { data: await withNextShowtimes(db, rows, query), pagination };
     },
 
     async listFeatured() {
@@ -292,16 +448,25 @@ export function createMoviesRepository(db: Knex) {
         .where('m.status', 'active')
         .whereNotNull('m.featured_rank')
         .orderByRaw(`${ORDER_BY.featured}, m.id ASC`);
-      return { data: await withGenres(db, rows, toMovie) };
+      if (rows.length > 0) return { data: await withNextShowtimes(db, rows) };
+      const nowShowing: MovieRow[] = await selectMovies(db)
+        .where('m.status', 'active')
+        .whereRaw(`m.release_date <= ${TODAY_VN}`)
+        .modify((query) => orderByShowing(db, query))
+        .orderByRaw(
+          `(m.poster_url IS NOT NULL) DESC, ${ORDER_BY['-releaseDate']}, m.id ASC`,
+        )
+        .limit(FEATURED_FALLBACK_LIMIT);
+      return { data: await withNextShowtimes(db, nowShowing) };
     },
 
     async suggest(q: string) {
       const rows: MovieRow[] = await selectMovies(db)
         .where('m.status', 'active')
-        .modify((query) => whereSearch(query, q))
+        .modify((query) => whereTitleOrPeople(query, q))
         .orderByRaw(
-          `m.search_text LIKE lower(immutable_unaccent(?)) || '%' DESC, m.title ASC`,
-          [escapeLike(q)],
+          `(${TITLE_PREFIX}) DESC, (${TITLE_MATCH}) DESC, m.title ASC`,
+          [escapeLike(q), escapeLike(q)],
         )
         .limit(MOVIE_SUGGESTION_LIMIT);
       return { data: await withGenres(db, rows, toMovie) };
@@ -313,8 +478,31 @@ export function createMoviesRepository(db: Knex) {
         .first();
       if (!row)
         throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
-      const [movie] = await withGenres(db, [row], toMovie);
+      const [movie] = await withNextShowtimes(db, [row]);
       return movie;
+    },
+
+    async related(movieId: string) {
+      const source = await db('movies')
+        .where({ id: movieId, status: 'active' })
+        .first('id');
+      if (!source)
+        throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
+      const sharedGenres = db('movie_genres as other')
+        .join('movie_genres as own', 'own.genre_id', 'other.genre_id')
+        .where('own.movie_id', movieId)
+        .whereNot('other.movie_id', movieId)
+        .groupBy('other.movie_id')
+        .select('other.movie_id')
+        .count('* as total')
+        .as('shared');
+      const rows: MovieRow[] = await selectMovies(db)
+        .join(sharedGenres, 'shared.movie_id', 'm.id')
+        .where('m.status', 'active')
+        .modify((query) => orderByShowing(db, query))
+        .orderByRaw(`shared.total DESC, ${ORDER_BY['-releaseDate']}, m.id ASC`)
+        .limit(RELATED_MOVIE_LIMIT);
+      return { data: await withNextShowtimes(db, rows) };
     },
 
     async listGenres() {
@@ -325,14 +513,12 @@ export function createMoviesRepository(db: Knex) {
     },
 
     async listAdmin(query: AdminMovieListQuery) {
-      const base = selectMovies(db).select(showtimeCount(db));
-      whereSearch(base, query.q);
+      const base = selectMovies(db).select(adminCounts(db));
+      whereTitle(base, query.q);
       whereGenre(db, base, query.genreId);
       if (query.status) base.where('m.status', query.status);
-      base.orderBy([
-        { column: 'm.created_at', order: 'desc' },
-        { column: 'm.id', order: 'asc' },
-      ]);
+      whereCondition(db, base, query.condition);
+      base.orderByRaw(`${ADMIN_ORDER_BY[query.sort]}, m.id ASC`);
       const { rows, pagination } = await paginate(
         base,
         query.page,
@@ -355,12 +541,21 @@ export function createMoviesRepository(db: Knex) {
 
     update(movieId: string, input: MovieUpdate) {
       return db.transaction(async (trx) => {
-        const updated = await trx('movies')
+        const current = await trx('movies')
           .where({ id: movieId })
-          .update({ ...toColumns(input), updated_at: trx.fn.now() });
-        if (updated === 0) {
+          .forNoKeyUpdate()
+          .first<{ release_date: string } | undefined>(
+            trx.raw(`to_char(release_date, 'YYYY-MM-DD') as release_date`),
+          );
+        if (!current) {
           throw new MovieError(404, 'MOVIE_NOT_FOUND', 'Không tìm thấy phim');
         }
+        if (input.releaseDate && input.releaseDate > current.release_date) {
+          await assertReleaseBeforeShowtimes(trx, movieId, input.releaseDate);
+        }
+        await trx('movies')
+          .where({ id: movieId })
+          .update({ ...toColumns(input), updated_at: trx.fn.now() });
         if (input.genreIds) await replaceGenres(trx, movieId, input.genreIds);
         return getAdminMovie(movieId, trx);
       });

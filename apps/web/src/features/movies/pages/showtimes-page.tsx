@@ -12,12 +12,13 @@ import { formatDateKeyLabel, formatDuration } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
 import { DateStrip } from '../components/date-strip';
 import { Poster } from '../components/poster';
-import { ShowtimeList } from '../components/showtime-button';
+import { EndTimeNote, ShowtimeList } from '../components/showtime-button';
 import { ShowtimeFilterBar } from '../components/showtime-filter-bar';
 import { groupByCinema, ShowtimeGroups } from '../components/showtime-group';
 import {
   useCinemas,
   useShowtimeDates,
+  useShowtimeMovies,
   useShowtimes,
 } from '../hooks/use-showtimes';
 import {
@@ -187,19 +188,26 @@ export default function ShowtimesPage() {
   const demo = useDemoState();
   const dates = useShowtimeDates();
   const cinemas = useCinemas();
-  const date = resolveDate(filters.date, dates.data ?? []);
+  const movies = useShowtimeMovies();
+  const movie = movies.data?.find(({ id }) => id === filters.movieId);
+  const date = resolveDate(
+    filters.date ?? movie?.dates[0] ?? null,
+    dates.data ?? [],
+  );
+  const waitingForMovie = filters.movieId !== null && movies.isPending;
   const showtimes = useShowtimes(
     {
+      movieId: movie?.id,
       date,
       cinemaId: filters.cinemaId,
       format: filters.format,
       timeSlot: filters.timeSlot,
     },
-    { enabled: date !== null, demoState: demo.state },
+    { enabled: date !== null && !waitingForMovie, demoState: demo.state },
   );
 
   const canClear = Boolean(
-    filters.cinemaId || filters.format || filters.timeSlot,
+    movie || filters.cinemaId || filters.format || filters.timeSlot,
   );
 
   function update(changes: Partial<ShowtimeFilters>) {
@@ -209,7 +217,12 @@ export default function ShowtimesPage() {
   }
 
   function clearFilters() {
-    update({ cinemaId: null, format: null, timeSlot: null });
+    update({
+      movieId: null,
+      cinemaId: null,
+      format: null,
+      timeSlot: null,
+    });
   }
 
   function renderList() {
@@ -225,6 +238,7 @@ export default function ShowtimesPage() {
               onClick={() => {
                 void showtimes.refetch();
                 void dates.refetch();
+                void movies.refetch();
                 void cinemas.refetch();
               }}
             >
@@ -240,6 +254,23 @@ export default function ShowtimesPage() {
     if (!showtimes.data || !cinemas.data) return <ListSkeleton />;
 
     if (showtimes.data.length === 0) {
+      const nextDate = movie?.dates.find((day) => day !== date);
+      if (movie && nextDate && !movie.dates.includes(date ?? '')) {
+        return (
+          <EmptyState
+            title={`${movie.title} không chiếu vào ${date ? formatDateKeyLabel(date) : 'ngày này'}`}
+            description="Các ngày có suất của phim được tô đậm trên dải ngày."
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => update({ date: nextDate })}
+              >
+                Xem {formatDateKeyLabel(nextDate)}
+              </Button>
+            }
+          />
+        );
+      }
       return canClear ? (
         <EmptyState
           title="Không có suất chiếu phù hợp"
@@ -266,6 +297,7 @@ export default function ShowtimesPage() {
           showtimes.isPlaceholderData && 'opacity-60',
         )}
       >
+        <EndTimeNote className="pt-5" />
         <View showtimes={showtimes.data} cinemas={cinemas.data} />
       </div>
     );
@@ -277,7 +309,8 @@ export default function ShowtimesPage() {
       <SkyBand title="Lịch chiếu" />
       <div className="page-container pt-6 pb-14 md:pt-8 md:pb-16">
         <ShowtimeFilterBar
-          value={filters}
+          value={{ ...filters, movieId: movie?.id }}
+          movies={movies.data ?? []}
           onChange={update}
           showTimeSlot
           onClear={clearFilters}
@@ -290,6 +323,7 @@ export default function ShowtimesPage() {
               dates={dates.data}
               value={date}
               onChange={(day) => update({ date: day })}
+              isEmpty={movie && ((day) => !movie.dates.includes(day))}
             />
           ) : (
             <Skeleton className="h-14 w-full max-w-xl" />
