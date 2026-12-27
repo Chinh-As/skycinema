@@ -31,14 +31,15 @@ Tham số của `GET /api/v1/movies` (tham số lạ → 400):
 | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `releaseState`                                                                                                      | `now-showing` \| `coming-soon` (so ngày giờ Việt Nam)                                                                                                           | `now-showing`                                      |
 | `q`                                                                                                                 | ≤ 100 ký tự, không phân biệt dấu/hoa thường. Tìm theo tên phim, tên gốc; từ 3 ký tự thì tìm thêm đầu từ trong tên đạo diễn, diễn viên. Khớp tên phim đứng trước |                                                    |
-| `genreId`                                                                                                           | UUID thể loại                                                                                                                                                   |                                                    |
+| `genreId`                                                                                                           | Một hoặc nhiều UUID thể loại, cách nhau bằng dấu phẩy (tối đa 20). Phim thuộc ít nhất một thể loại được giữ lại                                                 |                                                    |
 | `cinemaId`, `date` (`YYYY-MM-DD`), `format` (`2D`/`3D`/`IMAX`), `timeSlot` (`morning`/`afternoon`/`evening`/`late`) | Chỉ giữ phim có một suất còn đặt được online khớp mọi điều kiện: đang mở bán, đủ giá, phòng có ghế khả dụng, rạp và phòng hoạt động, còn hơn 15 phút mới chiếu  |                                                    |
-| `sort`                                                                                                              | `featured` \| `releaseDate` \| `-releaseDate` \| `title`                                                                                                        | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
+| `sort`                                                                                                              | `featured` \| `nextShowtime` \| `releaseDate` \| `-releaseDate` \| `title` \| `duration`                                                                        | `featured` (đang chiếu), `releaseDate` (sắp chiếu) |
 | `page`, `pageSize`                                                                                                  | Số nguyên ≥ 1; `pageSize` ≤ 100                                                                                                                                 | 1, 12                                              |
 
 Danh sách, phim nổi bật và chi tiết kèm `nextShowtime` (`id`, `startsAtIso`, `cinemaName`): suất gần nhất còn đặt được
 online, tính trong phạm vi bộ lọc đang chọn; không có suất thì `null`. Khi không truyền `sort`, phim đang chiếu có suất
-đứng trước phim chưa có suất.
+đứng trước phim chưa có suất. `sort=nextShowtime` xếp theo suất gần nhất khớp bộ lọc, phim chưa có suất đứng cuối; nếu có
+`q` thì phim khớp tên vẫn đứng trước.
 
 Danh sách, phim nổi bật và thể loại trả `Cache-Control: public, max-age=0, s-maxage=10, must-revalidate` kèm `ETag`: trình
 duyệt luôn hỏi lại và nhận 304 nếu dữ liệu chưa đổi, CDN giữ bản chung tối đa 10 giây. Admin sửa phim thì khách thấy bản

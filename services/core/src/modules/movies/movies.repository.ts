@@ -102,13 +102,17 @@ function whereTitleOrPeople(query: Knex.QueryBuilder, q: string | undefined) {
   query.whereRaw(`(${TITLE_MATCH} OR ${PEOPLE_MATCH})`, [term, term]);
 }
 
-function whereGenre(db: Knex, query: Knex.QueryBuilder, genreId?: string) {
-  if (!genreId) return;
+function whereGenre(
+  db: Knex,
+  query: Knex.QueryBuilder,
+  genreIds: readonly string[] = [],
+) {
+  if (genreIds.length === 0) return;
   query.whereExists(
     db('movie_genres as mg')
       .select(db.raw('1'))
       .whereRaw('mg.movie_id = m.id')
-      .andWhere('mg.genre_id', genreId),
+      .whereIn('mg.genre_id', genreIds),
   );
 }
 
@@ -186,6 +190,20 @@ function whereShowing(
 
 function orderByShowing(db: Knex, query: Knex.QueryBuilder) {
   query.orderByRaw('EXISTS ? DESC', [showtimesOfMovie(db)]);
+}
+
+function orderByNextShowtime(
+  db: Knex,
+  query: Knex.QueryBuilder,
+  filters: ShowtimeFilters,
+) {
+  query.orderByRaw('? ASC NULLS LAST', [
+    openShowtimes(db, filters)
+      .select('s.starts_at')
+      .whereRaw('s.movie_id = m.id')
+      .orderByRaw('EXISTS ? DESC, s.starts_at', [unsoldSeats(db)])
+      .limit(1),
+  ]);
 }
 
 async function loadNextShowtimes(
@@ -439,12 +457,13 @@ export function createMoviesRepository(db: Knex) {
       whereTitleOrPeople(base, query.q);
       whereGenre(db, base, query.genreId);
       whereShowing(db, base, query);
-      if (!query.sort && query.q) {
+      if (query.q && (!query.sort || query.sort === 'nextShowtime')) {
         base.orderByRaw(`(${TITLE_MATCH}) DESC`, [escapeLike(query.q)]);
       }
       if (!query.sort && query.releaseState === 'now-showing') {
         orderByShowing(db, base);
       }
+      if (query.sort === 'nextShowtime') orderByNextShowtime(db, base, query);
       base.orderByRaw(`${ORDER_BY[resolveSort(query)]}, m.id ASC`);
       const { rows, pagination } = await paginate(
         base,
@@ -526,7 +545,7 @@ export function createMoviesRepository(db: Knex) {
     async listAdmin(query: AdminMovieListQuery) {
       const base = selectMovies(db).select(adminCounts(db));
       whereTitle(base, query.q);
-      whereGenre(db, base, query.genreId);
+      whereGenre(db, base, query.genreId ? [query.genreId] : []);
       if (query.status) base.where('m.status', query.status);
       whereCondition(db, base, query.condition);
       base.orderByRaw(`${ADMIN_ORDER_BY[query.sort]}, m.id ASC`);

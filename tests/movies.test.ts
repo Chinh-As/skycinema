@@ -301,6 +301,42 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
       expect(errorCode(response.body)).toBe('VALIDATION_ERROR');
     });
 
+    it('returns movies that have any of the chosen genres', async () => {
+      const list = async (query: Record<string, string>) => {
+        const response = await request(app)
+          .get('/api/v1/movies')
+          .query({ pageSize: '100', ...query })
+          .expect(200);
+        return movieListResponseSchema.parse(response.body).data;
+      };
+      const all = await list({});
+      const [first, second] = [
+        ...new Set(all.flatMap((m) => m.genres.map((genre) => genre.id))),
+      ];
+      const has = (id: string) => (m: (typeof all)[number]) =>
+        m.genres.some((genre) => genre.id === id);
+      const both = await list({ genreId: `${first},${second}` });
+      expect(both.map((m) => m.id).sort()).toEqual(
+        all
+          .filter((m) => has(first!)(m) || has(second!)(m))
+          .map((m) => m.id)
+          .sort(),
+      );
+      expect(both.length).toBeGreaterThan(
+        both.filter((m) => has(first!)(m) && has(second!)(m)).length,
+      );
+    });
+
+    it('sorts by duration', async () => {
+      const response = await request(app)
+        .get('/api/v1/movies?sort=duration&pageSize=100')
+        .expect(200);
+      const minutes = movieListResponseSchema
+        .parse(response.body)
+        .data.map((m) => m.durationMinutes);
+      expect(minutes).toEqual([...minutes].sort((a, b) => a - b));
+    });
+
     it('filters by upcoming showtimes', async () => {
       const showing = await request(app)
         .get('/api/v1/movies?format=2D')
@@ -1012,6 +1048,29 @@ describe.skipIf(!runPgTests)('Movies API with PostgreSQL', () => {
       expect(await nextOf({ format: '2D' })).toMatchObject({
         startsAtIso: new Date(`${tomorrow}T20:30:00+07:00`).toISOString(),
       });
+    });
+
+    it('sorts by the nearest showtime matching the filters', async () => {
+      const list = async (query: Record<string, string>) => {
+        const response = await request(app)
+          .get('/api/v1/movies')
+          .query({ sort: 'nextShowtime', pageSize: '100', ...query })
+          .expect(200);
+        return movieListResponseSchema.parse(response.body).data;
+      };
+      expect(
+        (await list({ cinemaId, format: '2D' })).map((item) => item.id),
+      ).toEqual([movie(2), movie(7)]);
+
+      const starts = (await list({})).map(
+        (item) => item.nextShowtime?.startsAtIso ?? null,
+      );
+      const open = starts.filter((value) => value !== null);
+      expect(open.length).toBeGreaterThan(1);
+      expect(open).toEqual([...open].sort());
+      expect(starts.slice(open.length).every((value) => value === null)).toBe(
+        true,
+      );
     });
 
     it('lists filter options that match the public schedule', async () => {

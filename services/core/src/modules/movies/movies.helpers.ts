@@ -12,6 +12,8 @@ export const ORDER_BY: Record<MovieSort, string> = {
   releaseDate: 'm.release_date ASC, m.title ASC',
   '-releaseDate': 'm.release_date DESC, m.title ASC',
   title: 'm.title ASC',
+  duration: 'm.duration_minutes ASC, m.title ASC',
+  nextShowtime: 'm.release_date DESC, m.title ASC',
 };
 
 export const ADMIN_ORDER_BY: Record<AdminMovieSort, string> = {

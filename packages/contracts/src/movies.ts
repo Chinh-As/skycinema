@@ -8,13 +8,27 @@ export const AGE_RATING_NOTES: Record<(typeof AGE_RATINGS)[number], string> = {
   T16: 'Dành cho người từ đủ 16 tuổi',
   T18: 'Dành cho người từ đủ 18 tuổi',
 };
+export function genreLabel(name: string) {
+  const label = name.trim().replace(/^phim\s+/i, '');
+  if (label === name.trim()) return label;
+  return label
+    .split(' ')
+    .map((word, index) => {
+      const isAbbreviation = word.length > 1 && word === word.toUpperCase();
+      return index === 0 || isAbbreviation ? word : word.toLowerCase();
+    })
+    .join(' ');
+}
+
 export const MOVIE_STATUSES = ['draft', 'active', 'inactive'] as const;
 export const RELEASE_STATES = ['now-showing', 'coming-soon'] as const;
 export const MOVIE_SORTS = [
   'featured',
+  'nextShowtime',
   'releaseDate',
   '-releaseDate',
   'title',
+  'duration',
 ] as const;
 export const ADMIN_MOVIE_SORTS = [
   'created',
@@ -43,6 +57,7 @@ export const RELATED_MOVIE_LIMIT = 4;
 export const LOW_SEATS_RATIO = 0.1;
 export const SEAT_AVAILABILITIES = ['low', 'sold-out'] as const;
 export const MOVIE_GENRES_MAX = 5;
+export const MOVIE_GENRE_FILTER_MAX = 20;
 
 const id = z.uuid();
 const IMAGE_URL = /^(https?:\/\/|\/)\S+$/;
@@ -142,10 +157,19 @@ export const genreInputSchema = z.strictObject({ name: genreNameSchema });
 export const movieParamsSchema = z.object({ movieId: id });
 export const genreParamsSchema = z.object({ genreId: id });
 
+const genreFilter = z.preprocess(
+  (value) => (typeof value === 'string' ? value.split(',') : value),
+  z
+    .array(id)
+    .max(MOVIE_GENRE_FILTER_MAX)
+    .transform((ids) => [...new Set(ids)])
+    .optional(),
+);
+
 export const movieListQuerySchema = z.strictObject({
   releaseState: z.enum(RELEASE_STATES).default('now-showing'),
   q: z.string().trim().max(100).optional(),
-  genreId: id.optional(),
+  genreId: genreFilter,
   cinemaId: id.optional(),
   date: z.iso.date().optional(),
   format: z.enum(SHOWTIME_FORMATS).optional(),

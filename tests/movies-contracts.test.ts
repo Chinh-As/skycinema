@@ -133,8 +133,19 @@ describe('movie list query schema', () => {
     ['unknown parameter', { orderBy: 'title' }],
     ['non-uuid cinema', { cinemaId: '1 OR 1=1' }],
     ['bad date', { date: '2026-13-01' }],
+    ['non-uuid genre in a list', { genreId: `${genreId},1 OR 1=1` }],
   ])('rejects %s', (_name, query) => {
     expect(movieListQuerySchema.safeParse(query).success).toBe(false);
+  });
+
+  it('reads one or many genres without duplicates', () => {
+    const other = '00000000-0000-4000-8000-000000000202';
+    expect(movieListQuerySchema.parse({ genreId }).genreId).toEqual([genreId]);
+    expect(
+      movieListQuerySchema.parse({ genreId: `${genreId},${other},${genreId}` })
+        .genreId,
+    ).toEqual([genreId, other]);
+    expect(movieListQuerySchema.parse({}).genreId).toBeUndefined();
   });
 
   it('accepts a search text with SQL characters as data', () => {
@@ -147,7 +158,14 @@ describe('movie list query schema', () => {
 describe('movie helpers', () => {
   it('maps every allowed sort to a fixed ORDER BY', () => {
     expect(Object.keys(ORDER_BY).sort()).toEqual(
-      ['-releaseDate', 'featured', 'releaseDate', 'title'].sort(),
+      [
+        '-releaseDate',
+        'duration',
+        'featured',
+        'nextShowtime',
+        'releaseDate',
+        'title',
+      ].sort(),
     );
   });
 
