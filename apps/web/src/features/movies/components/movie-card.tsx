@@ -47,7 +47,7 @@ export function MovieCard({
         <Link
           to={detailPath}
           state={linkState}
-          className="line-clamp-2 min-h-6 rounded-sm hover:underline hover:underline-offset-4"
+          className="line-clamp-2 min-h-6 rounded-sm wrap-anywhere hover:underline hover:underline-offset-4"
         >
           {movie.title}
         </Link>

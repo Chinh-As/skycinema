@@ -227,11 +227,15 @@ export function ActiveConditions({ filters, onChange }: FilterProps) {
           key={key}
           type="button"
           onClick={() => onChange({ [key]: null })}
-          className={cn(pillClasses, pillTones.glass, 'pr-3')}
+          className={cn(
+            pillClasses,
+            pillTones.glass,
+            'max-w-full pr-3 text-left whitespace-normal',
+          )}
         >
           <span className="sr-only">Bỏ lọc </span>
           {conditionLabel(key, filters, cinemas.data ?? [])}
-          <X aria-hidden="true" className="size-4" />
+          <X aria-hidden="true" className="size-4 shrink-0" />
         </button>
       ))}
       <Button

@@ -18,7 +18,7 @@ export function ComparisonTable({
 }: ComparisonTableProps) {
   const { say } = voiceOf(language);
   return (
-    <div className="rounded-2xl border border-border bg-accent/45 p-3 text-foreground">
+    <div className="rounded-2xl border border-border bg-accent/45 p-3 wrap-anywhere text-foreground">
       <table className="w-full table-fixed text-left text-sm leading-5">
         <caption className="sr-only">
           {say('So sánh', 'Comparing')}{' '}
@@ -61,7 +61,7 @@ export function ComparisonTable({
               {row.values.map((value, index) => (
                 <td
                   key={movies[index]?.id}
-                  className="px-1.5 py-2 align-top font-semibold break-words"
+                  className="px-1.5 py-2 align-top font-semibold"
                 >
                   {value}
                 </td>

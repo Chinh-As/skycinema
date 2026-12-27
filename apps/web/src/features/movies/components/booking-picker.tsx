@@ -196,7 +196,7 @@ export function BookingPicker({
 
   return (
     <div
-      className="relative lg:not-first:before:absolute lg:not-first:before:inset-y-1 lg:not-first:before:left-0 lg:not-first:before:w-px lg:not-first:before:bg-glass-rule"
+      className="relative min-w-0 xl:not-first:before:absolute xl:not-first:before:inset-y-1 xl:not-first:before:left-0 xl:not-first:before:w-px xl:not-first:before:bg-glass-rule"
       onBlur={(event) => {
         if (open && !event.currentTarget.contains(event.relatedTarget))
           onClose();
@@ -235,7 +235,7 @@ export function BookingPicker({
           >
             {label}
           </span>
-          <span className="block truncate text-base leading-6 font-semibold text-foreground lg:text-[17px]">
+          <span className="line-clamp-2 text-base leading-6 font-semibold wrap-anywhere text-foreground lg:text-[17px]">
             {valueText ?? placeholder}
           </span>
         </span>

@@ -16,12 +16,12 @@ function TicketBody({
 }) {
   return (
     <>
-      <span className="flex h-[47px] items-center gap-1 px-4 whitespace-nowrap tabular-nums">
-        <span className="text-[22px] font-semibold">
+      <span className="flex h-[47px] items-center gap-1 px-4 whitespace-nowrap tabular-nums max-[359px]:px-2.5">
+        <span className="text-[22px] font-semibold max-[359px]:text-lg">
           {formatTime(showtime.startsAt)}
         </span>
         {showtime.endsAt && (
-          <span className="showtime-ticket-soft text-[13px]">
+          <span className="showtime-ticket-soft text-[13px] max-[359px]:text-xs">
             <span aria-hidden="true">– </span>
             <span className="sr-only">, dự kiến kết thúc </span>
             {formatTime(showtime.endsAt)}
@@ -29,7 +29,7 @@ function TicketBody({
         )}
       </span>
       <span className="showtime-ticket-tear mx-3" />
-      <span className="grid flex-1 content-start gap-0.5 px-4 pt-2 pb-2.5 text-[13px]">
+      <span className="grid flex-1 content-start gap-0.5 px-4 pt-2 pb-2.5 text-[13px] max-[359px]:px-2.5">
         <span>
           {showtime.roomName} · {showtime.format}
         </span>

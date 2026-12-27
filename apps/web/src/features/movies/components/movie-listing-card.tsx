@@ -104,7 +104,7 @@ export function MovieListingCard({
           to={detailPath}
           state={linkState}
           title={movie.title}
-          className="line-clamp-2 min-h-[2lh] rounded-sm hover:underline hover:underline-offset-4"
+          className="line-clamp-2 min-h-[2lh] rounded-sm wrap-anywhere hover:underline hover:underline-offset-4"
         >
           {movie.title}
         </Link>
@@ -114,9 +114,7 @@ export function MovieListingCard({
         <span className="whitespace-nowrap">
           {formatDuration(movie.durationMinutes)}
         </span>
-        {genre && (
-          <span className="whitespace-nowrap">{genreLabel(genre.name)}</span>
-        )}
+        {genre && <span>{genreLabel(genre.name)}</span>}
       </p>
       <p className="mt-auto flex min-h-7 items-center gap-1.5 pt-1.5 text-[13px] text-foreground md:text-sm">
         <TimeLine movie={movie} />

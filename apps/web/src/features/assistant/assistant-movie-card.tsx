@@ -39,7 +39,7 @@ function BookableMovie({ movie, language, onNavigate }: MovieCardProps) {
       >
         <Poster movie={movie} className="rounded-xl" />
       </Link>
-      <div className="grid content-start gap-2.5">
+      <div className="grid min-w-0 grid-cols-1 content-start gap-2.5 wrap-anywhere">
         <div className="grid gap-1">
           <h3 className="font-display text-xl leading-6 font-bold text-foreground">
             <Link
@@ -107,7 +107,7 @@ function BookableMovie({ movie, language, onNavigate }: MovieCardProps) {
             <Ticket aria-hidden="true" />
             {say('Chọn ghế lúc', 'Seats at')} {selected.time}
             <span className="sr-only">{selected.hint}</span>
-            <ArrowRight aria-hidden="true" />
+            <ArrowRight aria-hidden="true" className="max-[359px]:hidden" />
           </Link>
         </Button>
         <Link

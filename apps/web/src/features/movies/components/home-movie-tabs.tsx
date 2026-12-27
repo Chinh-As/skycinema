@@ -72,7 +72,7 @@ export function HomeMovieTabs({ className }: { className?: string }) {
           label="Danh sách phim"
           idBase={TAB_ID}
           variant="display"
-          className="gap-4 border-b-0 sm:gap-10"
+          className="gap-4 border-b-0 max-[359px]:gap-3 max-[359px]:[&>button]:text-[17px] sm:gap-10"
         />
         <Link
           to={tab === 'coming-soon' ? '/movies?tab=coming-soon' : '/movies'}
