@@ -56,14 +56,29 @@ export async function dispatchNextRefundJob(options: {
         claimed.payment_transaction_id,
       ),
     );
-    if (result.data.status !== 'succeeded')
-      throw new Error('REFUND_NOT_COMPLETED');
     if (
       result.data.paymentId !== claimed.payment_transaction_id ||
       result.data.amountVnd !== Number(claimed.amount_vnd) ||
       result.data.reason !== claimed.reason
     )
       throw new Error('REFUND_RESPONSE_MISMATCH');
+    if (result.data.status === 'pending') {
+      await options
+        .database('core_refund_jobs')
+        .where({ id: claimed.id, lease_token: lease })
+        .update({
+          status: 'pending',
+          locked_until: null,
+          lease_token: null,
+          attempt_count: 0,
+          last_error_code: null,
+          next_attempt_at: new Date(now().getTime() + 30_000),
+          updated_at: now(),
+        });
+      return true;
+    }
+    if (result.data.status !== 'succeeded')
+      throw new Error('REFUND_NOT_COMPLETED');
     await updateBookingRefundProjection(options.database, {
       bookingId: claimed.booking_id,
       refundId: result.data.refundId,

@@ -21,6 +21,8 @@ export const paymentTransactionResponseSchema = z.object({
     currency: z.literal('VND'),
     status: z.enum(['pending', 'succeeded', 'failed', 'expired']),
     checkoutUrl: z.string().url(),
+    gateway: z.enum(['simulator', 'momo_sandbox']).optional(),
+    gatewayCheckoutUrl: z.string().url().nullable().optional(),
     expiresAtIso: z.string().datetime({ offset: true }),
   }),
 });

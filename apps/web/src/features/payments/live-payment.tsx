@@ -217,7 +217,37 @@ export default function LivePayment({ reference }: { reference: string }) {
               className="rounded-control border border-border"
             />
           )}
+          {waiting && transaction?.gateway === 'momo_sandbox' && (
+            <div className="space-y-3">
+              <p>
+                MoMo Sandbox — giao dịch thử nghiệm, không sử dụng tiền thật.
+                Trang tự kiểm tra kết quả từ máy chủ.
+              </p>
+              {transaction.gatewayCheckoutUrl &&
+              (() => {
+                try {
+                  const url = new URL(transaction.gatewayCheckoutUrl);
+                  return (
+                    url.origin === 'https://test-payment.momo.vn' &&
+                    !url.username &&
+                    !url.password
+                  );
+                } catch {
+                  return false;
+                }
+              })() ? (
+                <Button asChild>
+                  <a href={transaction.gatewayCheckoutUrl} rel="noreferrer">
+                    Mở MoMo Sandbox
+                  </a>
+                </Button>
+              ) : (
+                <p role="status">Đang khởi tạo giao dịch MoMo Sandbox…</p>
+              )}
+            </div>
+          )}
           {waiting &&
+            transaction?.gateway !== 'momo_sandbox' &&
             booking.canSimulatePayment &&
             // eslint-disable-next-line react-hooks/refs
             deadline > now + serverClockOffsetMsRef.current && (
