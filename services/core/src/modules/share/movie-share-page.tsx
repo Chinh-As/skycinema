@@ -1,5 +1,6 @@
 import {
   AGE_RATING_NOTES,
+  genreLabel,
   type MovieDto,
   type ScheduleItem,
 } from '@skycinema/contracts';
@@ -14,18 +15,67 @@ import {
 import { ShareLayout, SITE_NAME } from './share-layout';
 import { SCHEDULE_DAYS_MAX } from './share-styles';
 
+const SHORT_CAST = 3;
+const LONG_DESCRIPTION = 200;
+const LONG_TITLE = 26;
+
+const ICONS = {
+  back: <path d="m12 19-7-7 7-7M19 12H5" />,
+  calendar: (
+    <path d="M8 2v4M16 2v4M3 10h18M5 4h14v0a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 6v6l4 2" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0" />
+      <circle cx="12" cy="10" r="3" />
+    </>
+  ),
+  play: <path d="m6 3 14 9-14 9z" />,
+  ticket: (
+    <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2ZM13 5v2M13 17v2M13 11v2" />
+  ),
+};
+
+function Icon({ name }: { name: keyof typeof ICONS }) {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+function PaperPlane() {
+  return (
+    <svg className="plane" viewBox="0 0 236 56" aria-hidden="true">
+      <path
+        className="trail"
+        d="M2 32c22-2 38 6 58 5 24-1 34-12 30-22-3-8-15-9-20-1-6 10 6 25 26 30 30 8 62 2 92-15"
+      />
+      <path d="M176 20 234 2l-24 32-9-10z" fill="#ffd45e" />
+      <path d="M176 20 234 2l-33 22-6 14z" fill="#f0b13a" />
+      <path d="M201 24 234 2l-39 36z" fill="#c27f1e" />
+    </svg>
+  );
+}
+
 const isOpen = (showtime: ScheduleItem) => !showtime.onlineBookingClosed;
 
 function ShowtimeItem({ showtime }: { showtime: ScheduleItem }) {
   const details = (
     <>
-      <span>
+      <span className="hours">
         <strong>{formatTime(showtime.startsAtIso)}</strong>
         <span aria-hidden="true"> – </span>
         <span className="sr">, dự kiến kết thúc </span>
         {formatTime(showtime.endsAtIso)}
       </span>
-      <span>
+      <span className="place">
         {showtime.roomName} · {showtime.format}
       </span>
       {showtime.minPriceVnd !== null && (
@@ -41,7 +91,7 @@ function ShowtimeItem({ showtime }: { showtime: ScheduleItem }) {
   ) : (
     <div className="time closed">
       {details}
-      <span className="tag">Ngừng bán online</span>
+      <strong className="reason">Ngừng bán online</strong>
     </div>
   );
 }
@@ -79,7 +129,7 @@ function Schedule({
 }) {
   if (showtimes.length === 0) {
     return (
-      <p className="empty">
+      <p className="empty glass">
         {movie.releaseState === 'coming-soon'
           ? `Chưa mở bán. Phim khởi chiếu ngày ${formatDate(movie.releaseDate)}.`
           : 'Phim hiện chưa có suất chiếu.'}
@@ -93,25 +143,15 @@ function Schedule({
   return (
     <div className="schedule">
       <DayPicker days={days} />
-      <p className="note">
-        Giờ kết thúc là dự kiến, tính theo thời lượng phim.
-      </p>
       <div>
         {days.map((day) => (
           <section key={day.label} className="day">
             <h3>{day.label}</h3>
             <div className="cinemas">
               {day.cinemas.map((cinema) => (
-                <div key={cinema.id}>
+                <div key={cinema.id} className="cinema glass">
                   <h4>
-                    <svg
-                      className="icon"
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                    >
-                      <path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0" />
-                      <circle cx="12" cy="10" r="3" />
-                    </svg>
+                    <Icon name="pin" />
                     {cinema.name}
                   </h4>
                   <ul className="times">
@@ -127,6 +167,9 @@ function Schedule({
           </section>
         ))}
       </div>
+      <p className="note">
+        Giờ kết thúc là dự kiến, tính theo thời lượng phim.
+      </p>
       {truncated && (
         <p>
           <a className="link" href={`/movies/${movie.id}#showtimes`}>
@@ -144,6 +187,51 @@ function genrePath(movie: MovieDto, genreId: string) {
   return `/movies?${search}`;
 }
 
+function Story({ movie }: { movie: MovieDto }) {
+  const cast = movie.cast?.split(', ') ?? [];
+  const hasMore =
+    cast.length > SHORT_CAST || movie.description.length > LONG_DESCRIPTION;
+  return (
+    <div className="story">
+      <p className="description">{movie.description}</p>
+      {(movie.director || cast.length > 0) && (
+        <dl>
+          {movie.director && (
+            <div>
+              <dt>Đạo diễn</dt>
+              <dd>{movie.director}</dd>
+            </div>
+          )}
+          {cast.length > 0 && (
+            <div>
+              <dt>Diễn viên</dt>
+              <dd>
+                {cast.slice(0, SHORT_CAST).join(', ')}
+                {cast.length > SHORT_CAST && (
+                  <>
+                    <span className="short">…</span>
+                    <span className="full">
+                      , {cast.slice(SHORT_CAST).join(', ')}
+                    </span>
+                  </>
+                )}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {hasMore && (
+        <details className="more">
+          <summary>
+            <span className="short">Xem thêm</span>
+            <span className="full">Thu gọn</span>
+          </summary>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function MovieInfo({
   movie,
   poster,
@@ -153,8 +241,10 @@ function MovieInfo({
   poster: string | null;
   bookable: boolean;
 }) {
+  const nowShowing = movie.releaseState === 'now-showing';
   return (
     <section className="movie" aria-label="Thông tin phim">
+      <span className="glow" aria-hidden="true" />
       <div className="poster">
         {poster ? (
           <img
@@ -169,65 +259,66 @@ function MovieInfo({
         )}
       </div>
       <div className="facts">
-        <span className="tag state">
-          {movie.releaseState === 'now-showing' ? 'Đang chiếu' : 'Sắp chiếu'}
-        </span>
-        {movie.genres.length > 0 && (
-          <ul className="genres" aria-label="Thể loại">
-            {movie.genres.map((genre) => (
-              <li key={genre.id}>
-                <a href={genrePath(movie, genre.id)}>
-                  <span className="sr">Xem phim cùng thể loại </span>
-                  {genre.name}
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
+        <p className={nowShowing ? 'state' : 'state soon'}>
+          {nowShowing ? 'Đang chiếu' : 'Sắp chiếu'}
+        </p>
         <div>
-          <p>
+          <h1 className={movie.title.length > LONG_TITLE ? 'long' : undefined}>
+            {movie.title}
+          </h1>
+          {movie.originalTitle && movie.originalTitle !== movie.title && (
+            <p className="original">
+              <span className="sr">Tên gốc: </span>
+              {movie.originalTitle}
+            </p>
+          )}
+        </div>
+        <ul className="meta">
+          <li>
             <span
               className={
                 movie.ageRating === 'T18' ? 'tag age adult' : 'tag age'
               }
             >
               {movie.ageRating}
-            </span>{' '}
+            </span>
+            {AGE_RATING_NOTES[movie.ageRating]}
+          </li>
+          <li>
+            <Icon name="clock" />
             {movie.durationMinutes} phút
-          </p>
-          <p className="note">{AGE_RATING_NOTES[movie.ageRating]}</p>
-        </div>
-        <p className="release">
-          Khởi chiếu
-          <br />
-          <strong>{formatDate(movie.releaseDate)}</strong>
-        </p>
+          </li>
+          <li>
+            <Icon name="calendar" />
+            <span className="sr">Khởi chiếu </span>
+            {formatDate(movie.releaseDate)}
+          </li>
+        </ul>
       </div>
       <div className="about">
-        <p className="description">{movie.description}</p>
-        <dl>
-          {movie.originalTitle && movie.originalTitle !== movie.title && (
-            <>
-              <dt>Tên gốc</dt>
-              <dd>{movie.originalTitle}</dd>
-            </>
-          )}
-          <dt>Đạo diễn</dt>
-          <dd>{movie.director ?? 'Đang cập nhật'}</dd>
-          <dt>Diễn viên</dt>
-          <dd>{movie.cast ?? 'Đang cập nhật'}</dd>
-        </dl>
+        {movie.genres.length > 0 && (
+          <ul className="genres" aria-label="Thể loại">
+            {movie.genres.map((genre) => (
+              <li key={genre.id}>
+                <a href={genrePath(movie, genre.id)}>
+                  <span className="sr">Xem phim cùng thể loại </span>
+                  {genreLabel(genre.name)}
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Story movie={movie} />
         <div className="actions">
           {bookable && (
             <a className="button" href="#showtimes">
-              Đặt vé
+              <Icon name="ticket" />
+              {nowShowing ? 'Đặt vé' : 'Đặt vé trước'}
             </a>
           )}
           {movie.trailerUrl && (
             <a className="button second" href={movie.trailerUrl}>
-              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m6 3 14 9-14 9z" />
-              </svg>
+              <Icon name="play" />
               Xem trailer
             </a>
           )}
@@ -263,7 +354,6 @@ export function MovieSharePage({
   return (
     <ShareLayout
       title={`${movie.title} · ${SITE_NAME}`}
-      heading={movie.title}
       head={
         <>
           <meta name="description" content={description} />
@@ -286,18 +376,30 @@ export function MovieSharePage({
       }
     >
       <a className="back" href="/movies">
-        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m12 19-7-7 7-7M19 12H5" />
-        </svg>
+        <Icon name="back" />
         Xem danh sách phim
       </a>
+      <div className="scene" aria-hidden="true">
+        {image && (
+          <img
+            className={backdrop ? undefined : 'blurred'}
+            src={image}
+            alt=""
+            width={1280}
+            height={720}
+          />
+        )}
+      </div>
       <MovieInfo
         movie={movie}
         poster={poster}
         bookable={showtimes.some(isOpen)}
       />
       <section className="showtimes" aria-labelledby="showtimes">
-        <h2 id="showtimes">Lịch chiếu</h2>
+        <div className="title">
+          <h2 id="showtimes">Lịch chiếu</h2>
+          <PaperPlane />
+        </div>
         <Schedule movie={movie} showtimes={showtimes} total={total} />
       </section>
     </ShareLayout>
