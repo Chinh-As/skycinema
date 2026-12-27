@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import pino from 'pino';
 import { env } from '../../config';
 import type { GoogleIdentity } from './types';
 
@@ -12,6 +13,43 @@ const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_JWKS_URL = new URL('https://www.googleapis.com/oauth2/v3/certs');
 const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
+
+export const GOOGLE_CALLBACK_PATH = '/api/v1/auth/google/callback';
+
+export type ResolvedGoogleRedirectUri = {
+  redirectUri: string;
+  originMismatch: boolean;
+  pathMismatch: boolean;
+};
+
+/**
+ * Ensures the Google OAuth callback stays on the same origin and path as the
+ * frontend proxy (APP_BASE_URL) so both `sky_oauth_state` (SameSite=Lax) and
+ * `sky_refresh_token` (SameSite=Strict) cookies live on the frontend domain.
+ */
+export function resolveGoogleRedirectUri(params: {
+  appBaseUrl: string;
+  configuredRedirectUri?: string;
+}): ResolvedGoogleRedirectUri {
+  const baseOrigin = new URL(params.appBaseUrl).origin;
+  const canonical = `${baseOrigin}${GOOGLE_CALLBACK_PATH}`;
+  const trimmed = params.configuredRedirectUri?.trim();
+  if (!trimmed) {
+    return {
+      redirectUri: canonical,
+      originMismatch: false,
+      pathMismatch: false,
+    };
+  }
+  const parsed = new URL(trimmed);
+  const originMismatch = parsed.origin !== baseOrigin;
+  const pathMismatch = parsed.pathname !== GOOGLE_CALLBACK_PATH;
+  return {
+    redirectUri: canonical,
+    originMismatch,
+    pathMismatch,
+  };
+}
 
 export interface GoogleOAuthProvider {
   isConfigured(): boolean;
@@ -132,8 +170,16 @@ export function verifyOAuthStateCookie(
 export type GoogleOAuthProviderOptions = {
   clientId?: string;
   clientSecret?: string;
+  appBaseUrl?: string;
   redirectUri?: string;
   fetchImpl?: typeof fetch;
+  onRedirectUriNormalized?: (details: {
+    configuredRedirectUri: string;
+    effectiveRedirectUri: string;
+    appBaseUrl: string;
+    originMismatch: boolean;
+    pathMismatch: boolean;
+  }) => void;
 };
 
 export function createGoogleOAuthProvider(
@@ -141,10 +187,41 @@ export function createGoogleOAuthProvider(
 ): GoogleOAuthProvider {
   const clientId = options.clientId ?? env.GOOGLE_CLIENT_ID;
   const clientSecret = options.clientSecret ?? env.GOOGLE_CLIENT_SECRET;
-  const redirectUri =
-    options.redirectUri ??
-    env.GOOGLE_REDIRECT_URI ??
-    `${env.APP_BASE_URL.replace(/\/$/, '')}/api/v1/auth/google/callback`;
+  const directOverrideOnly =
+    options.redirectUri !== undefined && options.appBaseUrl === undefined;
+  let redirectUri: string;
+  if (directOverrideOnly) {
+    redirectUri = options.redirectUri!;
+  } else {
+    const appBaseUrl = options.appBaseUrl ?? env.APP_BASE_URL;
+    const configuredRedirectUri =
+      options.redirectUri ?? env.GOOGLE_REDIRECT_URI;
+    const resolved = resolveGoogleRedirectUri({
+      appBaseUrl,
+      configuredRedirectUri,
+    });
+    redirectUri = resolved.redirectUri;
+    if (
+      (resolved.originMismatch || resolved.pathMismatch) &&
+      configuredRedirectUri
+    ) {
+      const details = {
+        configuredRedirectUri,
+        effectiveRedirectUri: resolved.redirectUri,
+        appBaseUrl,
+        originMismatch: resolved.originMismatch,
+        pathMismatch: resolved.pathMismatch,
+      };
+      if (options.onRedirectUriNormalized) {
+        options.onRedirectUriNormalized(details);
+      } else if (env.NODE_ENV !== 'test') {
+        pino({ level: env.LOG_LEVEL }).warn(
+          details,
+          'GOOGLE_REDIRECT_URI does not match APP_BASE_URL origin/path; normalized callback URI to keep OAuth state and refresh cookies on the same origin',
+        );
+      }
+    }
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 

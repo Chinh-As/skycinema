@@ -78,7 +78,7 @@ router.post(
   - `PASSWORD_RESET_TTL_SECONDS`: mặc định `1800` (30 phút).
   - `APP_BASE_URL`: URL frontend để sinh liên kết `/verify-email` và `/reset-password`.
   - `NOTIFICATION_API_URL`, `NOTIFICATION_SERVICE_TOKEN`: cấu hình gửi email nội bộ qua `POST /api/v1/internal/auth-emails` của Notification service; phân biệt lỗi gửi chắc chắn chưa gửi (`502 EMAIL_DELIVERY_FAILED` / `503` — tự dọn user chưa kích hoạt khi đăng ký) với lỗi timeout/không xác định (`502 EMAIL_DELIVERY_UNCERTAIN` — giữ lại user và token để link nếu đã đến hộp thư vẫn xác thực được và cho phép gửi lại).
-  - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`: cấu hình Google OAuth 2.0 (tùy chọn; nếu bỏ trống, nút Google ở UI tự vô hiệu hóa và API trả `503 OAUTH_NOT_CONFIGURED`).
+  - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`: cấu hình Google OAuth 2.0 (tùy chọn; nếu bỏ trống, nút Google ở UI tự vô hiệu hóa và API trả `503 OAUTH_NOT_CONFIGURED`). Lưu ý `GOOGLE_REDIRECT_URI` (và Authorized redirect URI trên Google Cloud Console) **phải cùng origin với `APP_BASE_URL`** theo đường dẫn `${APP_BASE_URL}/api/v1/auth/google/callback` (đi qua proxy frontend như Vercel/Nginx/Vite để cookie `sky_oauth_state` và `sky_refresh_token` nằm cùng domain; nếu bỏ trống hoặc lệch origin, Core tự chuẩn hóa về `${APP_BASE_URL}/api/v1/auth/google/callback`).
 - **Giới hạn mật khẩu (`bcrypt` 72 byte):** schema Zod kiểm tra độ dài UTF-8 tối đa **72 byte** (`getUtf8ByteLength`), tránh hiện tượng cắt byte âm thầm với mật khẩu Unicode.
 - **Seed không ghi đè & lệnh reset tách riêng:**
   - `npm run db:seed -w @skycinema/core` (`seeds/002_auth_demo.cjs`) **chỉ tạo các tài khoản demo chưa tồn tại**, không ghi đè mật khẩu, vai trò hay trạng thái khóa đã chỉnh sửa.
