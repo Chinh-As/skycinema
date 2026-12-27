@@ -379,6 +379,15 @@ dialog.ui-assistant {
   }
 }
 
+@keyframes navigation-progress {
+  from {
+    transform: scaleX(0.08);
+  }
+  to {
+    transform: scaleX(0.94);
+  }
+}
+
 @keyframes page-in {
   from {
     opacity: 0;
