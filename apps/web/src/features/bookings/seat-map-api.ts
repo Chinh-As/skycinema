@@ -189,6 +189,7 @@ export async function fetchShowtimeSeatMap(
             holdId: d.activeHold.holdId,
             showtimeId: d.activeHold.showtimeId,
             seatIds: [...d.activeHold.seatIds],
+            studentSeatIds: d.activeHold.studentSeatIds,
             expiresAtIso: d.activeHold.expiresAtIso,
             subtotalVnd: d.activeHold.subtotalVnd,
           }
@@ -205,6 +206,7 @@ export async function createSeatHold(
   options?: {
     accessToken?: string | null;
     expectedTicketCount?: number;
+    studentSeatIds?: string[];
   },
 ): Promise<SeatHoldSession> {
   if (seatIds.length === 0) {
@@ -216,6 +218,9 @@ export async function createSeatHold(
       `/showtimes/${encodeURIComponent(showtimeId)}/holds`,
       {
         seatIds: [...seatIds],
+        ...(options?.studentSeatIds?.length
+          ? { studentSeatIds: options.studentSeatIds }
+          : {}),
         ...(options?.expectedTicketCount !== undefined
           ? { expectedTicketCount: options.expectedTicketCount }
           : {}),
@@ -231,6 +236,7 @@ export async function createSeatHold(
       holdId: d.holdId,
       showtimeId: d.showtimeId,
       seatIds: [...d.seatIds],
+      studentSeatIds: d.studentSeatIds,
       expiresAtIso: d.expiresAtIso,
       serverNowIso: d.serverNowIso,
       subtotalVnd: d.subtotalVnd,

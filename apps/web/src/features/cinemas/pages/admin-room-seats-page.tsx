@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { SeatEditor } from '../admin/seat-editor';
 import { ArrowLeft } from 'lucide-react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { AdminPageHeader } from '../../../components/admin/admin-page-header';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -138,9 +138,15 @@ export default function AdminRoomSeatsPage() {
   const heading = query.data
     ? `Sơ đồ ghế · ${query.data.room.name}`
     : 'Sơ đồ ghế';
-  const back = ids.success
-    ? `/admin/cinemas/${ids.data.cinemaId}/rooms`
-    : '/admin/cinemas';
+  const { state } = useLocation();
+  const source = state?.schedulePath;
+  const fromSchedule =
+    source === '/admin/showtimes' || source === '/admin/pricing';
+  const back = fromSchedule
+    ? { pathname: source, search: state.search, hash: '#show-' + state.showId }
+    : ids.success
+      ? `/admin/cinemas/${ids.data.cinemaId}/rooms`
+      : '/admin/cinemas';
   const missing =
     !ids.success ||
     (query.error instanceof CinemaAdminError && query.error.status === 404);
@@ -150,9 +156,15 @@ export default function AdminRoomSeatsPage() {
       <title>{heading + ' · SkyCinema'}</title>
       <div>
         <Button asChild variant="secondary">
-          <Link to={back}>
+          <Link to={back} replace={fromSchedule}>
             <ArrowLeft aria-hidden="true" />
-            {ids.success ? 'Danh sách phòng' : 'Danh sách rạp'}
+            {fromSchedule
+              ? source === '/admin/pricing'
+                ? 'Quay lại giá vé'
+                : 'Quay lại suất chiếu'
+              : ids.success
+                ? 'Danh sách phòng'
+                : 'Danh sách rạp'}
           </Link>
         </Button>
       </div>
@@ -162,11 +174,10 @@ export default function AdminRoomSeatsPage() {
         actions={
           isAdmin &&
           query.data &&
-          !editing &&
-          !query.data.layout.locked && (
+          !editing && (
             <Button onClick={() => edit(query.data.layout)}>
-              {query.data.layout.maintenanceOnly
-                ? 'Bảo trì ghế'
+              {query.data.layout.maintenanceOnly || query.data.layout.locked
+                ? 'Sửa sức chứa và trạng thái ghế'
                 : query.data.layout.seats.length
                   ? 'Chỉnh sửa sơ đồ'
                   : 'Tạo sơ đồ ghế'}
@@ -176,13 +187,14 @@ export default function AdminRoomSeatsPage() {
       />
       {isAdmin && !editing && query.data?.layout.maintenanceOnly && (
         <p className="text-sm text-muted-foreground">
-          Phòng có vé của suất đã kết thúc. Bạn có thể bảo trì ghế, nhưng cần
-          giữ nguyên sơ đồ.
+          Thay đổi sơ đồ không ảnh hưởng đến vé và sức chứa của các suất đã kết
+          thúc.
         </p>
       )}
       {isAdmin && !editing && query.data?.layout.locked && (
         <p className="text-sm text-muted-foreground">
-          Sơ đồ đã khóa vì phòng có suất đang bán, đang chiếu hoặc có đặt chỗ.
+          Sơ đồ đã khóa các ghế đang được giữ hoặc đã bán. Các thay đổi áp dụng
+          cho mọi suất sắp chiếu của phòng.
         </p>
       )}
       <div className="min-w-0 rounded-panel border border-border bg-card shadow-panel">
@@ -191,9 +203,10 @@ export default function AdminRoomSeatsPage() {
             key={draft.roomId}
             layout={draft}
             close={(saved) => {
-              if (saved && query.data)
+              if (saved && query.data) {
                 client.setQueryData(key, { ...query.data, layout: saved });
-              else void query.refetch();
+                void client.invalidateQueries({ queryKey });
+              } else void query.refetch();
               edit(undefined);
             }}
           />

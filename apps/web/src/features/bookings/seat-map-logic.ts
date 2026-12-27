@@ -15,11 +15,13 @@ export interface SeatItem {
   type: SeatType;
   status: SeatStatus;
   priceVnd: number;
+  studentPriceVnd?: number;
   seatCount: 1 | 2;
   pairId?: string;
 }
 
 export interface SeatHoldSession {
+  studentSeatIds?: string[];
   holdId: string;
   showtimeId: string;
   seatIds: string[];

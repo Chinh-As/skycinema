@@ -9,6 +9,9 @@ import {
 import { Link, useNavigate, useParams } from 'react-router';
 import { SkyBand } from '@/components/sky/sky-band';
 import { AGE_RATINGS, type AgeRating } from '@/components/ui/age-rating-badge';
+import { Select } from '@/components/ui/select';
+import { ticketLabels } from '@skycinema/contracts';
+import { formatPrice } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
@@ -37,7 +40,6 @@ import {
   releaseSeatHold,
 } from '../seat-map-api';
 import {
-  calculateSeatsSubtotalVnd,
   countSelectedSeatUnits,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
@@ -75,6 +77,7 @@ export default function SeatSelectionPage() {
   const { accessToken } = useAuth();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [students, setStudents] = useState<string[]>([]);
   const [ticketCount, setTicketCount] = useState<number | null>(null);
   const [holdSession, setHoldSession] = useState<SeatHoldSession | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
@@ -126,6 +129,7 @@ export default function SeatSelectionPage() {
     syncedHoldIdRef.current = null;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSelectedIds([]);
+    setStudents([]);
     setTicketCount(null);
     setHoldSession(null);
     setRemainingSeconds(0);
@@ -153,6 +157,7 @@ export default function SeatSelectionPage() {
         syncedHoldIdRef.current = serverHold.holdId;
         setHoldSession(serverHold);
         setSelectedIds(serverHold.seatIds);
+        setStudents(serverHold.studentSeatIds ?? []);
         setTicketCount(countSelectedSeatUnits(data.seats, serverHold.seatIds));
         setRemainingSeconds(
           computeRemainingHoldSeconds(
@@ -173,6 +178,7 @@ export default function SeatSelectionPage() {
       setExpiredSeatCodes(releasedCodes);
       setHoldSession(null);
       setSelectedIds([]);
+      setStudents([]);
       setRemainingSeconds(0);
       setHoldSuccessMessage(null);
       setIsExpiredDialogOpen(true);
@@ -196,6 +202,11 @@ export default function SeatSelectionPage() {
   }, [seatMapQuery.data]);
 
   const activeSeats = seatMapQuery.data?.seats ?? [];
+  const pricedSeats = activeSeats.map((s) =>
+    students.includes(s.id)
+      ? { ...s, priceVnd: s.studentPriceVnd ?? s.priceVnd }
+      : s,
+  );
   const activeSeatsRef = useRef(activeSeats);
   useEffect(() => {
     activeSeatsRef.current = activeSeats;
@@ -224,6 +235,7 @@ export default function SeatSelectionPage() {
         setExpiredSeatCodes(releasedCodes);
         setHoldSession(null);
         setSelectedIds([]);
+        setStudents([]);
         setHoldSuccessMessage(null);
         setIsExpiredDialogOpen(true);
         void releaseSeatHold(holdSession.holdId, { accessToken }).catch(
@@ -245,7 +257,7 @@ export default function SeatSelectionPage() {
     session: SeatHoldSession,
   ) => {
     const heldSet = new Set(session.seatIds);
-    const heldSeats = data.seats.filter((seat) => heldSet.has(seat.id));
+    const heldSeats = pricedSeats.filter((seat) => heldSet.has(seat.id));
     const handoff: LiveHoldCheckoutHandoff = {
       holdId: session.holdId,
       showtimeId: data.showtimeId,
@@ -260,9 +272,10 @@ export default function SeatSelectionPage() {
         id: seat.id,
         code: seat.code,
         seatType: toContractSeatType(seat.type),
+        isStudent: students.includes(seat.id),
         priceVnd: seat.priceVnd,
       })),
-      ticketSubtotalVnd: calculateSeatsSubtotalVnd(data.seats, session.seatIds),
+      ticketSubtotalVnd: session.subtotalVnd,
       expiresAtIso: session.expiresAtIso,
       serverTimeOffsetMs: serverClockOffsetMsRef.current,
       source: 'live-hold',
@@ -288,6 +301,9 @@ export default function SeatSelectionPage() {
       return;
     }
     setSelectedIds(result.nextSelectedIds);
+    setStudents((prev) =>
+      prev.filter((id) => result.nextSelectedIds.includes(id)),
+    );
   };
 
   const handleRefreshMap = async () => {
@@ -314,7 +330,12 @@ export default function SeatSelectionPage() {
       remainingSeconds > 0 &&
       currentData &&
       holdSession.seatIds.length === selectedIds.length &&
-      holdSession.seatIds.every((id) => selectedIds.includes(id))
+      holdSession.seatIds.every(
+        (id) =>
+          selectedIds.includes(id) &&
+          students.includes(id) ===
+            (holdSession.studentSeatIds ?? []).includes(id),
+      )
     ) {
       proceedToCheckout(currentData, holdSession);
       return;
@@ -329,6 +350,7 @@ export default function SeatSelectionPage() {
       const session = await createSeatHold(showtimeId, selectedIds, {
         accessToken,
         expectedTicketCount: ticketCount,
+        studentSeatIds: students.filter((id) => selectedIds.includes(id)),
       });
       if (session.serverNowIso) {
         serverClockOffsetMsRef.current = computeServerClockOffsetMs(
@@ -382,6 +404,7 @@ export default function SeatSelectionPage() {
     setSelectionError(null);
     if (!holdSession) {
       setSelectedIds([]);
+      setStudents([]);
       setHoldSuccessMessage(null);
       return;
     }
@@ -393,6 +416,7 @@ export default function SeatSelectionPage() {
       setHoldSession(null);
       setRemainingSeconds(0);
       setSelectedIds([]);
+      setStudents([]);
       setHoldSuccessMessage(null);
       await queryClient.invalidateQueries({
         queryKey: ['showtime-seat-map', showtimeId],
@@ -607,6 +631,7 @@ export default function SeatSelectionPage() {
                   }
                   setTicketCount(count);
                   setSelectedIds([]);
+                  setStudents([]);
                   setSelectionError(null);
                   setHoldSuccessMessage(null);
                 }}
@@ -714,10 +739,64 @@ export default function SeatSelectionPage() {
               onToggleSeat={handleToggleSeat}
               onRefreshMap={() => void handleRefreshMap()}
             />
+            {selectedIds.length > 0 && (
+              <fieldset className="grid min-w-0 gap-3 rounded-panel border border-border bg-card p-4">
+                <legend className="px-2 font-semibold">Loại vé</legend>
+                {activeSeats
+                  .filter((s) => selectedIds.includes(s.id))
+                  .map((s) => {
+                    const pair = s.seatCount === 2;
+                    return (
+                      <label
+                        key={s.id}
+                        className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[8rem_1fr]"
+                      >
+                        <span className="font-semibold">Ghế {s.code}</span>
+                        <Select
+                          aria-label={'Loại vé ' + s.code}
+                          value={students.includes(s.id) ? 'student' : 'adult'}
+                          disabled={
+                            isSubmitting ||
+                            salesClosed ||
+                            availabilityStale ||
+                            !!holdSession
+                          }
+                          onChange={(e) =>
+                            setStudents(
+                              e.target.value === 'student'
+                                ? [...students, s.id]
+                                : students.filter((id) => id !== s.id),
+                            )
+                          }
+                        >
+                          <option value="adult">
+                            {pair
+                              ? ticketLabels.adultCouple
+                              : ticketLabels.adult}{' '}
+                            · {formatPrice(s.priceVnd)}
+                          </option>
+                          <option value="student">
+                            {pair
+                              ? ticketLabels.studentCouple
+                              : ticketLabels.student}{' '}
+                            · {formatPrice(s.studentPriceVnd ?? s.priceVnd)}
+                          </option>
+                        </Select>
+                      </label>
+                    );
+                  })}
+                <p className="text-sm text-muted-foreground">
+                  {holdSession
+                    ? 'Nhả ghế để đổi loại vé.'
+                    : 'Giá vé đôi áp dụng cho cả hai chỗ.'}
+                </p>
+              </fieldset>
+            )}
           </div>
 
           <BookingSummarySidebar
-            seats={activeSeats}
+            studentSeatIds={students}
+            seats={pricedSeats}
             selectedIds={selectedIds}
             holdSession={holdSession}
             remainingSeconds={remainingSeconds}

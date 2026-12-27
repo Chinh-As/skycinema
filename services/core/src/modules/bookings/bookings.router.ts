@@ -143,6 +143,7 @@ export function createBookingsRouter(
           body.data.seatIds,
           actor,
           body.data.expectedTicketCount,
+          body.data.studentSeatIds,
         );
         res.status(201).json({ data });
       } catch (err) {

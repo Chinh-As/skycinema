@@ -69,10 +69,12 @@ export async function getActiveOccupanciesForShowtime(
       'sh.expires_at',
       'shi.seat_id',
       'shi.unit_price_vnd',
+      'shi.is_student',
     );
 
   let activeHold: SeatHoldSummary | null = null;
   const mySeatIds: string[] = [];
+  const students: string[] = [];
   let mySubtotalVnd = 0;
 
   for (const row of activeHoldRows) {
@@ -89,6 +91,7 @@ export async function getActiveOccupanciesForShowtime(
 
     if (isMine) {
       mySeatIds.push(seatId);
+      if (row.is_student) students.push(seatId);
       mySubtotalVnd += Number(row.unit_price_vnd);
       if (!activeHold) {
         activeHold = {
@@ -106,6 +109,7 @@ export async function getActiveOccupanciesForShowtime(
 
   if (activeHold) {
     activeHold.subtotalVnd = mySubtotalVnd;
+    if (students.length) activeHold.studentSeatIds = students;
   }
 
   return {
@@ -138,6 +142,26 @@ export async function createOrReplaceHoldAtomic(
         ]);
       }
 
+      // Serialize with room edits, then re-read seats using a fresh snapshot.
+      if (input.verifyLayout) {
+        const room = await trx('rooms as r')
+          .join('showtimes as s', 's.room_id', 'r.id')
+          .where({ 's.id': showtimeId, 's.status': 'on_sale' })
+          .forShare('r')
+          .first('r.id');
+        const valid =
+          room &&
+          (await trx('seats')
+            .where({ room_id: room.id, is_available: true })
+            .whereIn('id', seatIds)
+            .select('id'));
+        if (!valid || valid.length !== seatIds.length)
+          throw new BookingsError(
+            409,
+            'SEAT_CONFLICT',
+            'Sơ đồ phòng đã thay đổi. Vui lòng chọn lại ghế.',
+          );
+      }
       // Read wall-clock time strictly AFTER lock acquisition so wait duration is accounted for
       const nowRes = await trx.raw<{ rows: Array<{ server_now: Date }> }>(
         'SELECT clock_timestamp() AS server_now',
@@ -336,6 +360,7 @@ export async function createOrReplaceHoldAtomic(
           seat_id: seat.id,
           seat_code: seat.code,
           seat_type: seat.type,
+          is_student: input.studentSeatIds?.includes(seat.id) ?? false,
           seat_count: seat.seatCount,
           unit_price_vnd: seat.priceVnd,
           is_active: true,
@@ -553,6 +578,7 @@ export async function getHoldById(
         'seat_id',
         'seat_code',
         'seat_type',
+        'is_student',
         'seat_count',
         'unit_price_vnd',
       );
@@ -560,6 +586,7 @@ export async function getHoldById(
     const seats: HoldDetailItemRecord[] = itemRows.map((row) => ({
       seatId: String(row.seat_id),
       seatCode: String(row.seat_code),
+      isStudent: row.is_student || undefined,
       seatType: row.seat_type as 'standard' | 'vip' | 'couple',
       seatCount: Number(row.seat_count) === 2 ? 2 : 1,
       unitPriceVnd: Number(row.unit_price_vnd),

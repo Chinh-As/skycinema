@@ -6,6 +6,7 @@ import {
   type CreateCinema,
   type CreateCinemaRoom,
 } from '@skycinema/contracts';
+import { Link } from 'react-router';
 import { useId } from 'react';
 import { useForm } from 'react-hook-form';
 import { Button } from '../../../components/ui/button';
@@ -154,6 +155,16 @@ export function CinemaFormDrawer({
           />
           Đang hoạt động
         </label>
+        {roomMode && record && 'cinemaId' in record && (
+          <Link
+            className="font-semibold text-primary underline underline-offset-4"
+            to={
+              '/admin/rooms/' + record.id + '/seats?cinemaId=' + record.cinemaId
+            }
+          >
+            Chỉnh sức chứa và trạng thái ghế trên sơ đồ
+          </Link>
+        )}
         {errors.root?.message && (
           <p role="alert" className="text-sm text-destructive">
             {errors.root.message}

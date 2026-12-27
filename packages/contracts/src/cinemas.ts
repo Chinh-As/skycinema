@@ -92,6 +92,7 @@ const physicalSeatSchema = z.discriminatedUnion('type', [
 ]);
 export const MAX_LAYOUT_SEATS = 1000;
 export const saveRoomSeatsSchema = z.strictObject({
+  confirmPublishedChanges: z.boolean().optional(),
   version: z.int().nonnegative(),
   seats: z
     .array(
@@ -154,8 +155,14 @@ export const cinemaShowtimeLayoutParamsSchema = z.object({
 
 const priceVnd = z.number().int().nonnegative();
 const pricedSeatSchema = z.discriminatedUnion('type', [
-  physicalSeatSchema.options[0].extend({ priceVnd }),
-  physicalSeatSchema.options[1].extend({ priceVnd }),
+  physicalSeatSchema.options[0].extend({
+    priceVnd,
+    studentPriceVnd: priceVnd.optional(),
+  }),
+  physicalSeatSchema.options[1].extend({
+    priceVnd,
+    studentPriceVnd: priceVnd.optional(),
+  }),
 ]);
 
 export const cinemaShowtimeLayoutResponseSchema = z.object({

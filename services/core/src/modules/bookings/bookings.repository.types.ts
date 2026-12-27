@@ -21,6 +21,8 @@ export interface ShowtimeOccupancySnapshot {
 }
 
 export interface CreateHoldInput {
+  verifyLayout?: boolean;
+  studentSeatIds?: readonly string[];
   showtimeId: string;
   startsAt: Date;
   actor: BookingActor;
@@ -51,6 +53,7 @@ export interface HoldDetailItemRecord {
   seatId: string;
   seatCode: string;
   seatType: 'standard' | 'vip' | 'couple';
+  isStudent?: boolean;
   seatCount: 1 | 2;
   unitPriceVnd: number;
 }
@@ -120,6 +123,7 @@ export interface BookingDetailRecord {
     seatId: string;
     seatCode: string;
     seatType: 'standard' | 'vip' | 'couple';
+    isStudent?: boolean;
     seatCount: 1 | 2;
     unitPriceVnd: number;
   }>;
@@ -182,6 +186,7 @@ export interface UserBookingSummaryRecord {
   seats: Array<{
     seatCode: string;
     seatType: 'standard' | 'vip' | 'couple';
+    isStudent?: boolean;
     seatCount: 1 | 2;
     unitPriceVnd: number;
   }>;
