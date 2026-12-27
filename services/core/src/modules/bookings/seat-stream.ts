@@ -6,7 +6,7 @@ export interface SeatDeltaEvent {
   showtimeId: string;
   changedSeats: Array<{
     seatId: string;
-    status: 'available' | 'held_by_other' | 'sold';
+    status: 'available' | 'held_by_other' | 'sold' | 'unavailable';
   }>;
   serverNowIso: string;
 }

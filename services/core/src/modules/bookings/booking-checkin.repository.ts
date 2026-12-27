@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { BookingsError } from './bookings.errors';
+import { lockBookableShowtime } from './showtime-booking-lock';
 import type { ConfirmedCheckInRecord } from './bookings.repository.types';
 
 export async function confirmTicketCheckInAtomic(
@@ -12,6 +13,7 @@ export async function confirmTicketCheckInAtomic(
   },
 ): Promise<ConfirmedCheckInRecord> {
   return database.transaction(async (trx) => {
+    await lockBookableShowtime(trx, input.showtimeId, true);
     const normalizedCode = input.ticketCode.trim();
     const candidate = await trx('tickets')
       .whereRaw('UPPER(ticket_code) = UPPER(?)', [normalizedCode])

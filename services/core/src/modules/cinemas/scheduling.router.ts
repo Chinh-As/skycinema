@@ -4,6 +4,8 @@ import type { Knex } from 'knex';
 import { ZodError } from 'zod';
 import {
   adminScheduleQuerySchema,
+  cancelShowtimeRequestSchema,
+  cancelShowtimeResponseSchema,
   MAX_CINEMA_UNIT_PRICE,
   scheduleQuerySchema,
   cinemasListQuerySchema,
@@ -16,6 +18,8 @@ import {
   cinemaFilterSchema,
 } from '@skycinema/contracts';
 import { requireAuth, requireRole } from '../auth';
+import { cancelShowtimeForIncident } from '../bookings/showtime-cancellation.service';
+import type { SeatEventBus } from '../bookings/seat-stream';
 import { ONLINE_SALES_CUTOFF_MS } from '../bookings/bookings.repository';
 import {
   paginate,
@@ -64,7 +68,7 @@ const handleError: ErrorRequestHandler = (err, req, res, next) => {
 function scope(req: Request) {
   return req.auth?.role === 'manager' ? req.auth.cinemaIds : undefined;
 }
-export function createSchedulingRouter(db: Knex) {
+export function createSchedulingRouter(db: Knex, seatEventBus?: SeatEventBus) {
   const router = Router();
   router.use(['/admin/showtimes', '/admin/combos'], (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -126,6 +130,16 @@ export function createSchedulingRouter(db: Knex) {
         scope(req),
       ),
     });
+  });
+  router.post('/admin/showtimes/:id/cancel', ...operator, async (req, res) => {
+    const { id } = scheduleIdSchema.parse(req.params);
+    const { reason } = cancelShowtimeRequestSchema.parse(req.body);
+    const data = await cancelShowtimeForIncident(
+      db,
+      { showtimeId: id, reason, auth: req.auth! },
+      seatEventBus,
+    );
+    res.json(cancelShowtimeResponseSchema.parse({ data }));
   });
   router.put('/admin/showtimes/:id/prices', ...admin, async (req, res) => {
     const { id } = scheduleIdSchema.parse(req.params);

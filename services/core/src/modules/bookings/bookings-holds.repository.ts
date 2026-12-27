@@ -1,3 +1,4 @@
+import { lockBookableShowtime } from './showtime-booking-lock';
 import type { Knex } from 'knex';
 import type { SeatHoldSummary } from '@skycinema/contracts';
 import { BookingsError } from './bookings.errors';
@@ -131,6 +132,7 @@ export async function createOrReplaceHoldAtomic(
 
   try {
     return await db.transaction(async (trx) => {
+      await lockBookableShowtime(trx, showtimeId);
       // Lock holder key then each requested seat in sorted order to prevent deadlocks
       const lockKeys = [
         `${showtimeId}:holder:${actorKey(actor)}`,
