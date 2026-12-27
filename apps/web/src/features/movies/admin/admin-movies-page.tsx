@@ -442,7 +442,7 @@ export default function AdminMoviesPage() {
                   movie={movie}
                   className="w-14 shrink-0 rounded-[4px] [&_span]:hidden"
                 />
-                <div className="grid content-start gap-1">
+                <div className="grid min-w-0 content-start gap-1 wrap-anywhere">
                   <h2 className="text-base font-semibold">{movie.title}</h2>
                   <p className="text-sm text-muted-foreground">
                     {movie.genres.map((genre) => genre.name).join(', ')} ·{' '}

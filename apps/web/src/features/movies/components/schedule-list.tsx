@@ -52,7 +52,7 @@ function MovieSummary({
       >
         <Link
           to={path}
-          className="rounded-sm hover:underline hover:underline-offset-4"
+          className="rounded-sm wrap-anywhere hover:underline hover:underline-offset-4"
         >
           {movie.title}
         </Link>

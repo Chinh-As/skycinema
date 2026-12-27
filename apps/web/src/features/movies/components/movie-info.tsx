@@ -142,7 +142,7 @@ export function MovieInfo({
       <MovieBackdrop movie={movie} />
       <section
         aria-label="Thông tin phim"
-        className="relative grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-x-6 lg:mt-1 lg:grid-cols-[17rem_minmax(0,26rem)] lg:gap-x-9 xl:grid-cols-[18rem_minmax(0,32rem)]"
+        className="relative grid wrap-anywhere grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-x-6 lg:mt-1 lg:grid-cols-[17rem_minmax(0,26rem)] lg:gap-x-9 xl:grid-cols-[18rem_minmax(0,32rem)]"
       >
         <span
           aria-hidden="true"

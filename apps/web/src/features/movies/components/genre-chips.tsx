@@ -81,7 +81,9 @@ export function GenreChips({ value, onChange, className }: GenreChipsProps) {
                 aria-label="Thể loại khác"
                 className="flex flex-wrap gap-2"
               >
-                {rest.map((genre) => renderChip(genre))}
+                {rest.map((genre) =>
+                  renderChip(genre, 'max-w-full whitespace-normal'),
+                )}
               </div>
             )}
           </Popover>
