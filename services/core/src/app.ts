@@ -183,7 +183,7 @@ export function createAppWithLifecycle({
   app.use('/api/v1', createMoviesRouter(database));
   app.use('/api/v1/admin', createAdminMoviesRouter(database, resolvedAuthRepo));
   app.use('/api/v1/assistant', createAssistantRouter(database, assistantModel));
-  app.use('/api/v1', createSchedulingRouter(database));
+  app.use('/api/v1', createSchedulingRouter(database, seatEventBus));
   app.use(
     '/share',
     createShareRouter(database, {

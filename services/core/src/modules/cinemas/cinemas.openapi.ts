@@ -1,5 +1,7 @@
 import {
   adminScheduleQuerySchema,
+  cancelShowtimeRequestSchema,
+  cancelShowtimeResponseSchema,
   adminScheduleListSchema,
   scheduleQuerySchema,
   priceSheetSchema,
@@ -44,6 +46,32 @@ function json(description: string, schema: z.ZodType) {
 }
 
 export function registerCinemasOpenApi(registry: OpenAPIRegistry) {
+  registry.registerPath({
+    method: 'post',
+    path: '/api/v1/admin/showtimes/{id}/cancel',
+    tags: ['Cinemas'],
+    summary: 'Hủy suất do sự cố rạp, vô hiệu vé và xếp hàng hoàn tiền toàn bộ',
+    security: [{ bearerAuth: [] }],
+    request: {
+      params: scheduleIdSchema,
+      body: {
+        content: {
+          'application/json': { schema: cancelShowtimeRequestSchema },
+        },
+      },
+    },
+    responses: {
+      200: json(
+        'Đã hủy hoặc phát lại yêu cầu hủy',
+        cancelShowtimeResponseSchema,
+      ),
+      400: json('Lý do không hợp lệ', errorSchema),
+      401: json('Chưa đăng nhập', errorSchema),
+      403: json('Không có quyền tại rạp', errorSchema),
+      404: json('Không có suất', errorSchema),
+      409: json('Suất đã kết thúc', errorSchema),
+    },
+  });
   const security = registry.registerComponent(
     'securitySchemes',
     'cinemasBearer',

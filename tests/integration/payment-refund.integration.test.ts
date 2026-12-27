@@ -84,6 +84,22 @@ describe.skipIf(!pgUrl && !requirePg)(
       expect(replay.status).toBe(200);
       expect(replay.body.data.refundId).toBe(first.body.data.refundId);
 
+      // Full refunds are semantically identical whether the full amount is omitted
+      // (admin/manual path) or explicit (durable Core worker).
+      const explicitFull = await request(app)
+        .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+        .set('X-Service-Secret', TEST_SECRET)
+        .set('Idempotency-Key', key)
+        .send({ reason: 'booking_expired', amountVnd: 150_000 });
+      expect(explicitFull.status).toBe(200);
+      expect(explicitFull.body.data.refundId).toBe(first.body.data.refundId);
+      await request(app)
+        .post(`/api/v1/payments/transactions/${paymentId}/refund`)
+        .set('X-Service-Secret', TEST_SECRET)
+        .set('Idempotency-Key', key)
+        .send({ reason: 'booking_expired', amountVnd: 100_000 })
+        .expect(409);
+
       const conflict = await request(app)
         .post(`/api/v1/payments/transactions/${paymentId}/refund`)
         .set('X-Service-Secret', TEST_SECRET)

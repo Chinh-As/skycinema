@@ -29,6 +29,20 @@ export class PgBookingsRepository implements BookingsRepository {
   constructor(db: Knex) {
     this.db = db;
   }
+  async findRefundJob(bookingId: string, paymentTransactionId: string) {
+    const job = await this.db('core_refund_jobs')
+      .where({
+        booking_id: bookingId,
+        payment_transaction_id: paymentTransactionId,
+      })
+      .first<{
+        reason: import('@skycinema/contracts').RefundReason;
+        amount_vnd: number;
+      }>('reason', 'amount_vnd');
+    return job
+      ? { reason: job.reason, amountVnd: Number(job.amount_vnd) }
+      : null;
+  }
 
   getActiveOccupanciesForShowtime(
     showtimeId: string,

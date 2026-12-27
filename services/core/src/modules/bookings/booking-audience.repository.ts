@@ -42,6 +42,9 @@ export async function listStaffBookings(
       'b.customer_name as customerName',
       'b.total_vnd as totalVnd',
       'b.refund_status as refundStatus',
+      database.raw(
+        '(select amount_vnd from core_refund_jobs where booking_id=b.id order by created_at desc limit 1) as "refundJobAmount"',
+      ),
       's.starts_at as startsAt',
       'm.title as movieTitle',
       'c.id as cinemaId',
@@ -151,7 +154,7 @@ export async function listStaffBookings(
         'none',
       refundAmountVnd:
         row.refundStatus && row.refundStatus !== 'none'
-          ? Number(row.totalVnd)
+          ? Number(row.refundJobAmount ?? row.totalVnd)
           : 0,
       checkInStatus: checkedInBookingIds.has(String(row.bookingId))
         ? 'checked_in'

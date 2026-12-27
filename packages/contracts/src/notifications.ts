@@ -92,6 +92,8 @@ export const bookingRefundPayloadSchema = z.strictObject({
   bookingCode: z.string().trim().min(1).max(64),
   refundAmountVnd: vndSchema,
   refundStatus: z.enum(REFUND_RECONCILIATION_STATUSES),
+  reason: z.string().trim().max(500).optional(),
+  isRefundUpdate: z.boolean().optional(),
 });
 
 const baseFields = { recipientEmail: emailSchema };

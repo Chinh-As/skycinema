@@ -125,6 +125,7 @@ function Management({
     setSearch(next);
   }
   const [action, open] = useState<Action>();
+  const [incident, setIncident] = useState<ScheduleItem>();
   const [savedSchedule, setSavedSchedule] = useState('');
   const cinemas = useQuery({
     queryKey: [...queryKey, 'choices'],
@@ -369,6 +370,11 @@ function Management({
                       {statuses[item.status]}
                     </Badge>
                     <h2 className="mt-1 font-semibold">{item.movieTitle}</h2>
+                    {item.cancellationReason && (
+                      <p className="text-sm text-destructive">
+                        Lý do hủy: {item.cancellationReason}
+                      </p>
+                    )}
                     <p className="text-sm text-muted-foreground">
                       <Link
                         className="inline-flex min-h-11 min-w-11 max-w-full items-center align-middle underline underline-offset-4 hover:text-primary"
@@ -417,6 +423,15 @@ function Management({
                       )}
                   </dl>
                   <div className="flex flex-wrap items-center gap-2">
+                    {!pricing &&
+                      ['on_sale', 'started'].includes(item.status) && (
+                        <Button
+                          variant="danger"
+                          onClick={() => setIncident(item)}
+                        >
+                          Hủy do sự cố
+                        </Button>
+                      )}
                     {!pricing && draft && (
                       <Button
                         variant="secondary"
@@ -516,6 +531,13 @@ function Management({
           }}
         />
       )}
+      {incident && (
+        <CancelShowtimeDialog
+          item={incident}
+          close={() => setIncident(undefined)}
+        />
+      )}
     </div>
   );
 }
+import { CancelShowtimeDialog } from '../admin/cancel-showtime-dialog';

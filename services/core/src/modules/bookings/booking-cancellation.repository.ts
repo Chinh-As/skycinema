@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import type { RefundCallbackPayload } from '@skycinema/contracts';
 import { BookingsError } from './bookings.errors';
+import { enqueueRefundJob, enqueueRefundCompletedEmail } from './refund-jobs';
 
 export type BookingRefundState = 'none' | 'pending' | 'failed' | 'refunded';
 
@@ -176,6 +177,12 @@ export async function cancelBookingAtomic(
       actor_id: input.actor.id,
       created_at: serverNow,
     });
+    await enqueueRefundJob(trx, {
+      bookingId: booking.id,
+      paymentTransactionId: booking.payment_transaction_ref,
+      amountVnd: Number(booking.total_vnd),
+      reason: 'booking_cancelled',
+    });
     await trx('core_notification_outbox')
       .insert({
         idempotency_key: `booking_cancelled:${booking.id}`,
@@ -260,6 +267,19 @@ export async function updateBookingRefundProjection(
             : null,
         updated_at: trx.raw('clock_timestamp()'),
       });
+    if (input.refundStatus === 'refunded') {
+      const job = await trx('core_refund_jobs')
+        .where({ booking_id: input.bookingId })
+        .first('amount_vnd');
+      const amount =
+        job?.amount_vnd ??
+        (
+          await trx('bookings')
+            .where({ id: input.bookingId })
+            .first('total_vnd')
+        )?.total_vnd;
+      await enqueueRefundCompletedEmail(trx, input.bookingId, Number(amount));
+    }
   });
 }
 
@@ -323,7 +343,8 @@ export async function handleRefundCallbackAtomic(
         break;
       case 'showtime_cancelled':
         matchesReasonState =
-          ['cancelled', 'confirmed'].includes(booking.status) &&
+          booking.status === 'cancelled' &&
+          booking.cancellation_reason === 'showtime_cancelled' &&
           Number(booking.total_vnd) === payload.amountVnd;
         break;
       case 'booking_expired':
@@ -412,6 +433,8 @@ export async function handleRefundCallbackAtomic(
           updated_at: trx.raw('clock_timestamp()'),
         });
     }
+    if (payload.status === 'succeeded')
+      await enqueueRefundCompletedEmail(trx, booking.id, payload.amountVnd);
     return {
       accepted: true,
       alreadyProcessed: false,

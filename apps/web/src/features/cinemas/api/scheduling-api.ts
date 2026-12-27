@@ -1,6 +1,7 @@
 import { apiRequest } from '@/lib/api';
 import {
   comboListSchema,
+  cancelShowtimeResponseSchema,
   comboResponseSchema,
   adminScheduleListSchema,
   scheduleResponseSchema,
@@ -47,6 +48,10 @@ export function createSchedulingApi(accessToken: string) {
     });
   }
   return {
+    cancel: async (id: string, reason: string) =>
+      cancelShowtimeResponseSchema.parse(
+        await request('showtimes/' + id + '/cancel', 'POST', { reason }),
+      ),
     films: () =>
       allOptions(async (page) =>
         filmOptionsSchema.parse(

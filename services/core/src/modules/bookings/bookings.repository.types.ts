@@ -253,6 +253,13 @@ export interface BookingsRepository {
     refundId: string | null;
     refundStatus: 'pending' | 'failed' | 'refunded';
   }): Promise<void>;
+  findRefundJob?(
+    bookingId: string,
+    paymentTransactionId: string,
+  ): Promise<{
+    reason: import('@skycinema/contracts').RefundReason;
+    amountVnd: number;
+  } | null>;
 }
 
 const BOOKING_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';

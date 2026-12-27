@@ -75,6 +75,7 @@ function screenings(db: Knex) {
       cinemaName: 'c.name',
       format: 's.format',
       status: 's.status',
+      cancellationReason: 's.cancellation_reason',
       capacityAtSale: db.raw(
         'coalesce(s.adjusted_capacity,s.capacity_at_sale)',
       ),

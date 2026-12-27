@@ -184,8 +184,10 @@ export function createPaymentService(options: {
           }>();
         if (existing) {
           if (
-            existing.request_hash !== refundHash ||
-            existing.payment_id !== params.paymentId
+            existing.payment_id !== params.paymentId ||
+            Number(existing.amount_vnd) !==
+              Number(params.input.amountVnd ?? payment.amount_vnd) ||
+            existing.reason !== params.input.reason
           ) {
             throw new PaymentError(
               409,

@@ -1,3 +1,4 @@
+import { enqueueRefundJob } from './refund-jobs';
 import type { Knex } from 'knex';
 import type {
   BookingStatusDto,
@@ -178,6 +179,13 @@ export async function handlePaymentCallbackAtomic(
 
     // payload.status === 'succeeded'
     if (currentStatus !== 'pending_payment') {
+      if (!preservesCancellationRefund)
+        await enqueueRefundJob(trx, {
+          bookingId,
+          paymentTransactionId: payload.paymentTransactionId,
+          amountVnd: payload.amountVnd,
+          reason: 'booking_expired',
+        });
       if (!preservesCancellationRefund) {
         await trx('bookings').where('id', bookingId).update({
           refund_status: 'required',
@@ -224,6 +232,12 @@ export async function handlePaymentCallbackAtomic(
     }
 
     if (payload.amountVnd !== Number(booking.total_vnd)) {
+      await enqueueRefundJob(trx, {
+        bookingId,
+        paymentTransactionId: payload.paymentTransactionId,
+        amountVnd: payload.amountVnd,
+        reason: 'amount_mismatch',
+      });
       if (!preservesCancellationRefund) {
         await trx('bookings').where('id', bookingId).update({
           refund_status: 'required',

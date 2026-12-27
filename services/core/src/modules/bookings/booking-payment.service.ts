@@ -354,9 +354,15 @@ export class BookingPaymentService {
       record.id,
       record.paymentTransactionRef,
     );
+    const job = await this.repository.findRefundJob?.(
+      record.id,
+      record.paymentTransactionRef,
+    );
     const result = await this.paymentServiceClient.refundTransaction(
       record.paymentTransactionRef,
-      { reason: input.reason },
+      job
+        ? { reason: job.reason, amountVnd: job.amountVnd }
+        : { reason: input.reason },
       idempotencyKey,
     );
     const mappedStatus =

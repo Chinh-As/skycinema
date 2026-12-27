@@ -113,6 +113,15 @@ describe('public seat WebSocket transport', () => {
       serverNowIso: '2026-12-22T00:00:00.000Z',
       changedSeats: [{ seatId: 'A1', status: 'sold' }],
     });
+    const incidentMessage = once(client, 'message');
+    await bus.publish({
+      showtimeId: 'show-1',
+      serverNowIso: '2026-12-22T00:00:01.000Z',
+      changedSeats: [{ seatId: 'A1', status: 'unavailable' }],
+    });
+    expect(JSON.parse(String((await incidentMessage)[0])).changedSeats).toEqual(
+      [{ seatId: 'A1', status: 'unavailable' }],
+    );
     client.close();
     await once(client, 'close');
     // Cleanup is idempotent, including a late error after close.

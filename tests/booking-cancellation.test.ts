@@ -52,10 +52,10 @@ function database(options: { checkedIn?: boolean; status?: string } = {}) {
       })),
     },
   );
-  const db = {
+  const db = Object.assign(trx, {
     transaction: (callback: (transaction: typeof trx) => Promise<unknown>) =>
       callback(trx),
-  } as unknown as Knex;
+  }) as unknown as Knex;
   return { db, updates, inserts };
 }
 
@@ -93,7 +93,7 @@ describe('atomic booking cancellation', () => {
         values: expect.objectContaining({ status: 'voided' }),
       }),
     ]);
-    expect(inserts).toHaveLength(2);
+    expect(inserts).toHaveLength(3);
     expect(inserts[0]).toMatchObject({
       table: 'booking_status_history',
       values: {
@@ -103,6 +103,15 @@ describe('atomic booking cancellation', () => {
       },
     });
     expect(inserts[1]).toMatchObject({
+      table: 'core_refund_jobs',
+      values: {
+        booking_id: 'booking-1',
+        payment_transaction_id: 'payment-1',
+        amount_vnd: 300000,
+        reason: 'booking_cancelled',
+      },
+    });
+    expect(inserts[2]).toMatchObject({
       table: 'core_notification_outbox',
       values: {
         idempotency_key: 'booking_cancelled:booking-1',
@@ -114,7 +123,7 @@ describe('atomic booking cancellation', () => {
       },
     });
     expect(
-      JSON.parse(String((inserts[1]!.values as { payload: string }).payload)),
+      JSON.parse(String((inserts[2]!.values as { payload: string }).payload)),
     ).toEqual({
       bookingCode: 'SKY-BOOKING-1',
       refundAmountVnd: 300000,

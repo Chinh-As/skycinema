@@ -315,7 +315,9 @@ export function createSeatWebSocketAdapter(
               seat &&
               typeof seat.seatId === 'string' &&
               seat.seatId.trim().length > 0 &&
-              ['available', 'held_by_other', 'sold'].includes(seat.status),
+              ['available', 'held_by_other', 'sold', 'unavailable'].includes(
+                seat.status,
+              ),
           )
         )
           return;
