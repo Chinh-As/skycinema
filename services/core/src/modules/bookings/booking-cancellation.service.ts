@@ -157,6 +157,13 @@ export class BookingCancellationService {
         'Chỉ đơn đã hủy mới được thử lại hoàn tiền.',
       );
     }
+    if (booking.refundStatus === 'none') {
+      throw new BookingsError(
+        409,
+        'CANCELLATION_NOT_ALLOWED',
+        'Đơn hủy chưa thanh toán không có yêu cầu hoàn tiền.',
+      );
+    }
     return this.tryRefund({
       bookingId: booking.id,
       bookingCode: booking.bookingCode,
@@ -209,7 +216,10 @@ export class BookingCancellationService {
   private async tryRefund(
     cancellation: BookingCancellationRecord,
   ): Promise<BookingCancellationResult> {
-    if (cancellation.refundStatus === 'refunded')
+    if (
+      cancellation.refundStatus === 'none' ||
+      cancellation.refundStatus === 'refunded'
+    )
       return this.toResult(cancellation);
     if (!cancellation.paymentTransactionRef) return this.toResult(cancellation);
 

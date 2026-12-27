@@ -2,7 +2,7 @@ import type { Knex } from 'knex';
 import type { RefundCallbackPayload } from '@skycinema/contracts';
 import { BookingsError } from './bookings.errors';
 
-export type BookingRefundState = 'pending' | 'failed' | 'refunded';
+export type BookingRefundState = 'none' | 'pending' | 'failed' | 'refunded';
 
 export interface BookingCancellationRecord {
   bookingId: string;
@@ -61,6 +61,17 @@ export async function cancelBookingAtomic(
     const serverNow = new Date(serverNowValue);
 
     if (booking.status === 'cancelled') {
+      if (booking.refund_status === 'none') {
+        return {
+          bookingId: booking.id,
+          bookingCode: booking.booking_code,
+          bookingStatus: 'cancelled',
+          refundStatus: 'none',
+          refundAmountVnd: 0,
+          refundId: null,
+          paymentTransactionRef: booking.payment_transaction_ref,
+        };
+      }
       return {
         bookingId: booking.id,
         bookingCode: booking.booking_code,
@@ -75,11 +86,50 @@ export async function cancelBookingAtomic(
         paymentTransactionRef: booking.payment_transaction_ref,
       };
     }
+    if (booking.status === 'pending_payment') {
+      await trx('bookings').where({ id: booking.id }).update({
+        status: 'cancelled',
+        cancelled_at: serverNow,
+        cancellation_reason: 'booking_cancelled',
+        refund_status: 'none',
+        updated_at: serverNow,
+      });
+      const activeSeats = (await trx('booking_seats')
+        .where({ booking_id: booking.id, is_active: true })
+        .update({ is_active: false }, ['showtime_id', 'seat_id'])) as Array<{
+        showtime_id: string;
+        seat_id: string;
+      }>;
+      await trx('booking_status_history').insert({
+        booking_id: booking.id,
+        from_status: 'pending_payment',
+        to_status: 'cancelled',
+        reason: input.reason ?? 'Khách hàng hủy đơn chưa thanh toán',
+        actor_type: input.actor.type,
+        actor_id: input.actor.id,
+        created_at: serverNow,
+      });
+      return {
+        bookingId: booking.id,
+        bookingCode: booking.booking_code,
+        bookingStatus: 'cancelled',
+        refundStatus: 'none',
+        refundAmountVnd: 0,
+        refundId: null,
+        paymentTransactionRef: booking.payment_transaction_ref,
+        releasedSeats: activeSeats.length
+          ? {
+              showtimeId: String(activeSeats[0]!.showtime_id),
+              seatIds: activeSeats.map((s) => String(s.seat_id)),
+            }
+          : undefined,
+      };
+    }
     if (booking.status !== 'confirmed') {
       throw new BookingsError(
         409,
         'CANCELLATION_NOT_ALLOWED',
-        'Chỉ đơn đã thanh toán mới có thể hủy theo chính sách hoàn tiền.',
+        'Chỉ đơn chờ thanh toán hoặc đã thanh toán mới có thể hủy.',
       );
     }
     if (input.showtimeStartsAt.getTime() - serverNow.getTime() < 60 * 60_000) {
@@ -166,7 +216,7 @@ export async function updateBookingRefundProjection(
   input: {
     bookingId: string;
     refundId: string | null;
-    refundStatus: BookingRefundState;
+    refundStatus: Exclude<BookingRefundState, 'none'>;
   },
 ): Promise<void> {
   await database.transaction(async (trx) => {
@@ -221,7 +271,7 @@ export async function handleRefundCallbackAtomic(
   alreadyProcessed: boolean;
   bookingRef: string;
   refundId: string;
-  refundStatus: BookingRefundState;
+  refundStatus: Exclude<BookingRefundState, 'none'>;
 }> {
   return database.transaction(async (trx) => {
     const booking = await trx('bookings')
