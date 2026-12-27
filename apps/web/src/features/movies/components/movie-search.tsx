@@ -127,11 +127,8 @@ export function MovieSearch({
         : `${items.length} gợi ý. Dùng phím lên, xuống để chọn.`;
 
   return (
-    <div role="search" className={cn('grid gap-2', className)}>
-      <label
-        htmlFor={`${ids}-input`}
-        className="text-base font-semibold text-foreground"
-      >
+    <div role="search" className={className}>
+      <label htmlFor={`${ids}-input`} className="sr-only">
         Tìm phim
       </label>
       <div className="relative">
@@ -159,7 +156,10 @@ export function MovieSearch({
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
           onKeyDown={handleKeyDown}
-          className={cn(fieldControlClasses, 'min-h-12 pr-11 pl-11')}
+          className={cn(
+            fieldControlClasses,
+            'min-h-12 rounded-full pr-12 pl-11 text-ellipsis',
+          )}
         />
         {suggestions.isFetching && showList ? (
           <LoaderCircle
@@ -176,7 +176,7 @@ export function MovieSearch({
                 inputRef.current?.focus();
               }}
               aria-label="Xóa từ khóa"
-              className="absolute top-1/2 right-1 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="absolute top-1/2 right-1.5 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <X aria-hidden="true" className="size-4" />
             </button>

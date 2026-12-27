@@ -7,12 +7,14 @@ import type { MovieDetail } from '../types';
 import { movieKeys } from './query-keys';
 
 type DemoOption = { demoState?: DemoState | null };
+type EnabledOption = { enabled?: boolean };
 
 export function useMovieList(
   params: MovieListParams,
-  { demoState = null }: DemoOption = {},
+  { demoState = null, enabled = true }: DemoOption & EnabledOption = {},
 ) {
   return useQuery({
+    enabled,
     queryKey: demoState
       ? [...movieKeys.list(params), { demo: demoState }]
       : movieKeys.list(params),

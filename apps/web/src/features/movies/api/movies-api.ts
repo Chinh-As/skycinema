@@ -20,19 +20,25 @@ import type {
 export type MovieListParams = {
   releaseState: ReleaseState;
   q?: string;
-  genreId?: string | null;
+  genreIds?: readonly string[];
   cinemaId?: string | null;
   date?: string | null;
   format?: ShowtimeFormat | null;
   timeSlot?: TimeSlot | null;
-  sort?: MovieSort | null;
+  sort?: MovieSort | 'nextShowtime' | null;
   page?: number;
   pageSize?: number;
 };
 
 const uuid = z.uuid();
 
-const API_SORTS = { newest: '-releaseDate', title: 'title' } as const;
+const API_SORTS = {
+  newest: '-releaseDate',
+  latest: '-releaseDate',
+  title: 'title',
+  duration: 'duration',
+  nextShowtime: 'nextShowtime',
+} as const;
 
 export function toMovieDetail(movie: MovieDto): MovieDetail {
   const { nextShowtime: next } = movie;
@@ -60,7 +66,8 @@ function toSearch(values: Record<string, string | number | null | undefined>) {
 async function list(params: MovieListParams): Promise<Paginated<MovieDetail>> {
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 8;
-  const ids = [params.genreId, params.cinemaId].filter(Boolean);
+  const { genreIds = [], cinemaId } = params;
+  const ids = cinemaId ? [...genreIds, cinemaId] : genreIds;
   if (ids.some((id) => !uuid.safeParse(id).success)) {
     return { items: [], total: 0, page, pageSize };
   }
@@ -70,8 +77,8 @@ async function list(params: MovieListParams): Promise<Paginated<MovieDetail>> {
         toSearch({
           releaseState: params.releaseState,
           q: params.q?.trim(),
-          genreId: params.genreId,
-          cinemaId: params.cinemaId,
+          genreId: genreIds.join(','),
+          cinemaId,
           date: params.date,
           format: params.format,
           timeSlot: params.timeSlot,
