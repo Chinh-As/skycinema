@@ -18,6 +18,9 @@ import {
   movieResponseSchema,
   movieSuggestQuerySchema,
   movieUpdateSchema,
+  seatAvailabilityQuerySchema,
+  seatAvailabilityResponseSchema,
+  showtimeOptionsResponseSchema,
 } from '@skycinema/contracts';
 
 type PathConfig = Parameters<OpenAPIRegistry['registerPath']>[0];
@@ -59,11 +62,43 @@ export function registerMoviesOpenApi(registry: OpenAPIRegistry) {
     },
     {
       method: 'get',
+      path: '/api/v1/movies/showtime-options',
+      summary: 'Ngày, rạp và phim đang có suất, dùng cho bộ lọc',
+      responses: {
+        200: json('Lựa chọn của bộ lọc', showtimeOptionsResponseSchema),
+      },
+    },
+    {
+      method: 'get',
+      path: '/api/v1/movies/seat-availability',
+      summary: 'Các suất sắp hết chỗ hoặc đã hết chỗ',
+      request: { query: seatAvailabilityQuerySchema },
+      responses: {
+        200: json(
+          'Chỉ gồm suất sắp hết hoặc đã hết chỗ',
+          seatAvailabilityResponseSchema,
+        ),
+        400: invalid,
+      },
+    },
+    {
+      method: 'get',
       path: '/api/v1/movies/{movieId}',
       summary: 'Chi tiết phim đang hoạt động',
       request: { params: movieParamsSchema },
       responses: {
         200: json('Chi tiết phim', movieResponseSchema),
+        400: invalid,
+        404: movieNotFound,
+      },
+    },
+    {
+      method: 'get',
+      path: '/api/v1/movies/{movieId}/related',
+      summary: 'Phim cùng thể loại (tối đa 4), phim đang có suất đứng trước',
+      request: { params: movieParamsSchema },
+      responses: {
+        200: json('Phim cùng thể loại', movieItemsResponseSchema),
         400: invalid,
         404: movieNotFound,
       },
@@ -123,6 +158,7 @@ export function registerMoviesOpenApi(registry: OpenAPIRegistry) {
         200: json('Phim đã sửa', adminMovieResponseSchema),
         400: invalid,
         404: movieNotFound,
+        409: json('Ngày khởi chiếu muộn hơn suất đã xếp', errorSchema),
       },
     },
     {

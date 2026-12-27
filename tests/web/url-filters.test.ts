@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activeShowtimeConditions,
   applyFilterChanges,
   dateOptionLabel,
-  hasActiveFilters,
   parseMovieFilters,
   timeSlotOfHour,
 } from '../../apps/web/src/features/movies/movie-filters';
+import { movieListParams } from '../../apps/web/src/features/movies/queries';
 import {
   applyShowtimeChanges,
   parseShowtimeFilters,
@@ -20,16 +21,18 @@ describe('movie filters on the URL', () => {
     expect(
       parseMovieFilters(
         params(
-          'q=%20m%C3%A2y%20&cinema=demo-cinema-01&date=2026-12-20&format=IMAX&slot=evening&tab=coming-soon&page=3',
+          'q=%20m%C3%A2y%20&cinema=demo-cinema-01&date=2026-12-20&format=IMAX&slot=evening&tab=coming-soon&genre=demo-genre-01,demo-genre-02,demo-genre-01&sort=title&page=3',
         ),
       ),
     ).toEqual({
       q: 'mây',
+      genreIds: ['demo-genre-01', 'demo-genre-02'],
       cinemaId: 'demo-cinema-01',
       date: '2026-12-20',
       format: 'IMAX',
       timeSlot: 'evening',
       releaseState: 'coming-soon',
+      sort: 'title',
       page: 3,
     });
   });
@@ -38,16 +41,18 @@ describe('movie filters on the URL', () => {
     expect(
       parseMovieFilters(
         params(
-          'cinema=<script>&date=20-12-2026&format=4DX&slot=noon&tab=x&page=-2',
+          'cinema=<script>&date=20-12-2026&format=4DX&slot=noon&tab=x&genre=%25&sort=price&page=-2',
         ),
       ),
     ).toEqual({
       q: '',
+      genreIds: [],
       cinemaId: null,
       date: null,
       format: null,
       timeSlot: null,
       releaseState: 'now-showing',
+      sort: null,
       page: 1,
     });
     expect(parseMovieFilters(params('page=1.5')).page).toBe(1);
@@ -76,11 +81,62 @@ describe('movie filters on the URL', () => {
     ).toBe(false);
   });
 
-  it('knows when filters are active', () => {
-    expect(hasActiveFilters(parseMovieFilters(params('tab=coming-soon')))).toBe(
-      false,
+  it('drops the newest-first order on the coming soon tab', () => {
+    const next = applyFilterChanges(params('sort=newest&page=2'), {
+      releaseState: 'coming-soon',
+    });
+    expect(next.toString()).toBe('tab=coming-soon');
+    expect(parseMovieFilters(params('tab=coming-soon&sort=newest')).sort).toBe(
+      null,
     );
-    expect(hasActiveFilters(parseMovieFilters(params('slot=late')))).toBe(true);
+    expect(
+      applyFilterChanges(params('sort=title'), {
+        releaseState: 'coming-soon',
+      }).get('sort'),
+    ).toBe('title');
+  });
+
+  it('writes many genres to one param', () => {
+    const next = applyFilterChanges(params('page=2'), {
+      genreIds: ['g1', 'g2'],
+    });
+    expect(next.get('genre')).toBe('g1,g2');
+    expect(next.has('page')).toBe(false);
+    expect(applyFilterChanges(next, { genreIds: [] }).has('genre')).toBe(false);
+  });
+
+  it('lists the showtime conditions in use', () => {
+    const conditions = (query: string) =>
+      activeShowtimeConditions(parseMovieFilters(params(query)));
+    expect(conditions('slot=late&format=IMAX&genre=g1&q=a')).toEqual([
+      'format',
+      'timeSlot',
+    ]);
+    expect(conditions('sort=title')).toEqual([]);
+  });
+
+  it('suspends showtime filters on the coming soon tab but keeps the URL', () => {
+    const current = applyFilterChanges(params('cinema=c1&format=3D&genre=g1'), {
+      releaseState: 'coming-soon',
+    });
+    expect(current.get('cinema')).toBe('c1');
+    const filters = parseMovieFilters(current);
+    expect(activeShowtimeConditions(filters)).toEqual([]);
+    expect(movieListParams(filters)).toMatchObject({
+      cinemaId: null,
+      format: null,
+      genreIds: ['g1'],
+      sort: null,
+    });
+  });
+
+  it('sorts now showing movies by their next showtime by default', () => {
+    expect(movieListParams(parseMovieFilters(params(''))).sort).toBe(
+      'nextShowtime',
+    );
+    expect(
+      movieListParams(parseMovieFilters(params('sort=duration'))).sort,
+    ).toBe('duration');
   });
 
   it('marks only the current date as today', () => {
@@ -102,6 +158,7 @@ describe('showtime filters on the URL', () => {
   it('reads params with movie view as default', () => {
     expect(parseShowtimeFilters(params('view=cinema&date=2026-12-21'))).toEqual(
       {
+        movieId: null,
         cinemaId: null,
         date: '2026-12-21',
         format: null,

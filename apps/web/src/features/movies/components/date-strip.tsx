@@ -1,14 +1,24 @@
+import { CalendarDays, ChevronLeft } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   formatDayMonth,
   formatWeekday,
   fromDateKey,
+  toDateKey,
 } from '../../../lib/format';
 import { cn } from '../../../lib/utils';
+import { pillTones } from './pill-styles';
+
+const COLLAPSED_DAYS = 7;
+
+const TILE =
+  'flex min-h-15 shrink-0 flex-col items-center justify-center rounded-[14px] border px-2 py-1.5 leading-tight transition-colors duration-200';
 
 type DateStripProps = {
   dates: string[];
   value: string | null;
   onChange: (date: string) => void;
+  isEmpty?: (date: string) => boolean;
   className?: string;
 };
 
@@ -16,19 +26,37 @@ export function DateStrip({
   dates,
   value,
   onChange,
+  isEmpty,
   className,
 }: DateStripProps) {
+  const [expanded, setExpanded] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const today = toDateKey(new Date());
+  const hiddenCount = Math.max(dates.length - COLLAPSED_DAYS, 0);
+  const showAll =
+    expanded || (value !== null && dates.indexOf(value) >= COLLAPSED_DAYS);
+
+  useEffect(() => {
+    const list = listRef.current;
+    const tile = list?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!list || !tile || list.scrollWidth <= list.clientWidth) return;
+    list.scrollLeft =
+      tile.offsetLeft - (list.clientWidth - tile.offsetWidth) / 2;
+  }, [value, dates]);
+
   return (
     <div
+      ref={listRef}
       role="group"
       aria-label="Chọn ngày chiếu"
       className={cn(
-        'grid grid-cols-4 gap-2 sm:flex sm:flex-wrap sm:gap-2.5',
+        'relative -m-1 flex gap-2 overflow-x-auto p-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible lg:gap-2.5',
         className,
       )}
     >
-      {dates.map((date) => {
+      {dates.map((date, index) => {
         const selected = date === value;
+        const empty = isEmpty?.(date) ?? false;
         const day = fromDateKey(date);
         return (
           <button
@@ -37,19 +65,50 @@ export function DateStrip({
             aria-pressed={selected}
             onClick={() => onChange(date)}
             className={cn(
-              'flex min-h-14 flex-col items-center justify-center rounded-control border px-2 py-1.5 leading-tight transition-colors duration-150 sm:w-20',
+              TILE,
+              'w-19 lg:w-22',
               selected
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-border bg-card text-foreground hover:border-field hover:bg-accent',
+                ? pillTones.selected
+                : empty
+                  ? 'border-dashed border-field bg-transparent text-muted-foreground hover:bg-glass-chip'
+                  : pillTones.glass,
+              index >= COLLAPSED_DAYS && !showAll && 'sm:hidden',
             )}
           >
-            <span className="text-[13px]">{formatWeekday(day)}</span>
-            <span className="text-lg font-semibold tabular-nums">
+            <span className="text-[13px] whitespace-nowrap">
+              {date === today ? 'Hôm nay' : formatWeekday(day)}
+            </span>
+            <span
+              className={cn(
+                'text-lg tabular-nums',
+                empty && !selected ? 'font-normal' : 'font-semibold',
+              )}
+            >
               {formatDayMonth(day)}
             </span>
+            {empty && <span className="sr-only">, không có suất chiếu</span>}
           </button>
         );
       })}
+      {hiddenCount > 0 && !(showAll && !expanded) && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+          className={cn(
+            TILE,
+            pillTones.glass,
+            'hidden gap-0.5 px-3.5 text-[13px] font-semibold sm:flex',
+          )}
+        >
+          {expanded ? (
+            <ChevronLeft aria-hidden="true" className="size-5" />
+          ) : (
+            <CalendarDays aria-hidden="true" className="size-5" />
+          )}
+          {expanded ? 'Thu gọn' : `Thêm ${hiddenCount} ngày`}
+        </button>
+      )}
     </div>
   );
 }

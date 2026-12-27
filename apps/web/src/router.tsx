@@ -2,6 +2,14 @@ import { createBrowserRouter, type RouteObject } from 'react-router';
 import type { UserRole } from '@skycinema/contracts';
 import type { RouteHandle } from './app/route-handle';
 import { RequireRole } from './features/auth/require-role';
+import { MovieDetailFallback } from './features/movies/components/movie-detail-fallback';
+import {
+  homeLoader,
+  movieDetailLoader,
+  moviesLoader,
+  revalidateOnPathChange,
+  showtimesLoader,
+} from './features/movies/loaders';
 import { CustomerLayout } from './layouts/customer-layout';
 import { ErrorPage } from './pages/error-page';
 
@@ -33,6 +41,8 @@ export const routes: RouteObject[] = [
           title: 'Trang chủ',
           headerOverlay: true,
         } satisfies RouteHandle,
+        loader: homeLoader,
+        shouldRevalidate: revalidateOnPathChange,
         lazy: async () => ({
           Component: (await import('./features/movies/pages/home-page'))
             .default,
@@ -41,6 +51,8 @@ export const routes: RouteObject[] = [
       {
         path: 'movies',
         handle: { title: 'Phim' } satisfies RouteHandle,
+        loader: moviesLoader,
+        shouldRevalidate: revalidateOnPathChange,
         lazy: async () => ({
           Component: (await import('./features/movies/pages/movies-page'))
             .default,
@@ -49,14 +61,20 @@ export const routes: RouteObject[] = [
       {
         path: 'movies/:movieId',
         handle: { title: 'Chi tiết phim' } satisfies RouteHandle,
-        lazy: async () => ({
-          Component: (await import('./features/movies/pages/movie-detail-page'))
-            .default,
-        }),
+        loader: movieDetailLoader,
+        shouldRevalidate: revalidateOnPathChange,
+        HydrateFallback: MovieDetailFallback,
+        lazy: async () => {
+          const page =
+            await import('./features/movies/pages/movie-detail-page');
+          return { Component: page.default, ErrorBoundary: page.ErrorBoundary };
+        },
       },
       {
         path: 'showtimes',
         handle: { title: 'Lịch chiếu' } satisfies RouteHandle,
+        loader: showtimesLoader,
+        shouldRevalidate: revalidateOnPathChange,
         lazy: async () => ({
           Component: (await import('./features/movies/pages/showtimes-page'))
             .default,

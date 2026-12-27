@@ -3,13 +3,21 @@ import {
   adminGenreResponseSchema,
   adminMovieListResponseSchema,
   adminMovieResponseSchema,
+  type AdminMovieCondition,
   type AdminMovieDto,
+  type AdminMovieSort,
   type MovieInput,
+  type MovieUpdate,
 } from '@skycinema/contracts';
 import { ApiError, apiRequest } from '../../../lib/api';
 import type { Genre, Movie, MovieStatus, Paginated } from '../types';
 
-export type AdminMovie = Movie & { genres: Genre[]; showtimeCount: number };
+export type AdminMovie = Movie & {
+  genres: Genre[];
+  showtimeCount: number;
+  upcomingShowtimeCount?: number;
+  upcomingBookingCount?: number;
+};
 
 export type AdminGenre = Genre & { movieCount: number };
 
@@ -17,6 +25,8 @@ export type AdminMovieListParams = {
   q: string;
   genreId: string | null;
   status: MovieStatus | null;
+  condition?: AdminMovieCondition | null;
+  sort?: AdminMovieSort;
   page: number;
   pageSize: number;
 };
@@ -25,6 +35,7 @@ export type AdminErrorCode =
   | 'NOT_FOUND'
   | 'VALIDATION_ERROR'
   | 'MOVIE_HAS_SHOWTIMES'
+  | 'RELEASE_AFTER_SHOWTIME'
   | 'GENRE_EXISTS'
   | 'GENRE_IN_USE'
   | 'UNAUTHORIZED'
@@ -46,6 +57,7 @@ const KNOWN_CODES: Record<string, AdminErrorCode> = {
   MOVIE_NOT_FOUND: 'NOT_FOUND',
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   MOVIE_HAS_SHOWTIMES: 'MOVIE_HAS_SHOWTIMES',
+  RELEASE_AFTER_SHOWTIME: 'RELEASE_AFTER_SHOWTIME',
   GENRE_EXISTS: 'GENRE_EXISTS',
   GENRE_IN_USE: 'GENRE_IN_USE',
   UNAUTHORIZED: 'UNAUTHORIZED',
@@ -109,6 +121,10 @@ export function createAdminMoviesApi(accessToken: string | null) {
       if (params.q.trim()) search.set('q', params.q.trim());
       if (params.genreId) search.set('genreId', params.genreId);
       if (params.status) search.set('status', params.status);
+      if (params.condition) search.set('condition', params.condition);
+      if (params.sort && params.sort !== 'created') {
+        search.set('sort', params.sort);
+      }
       const { data, pagination } = adminMovieListResponseSchema.parse(
         await request('/movies?' + search),
       );
@@ -119,21 +135,21 @@ export function createAdminMoviesApi(accessToken: string | null) {
         pageSize: pagination.pageSize,
       };
     },
+    async get(movieId: string) {
+      const { data } = adminMovieResponseSchema.parse(
+        await request(`/movies/${movieId}`),
+      );
+      return toAdminMovie(data);
+    },
     async create(input: MovieInput) {
       const { data } = adminMovieResponseSchema.parse(
         await request('/movies', 'POST', input),
       );
       return toAdminMovie(data);
     },
-    async update(movieId: string, input: MovieInput) {
+    async update(movieId: string, input: MovieUpdate) {
       const { data } = adminMovieResponseSchema.parse(
         await request(`/movies/${movieId}`, 'PATCH', input),
-      );
-      return toAdminMovie(data);
-    },
-    async setStatus(movieId: string, status: MovieStatus) {
-      const { data } = adminMovieResponseSchema.parse(
-        await request(`/movies/${movieId}`, 'PATCH', { status }),
       );
       return toAdminMovie(data);
     },

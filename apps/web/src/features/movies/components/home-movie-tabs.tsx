@@ -5,11 +5,11 @@ import { Button } from '../../../components/ui/button';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { Tabs, tabPanelProps } from '../../../components/ui/tabs';
 import { useMovieList } from '../hooks/use-movies';
+import { MOVIES_PAGE_SIZE } from '../queries';
 import type { ReleaseState } from '../types';
 import { MovieGrid, MovieGridSkeleton } from './movie-grid';
 
 const TAB_ID = 'home-movies';
-const GRID_SIZE = 8;
 
 const TABS = [
   { value: 'now-showing', label: 'Đang chiếu' },
@@ -17,10 +17,10 @@ const TABS = [
 ] as const satisfies readonly { value: ReleaseState; label: string }[];
 
 function TabGrid({ releaseState }: { releaseState: ReleaseState }) {
-  const query = useMovieList({ releaseState, pageSize: GRID_SIZE });
+  const query = useMovieList({ releaseState, pageSize: MOVIES_PAGE_SIZE });
 
   if (query.isPending) {
-    return <MovieGridSkeleton count={GRID_SIZE} />;
+    return <MovieGridSkeleton count={MOVIES_PAGE_SIZE} />;
   }
 
   if (query.isError) {

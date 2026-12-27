@@ -2,16 +2,19 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { DemoState } from '../../../hooks/use-demo-state';
 import { demoResponse } from '../../../lib/demo-response';
 import { moviesApi, type MovieListParams } from '../api/movies-api';
+import { movieQueries } from '../queries';
 import type { MovieDetail } from '../types';
 import { movieKeys } from './query-keys';
 
 type DemoOption = { demoState?: DemoState | null };
+type EnabledOption = { enabled?: boolean };
 
 export function useMovieList(
   params: MovieListParams,
-  { demoState = null }: DemoOption = {},
+  { demoState = null, enabled = true }: DemoOption & EnabledOption = {},
 ) {
   return useQuery({
+    enabled,
     queryKey: demoState
       ? [...movieKeys.list(params), { demo: demoState }]
       : movieKeys.list(params),
@@ -29,20 +32,6 @@ export function useMovieList(
   });
 }
 
-export function useMovie(
-  movieId: string,
-  { demoState = null }: DemoOption = {},
-) {
-  return useQuery({
-    queryKey: demoState
-      ? [...movieKeys.detail(movieId), { demo: demoState }]
-      : movieKeys.detail(movieId),
-    queryFn: () =>
-      demoState ? demoResponse(demoState, null) : moviesApi.get(movieId),
-    retry: demoState ? false : undefined,
-  });
-}
-
 export function useFeaturedMovies({ demoState = null }: DemoOption = {}) {
   return useQuery({
     queryKey: demoState
@@ -53,6 +42,18 @@ export function useFeaturedMovies({ demoState = null }: DemoOption = {}) {
         ? demoResponse<MovieDetail[]>(demoState, [])
         : moviesApi.featured(),
     retry: demoState ? false : undefined,
+  });
+}
+
+export function useGenres() {
+  return useQuery(movieQueries.genres());
+}
+
+export function useRelatedMovies(movieId: string) {
+  return useQuery({
+    queryKey: movieKeys.related(movieId),
+    queryFn: () => moviesApi.related(movieId),
+    retry: false,
   });
 }
 

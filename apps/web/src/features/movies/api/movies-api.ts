@@ -1,4 +1,5 @@
 import {
+  genreListResponseSchema,
   movieItemsResponseSchema,
   movieListResponseSchema,
   movieResponseSchema,
@@ -6,8 +7,9 @@ import {
 } from '@skycinema/contracts';
 import { z } from 'zod';
 import { ApiError, apiGet } from '../../../lib/api';
-import type { TimeSlot } from '../movie-filters';
+import type { MovieSort, TimeSlot } from '../movie-filters';
 import type {
+  Genre,
   MovieDetail,
   MovieListItem,
   Paginated,
@@ -18,18 +20,37 @@ import type {
 export type MovieListParams = {
   releaseState: ReleaseState;
   q?: string;
+  genreIds?: readonly string[];
   cinemaId?: string | null;
   date?: string | null;
   format?: ShowtimeFormat | null;
   timeSlot?: TimeSlot | null;
+  sort?: MovieSort | 'nextShowtime' | null;
   page?: number;
   pageSize?: number;
 };
 
 const uuid = z.uuid();
 
+const API_SORTS = {
+  newest: '-releaseDate',
+  latest: '-releaseDate',
+  title: 'title',
+  duration: 'duration',
+  nextShowtime: 'nextShowtime',
+} as const;
+
 export function toMovieDetail(movie: MovieDto): MovieDetail {
-  return { ...movie, genreIds: movie.genres.map((genre) => genre.id) };
+  const { nextShowtime: next } = movie;
+  return {
+    ...movie,
+    genreIds: movie.genres.map((genre) => genre.id),
+    nextShowtime: next && {
+      id: next.id,
+      startsAt: next.startsAtIso,
+      cinemaName: next.cinemaName,
+    },
+  };
 }
 
 function toSearch(values: Record<string, string | number | null | undefined>) {
@@ -45,7 +66,9 @@ function toSearch(values: Record<string, string | number | null | undefined>) {
 async function list(params: MovieListParams): Promise<Paginated<MovieDetail>> {
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 8;
-  if (params.cinemaId && !uuid.safeParse(params.cinemaId).success) {
+  const { genreIds = [], cinemaId } = params;
+  const ids = cinemaId ? [...genreIds, cinemaId] : genreIds;
+  if (ids.some((id) => !uuid.safeParse(id).success)) {
     return { items: [], total: 0, page, pageSize };
   }
   const { data, pagination } = movieListResponseSchema.parse(
@@ -54,10 +77,12 @@ async function list(params: MovieListParams): Promise<Paginated<MovieDetail>> {
         toSearch({
           releaseState: params.releaseState,
           q: params.q?.trim(),
-          cinemaId: params.cinemaId,
+          genreId: genreIds.join(','),
+          cinemaId,
           date: params.date,
           format: params.format,
           timeSlot: params.timeSlot,
+          sort: params.sort && API_SORTS[params.sort],
           page,
           pageSize,
         }),
@@ -87,10 +112,24 @@ async function suggest(q: string): Promise<MovieListItem[]> {
   return data.map(toMovieDetail);
 }
 
-async function get(movieId: string): Promise<MovieDetail | null> {
+async function related(movieId: string): Promise<MovieDetail[]> {
+  const { data } = movieItemsResponseSchema.parse(
+    await apiGet(`/movies/${encodeURIComponent(movieId)}/related`),
+  );
+  return data.map(toMovieDetail);
+}
+
+async function genres(): Promise<Genre[]> {
+  return genreListResponseSchema.parse(await apiGet('/genres')).data;
+}
+
+async function get(
+  movieId: string,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<MovieDetail | null> {
   try {
     const { data } = movieResponseSchema.parse(
-      await apiGet(`/movies/${encodeURIComponent(movieId)}`),
+      await apiGet(`/movies/${encodeURIComponent(movieId)}`, { signal }),
     );
     return toMovieDetail(data);
   } catch (error) {
@@ -104,4 +143,4 @@ async function get(movieId: string): Promise<MovieDetail | null> {
   }
 }
 
-export const moviesApi = { list, featured, suggest, get };
+export const moviesApi = { list, featured, suggest, genres, related, get };

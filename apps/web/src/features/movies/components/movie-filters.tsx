@@ -1,67 +1,81 @@
-import { Field } from '../../../components/ui/field';
-import { Select } from '../../../components/ui/select';
+import { SlidersHorizontal, X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 import { Button } from '../../../components/ui/button';
+import { Field } from '../../../components/ui/field';
+import { Popover } from '../../../components/ui/popover';
+import { Select } from '../../../components/ui/select';
 import { cn } from '../../../lib/utils';
 import { useCinemas, useShowtimeDates } from '../hooks/use-showtimes';
 import {
+  activeShowtimeConditions,
+  CLEARED_SHOWTIME_FILTERS,
   dateOptionLabel,
+  SHOWTIME_CONDITIONS,
   SHOWTIME_FORMATS,
   TIME_SLOTS,
-  type MovieFilters as Filters,
+  usesShowtimeFilters,
+  type MovieFilters,
+  type ShowtimeCondition,
   type TimeSlot,
 } from '../movie-filters';
-import type { ShowtimeFormat } from '../types';
+import type { Cinema } from '../types';
+import { FilterChip } from './filter-chip';
+import { pillClasses, pillTones } from './pill-styles';
 
-type MovieFiltersProps = {
-  filters: Filters;
-  onChange: (changes: Partial<Filters>) => void;
-  onClear: () => void;
-  canClear: boolean;
-  className?: string;
+type Conditions = Pick<MovieFilters, ShowtimeCondition>;
+
+type FilterProps = {
+  filters: MovieFilters;
+  onChange: (changes: Partial<Conditions>) => void;
 };
 
-export function MovieFilters({
-  filters,
-  onChange,
-  onClear,
-  canClear,
-  className,
-}: MovieFiltersProps) {
+function conditionLabel(
+  key: ShowtimeCondition,
+  filters: Conditions,
+  cinemas: readonly Cinema[],
+) {
+  if (key === 'cinemaId') {
+    const cinema = cinemas.find(({ id }) => id === filters.cinemaId);
+    return cinema?.name.replace(/^SkyCinema\s+/, '') ?? 'Rạp đã chọn';
+  }
+  if (key === 'date') return dateOptionLabel(filters.date ?? '').split(',')[0];
+  if (key === 'format') return filters.format;
+  return TIME_SLOTS.find(({ value }) => value === filters.timeSlot)?.label;
+}
+
+function FilterForm({
+  initial,
+  onApply,
+}: {
+  initial: Conditions;
+  onApply: (conditions: Conditions) => void;
+}) {
   const cinemas = useCinemas();
   const dates = useShowtimeDates();
+  const [draft, setDraft] = useState(initial);
+
+  const change = (changes: Partial<Conditions>) =>
+    setDraft((current) => ({ ...current, ...changes }));
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onApply(draft);
+  }
 
   return (
-    <div
-      role="group"
-      aria-labelledby="movie-filters-title"
-      className={cn(
-        'grid grid-cols-2 items-end gap-x-3 gap-y-4 md:gap-x-4 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]',
-        className,
-      )}
+    <form
+      aria-label="Bộ lọc theo suất chiếu"
+      onSubmit={handleSubmit}
+      className="grid gap-4 sm:grid-cols-2"
     >
-      <h2
-        id="movie-filters-title"
-        className="self-center font-display text-2xl leading-tight text-foreground lg:sr-only"
-      >
-        Bộ lọc
-      </h2>
-      <Button
-        variant="link"
-        onClick={onClear}
-        disabled={!canClear}
-        className="min-h-11 justify-self-end text-[15px] lg:order-last"
-      >
-        Xóa bộ lọc
-      </Button>
-
       <Field label="Rạp">
         {(control) => (
           <Select
             {...control}
-            value={filters.cinemaId ?? ''}
+            value={draft.cinemaId ?? ''}
             disabled={cinemas.isPending}
             onChange={(event) =>
-              onChange({ cinemaId: event.target.value || null })
+              change({ cinemaId: event.target.value || null })
             }
           >
             <option value="">
@@ -80,9 +94,9 @@ export function MovieFilters({
         {(control) => (
           <Select
             {...control}
-            value={filters.date ?? ''}
+            value={draft.date ?? ''}
             disabled={dates.isPending}
-            onChange={(event) => onChange({ date: event.target.value || null })}
+            onChange={(event) => change({ date: event.target.value || null })}
           >
             <option value="">Mọi ngày</option>
             {dates.data?.map((date) => (
@@ -94,34 +108,32 @@ export function MovieFilters({
         )}
       </Field>
 
-      <Field label="Định dạng">
-        {(control) => (
-          <Select
-            {...control}
-            value={filters.format ?? ''}
-            onChange={(event) =>
-              onChange({
-                format: (event.target.value || null) as ShowtimeFormat | null,
-              })
-            }
-          >
-            <option value="">Tất cả</option>
-            {SHOWTIME_FORMATS.map((format) => (
-              <option key={format} value={format}>
-                {format}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
+      <fieldset>
+        <legend className="mb-2 text-sm font-semibold text-foreground">
+          Định dạng
+        </legend>
+        <div className="flex flex-wrap gap-2">
+          {SHOWTIME_FORMATS.map((format) => (
+            <FilterChip
+              key={format}
+              pressed={draft.format === format}
+              onClick={() =>
+                change({ format: draft.format === format ? null : format })
+              }
+            >
+              {format}
+            </FilterChip>
+          ))}
+        </div>
+      </fieldset>
 
       <Field label="Khung giờ">
         {(control) => (
           <Select
             {...control}
-            value={filters.timeSlot ?? ''}
+            value={draft.timeSlot ?? ''}
             onChange={(event) =>
-              onChange({
+              change({
                 timeSlot: (event.target.value || null) as TimeSlot | null,
               })
             }
@@ -135,6 +147,100 @@ export function MovieFilters({
           </Select>
         )}
       </Field>
+
+      <div className="flex justify-end gap-3 border-t border-border pt-4 sm:col-span-2">
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => setDraft(CLEARED_SHOWTIME_FILTERS)}
+        >
+          Đặt lại
+        </Button>
+        <Button type="submit">Áp dụng</Button>
+      </div>
+    </form>
+  );
+}
+
+export function MovieFilterButton({ filters, onChange }: FilterProps) {
+  const count = activeShowtimeConditions(filters).length;
+  const enabled = usesShowtimeFilters(filters);
+
+  return (
+    <Popover
+      panelClassName="w-[min(34rem,calc(100vw-2rem))] bg-card/90 p-5 backdrop-blur-xl"
+      renderTrigger={(trigger) => (
+        <button
+          type="button"
+          disabled={!enabled}
+          title={enabled ? undefined : 'Phim sắp chiếu chưa lọc theo suất'}
+          className={cn(
+            pillClasses,
+            'min-h-12 gap-2 border-field bg-card px-5 text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:border-border disabled:text-locked-foreground disabled:hover:bg-card md:min-h-12',
+          )}
+          {...trigger}
+        >
+          <SlidersHorizontal aria-hidden="true" className="size-4" />
+          Bộ lọc{count > 0 && ` (${count})`}
+        </button>
+      )}
+    >
+      {(close) => (
+        <FilterForm
+          initial={{
+            cinemaId: filters.cinemaId,
+            date: filters.date,
+            format: filters.format,
+            timeSlot: filters.timeSlot,
+          }}
+          onApply={(conditions) => {
+            onChange(conditions);
+            close();
+          }}
+        />
+      )}
+    </Popover>
+  );
+}
+
+export function ActiveConditions({ filters, onChange }: FilterProps) {
+  const cinemas = useCinemas();
+  const active = activeShowtimeConditions(filters);
+
+  if (!usesShowtimeFilters(filters)) {
+    return SHOWTIME_CONDITIONS.some((key) => filters[key] !== null) ? (
+      <p className="text-sm text-muted-foreground">
+        Bộ lọc theo suất đang tạm ngưng vì phim sắp chiếu chưa có đủ lịch.
+      </p>
+    ) : null;
+  }
+  if (active.length === 0) return null;
+
+  return (
+    <div
+      role="group"
+      aria-label="Bộ lọc đang áp dụng"
+      className="flex flex-wrap items-center gap-2"
+    >
+      {active.map((key) => (
+        <button
+          key={key}
+          type="button"
+          onClick={() => onChange({ [key]: null })}
+          className={cn(pillClasses, pillTones.glass, 'pr-3')}
+        >
+          <span className="sr-only">Bỏ lọc </span>
+          {conditionLabel(key, filters, cinemas.data ?? [])}
+          <X aria-hidden="true" className="size-4" />
+        </button>
+      ))}
+      <Button
+        variant="link"
+        onClick={() => onChange(CLEARED_SHOWTIME_FILTERS)}
+        className="min-h-11 px-2"
+      >
+        Xóa tất cả
+      </Button>
     </div>
   );
 }

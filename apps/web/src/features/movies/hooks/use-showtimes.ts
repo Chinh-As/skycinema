@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import type { DemoState } from '../../../hooks/use-demo-state';
 import { demoResponse } from '../../../lib/demo-response';
 import { showtimesApi, type ShowtimeListParams } from '../api/showtimes-api';
+import { showtimeQueries } from '../queries';
 import type { ShowtimeWithMovie } from '../types';
-import { cinemaKeys, showtimeKeys } from './query-keys';
+import { showtimeKeys } from './query-keys';
 
 const SHOWTIME_FILTER_STALE_TIME_MS = 60_000;
 
@@ -29,20 +30,15 @@ export function useShowtimes(
 }
 
 export function useCinemas({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({
-    enabled,
-    queryKey: cinemaKeys.all,
-    queryFn: showtimesApi.listCinemas,
-    staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
-  });
+  return useQuery({ ...showtimeQueries.cinemas(), enabled });
 }
 
 export function useShowtimeDates() {
-  return useQuery({
-    queryKey: showtimeKeys.dates(),
-    queryFn: showtimesApi.listDates,
-    staleTime: SHOWTIME_FILTER_STALE_TIME_MS,
-  });
+  return useQuery(showtimeQueries.dates());
+}
+
+export function useShowtimeMovies() {
+  return useQuery(showtimeQueries.movies());
 }
 
 export function useNextShowtime(

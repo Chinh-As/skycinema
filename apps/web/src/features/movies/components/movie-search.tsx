@@ -3,12 +3,28 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { fieldControlClasses } from '../../../components/ui/input';
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
+import { normalizeSearchText } from '../../../lib/text';
 import { cn } from '../../../lib/utils';
 import { useMovieSuggestions } from '../hooks/use-movies';
+import type { MovieListItem } from '../types';
 import type { MovieLinkState } from './movie-card';
 import { Poster } from './poster';
 
 const DEBOUNCE_MS = 300;
+
+function matchedPerson(movie: MovieListItem, q: string) {
+  const term = normalizeSearchText(q);
+  const titles = `${movie.title} ${movie.originalTitle ?? ''}`;
+  if (normalizeSearchText(titles).includes(term)) return null;
+  const find = (names: string | null) =>
+    names
+      ?.split(', ')
+      .find((name) => ` ${normalizeSearchText(name)}`.includes(` ${term}`));
+  const director = find(movie.director);
+  if (director) return `Đạo diễn ${director}`;
+  const actor = find(movie.cast);
+  return actor ? `Diễn viên ${actor}` : null;
+}
 
 type MovieSearchProps = {
   value: string;
@@ -111,11 +127,8 @@ export function MovieSearch({
         : `${items.length} gợi ý. Dùng phím lên, xuống để chọn.`;
 
   return (
-    <div role="search" className={cn('grid gap-2', className)}>
-      <label
-        htmlFor={`${ids}-input`}
-        className="text-base font-semibold text-foreground"
-      >
+    <div role="search" className={className}>
+      <label htmlFor={`${ids}-input`} className="sr-only">
         Tìm phim
       </label>
       <div className="relative">
@@ -137,13 +150,16 @@ export function MovieSearch({
           autoComplete="off"
           enterKeyHint="search"
           maxLength={100}
-          placeholder="Tìm theo tên phim"
+          placeholder="Tên phim, đạo diễn, diễn viên"
           value={text}
           onChange={(event) => changeText(event.target.value)}
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
           onKeyDown={handleKeyDown}
-          className={cn(fieldControlClasses, 'min-h-12 pr-11 pl-11')}
+          className={cn(
+            fieldControlClasses,
+            'min-h-12 rounded-full pr-12 pl-11 text-ellipsis',
+          )}
         />
         {suggestions.isFetching && showList ? (
           <LoaderCircle
@@ -160,7 +176,7 @@ export function MovieSearch({
                 inputRef.current?.focus();
               }}
               aria-label="Xóa từ khóa"
-              className="absolute top-1/2 right-1 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="absolute top-1/2 right-1.5 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <X aria-hidden="true" className="size-4" />
             </button>
@@ -175,34 +191,38 @@ export function MovieSearch({
           hidden={!showList}
           className="absolute inset-x-0 top-full z-30 mt-2 max-h-80 overflow-y-auto rounded-panel border border-border bg-card p-1.5 shadow-float"
         >
-          {items.map((movie, index) => (
-            // eslint-disable-next-line jsx-a11y/click-events-have-key-events
-            <li
-              key={movie.id}
-              id={`${ids}-option-${movie.id}`}
-              data-index={index}
-              role="option"
-              aria-selected={index === activeIndex}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => choose(movie.id)}
-              onMouseMove={() => setActiveIndex(index)}
-              className="flex cursor-pointer items-center gap-3 rounded-control px-2 py-1.5 aria-selected:bg-accent"
-            >
-              <Poster
-                movie={movie}
-                className="w-9 shrink-0 rounded-[4px] [&_span]:hidden"
-              />
-              <span className="grid min-w-0">
-                <span className="truncate font-semibold text-foreground">
-                  {movie.title}
+          {items.map((movie, index) => {
+            const person = matchedPerson(movie, debounced);
+            return (
+              // eslint-disable-next-line jsx-a11y/click-events-have-key-events
+              <li
+                key={movie.id}
+                id={`${ids}-option-${movie.id}`}
+                data-index={index}
+                role="option"
+                aria-selected={index === activeIndex}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(movie.id)}
+                onMouseMove={() => setActiveIndex(index)}
+                className="flex cursor-pointer items-center gap-3 rounded-control px-2 py-1.5 aria-selected:bg-accent"
+              >
+                <Poster
+                  movie={movie}
+                  className="w-9 shrink-0 rounded-[4px] [&_span]:hidden"
+                />
+                <span className="grid min-w-0">
+                  <span className="truncate font-semibold text-foreground">
+                    {movie.title}
+                  </span>
+                  <span className="text-sm text-muted-foreground">
+                    {movie.releaseDate.slice(0, 4)}
+                    {movie.releaseState === 'coming-soon' && ' · Sắp chiếu'}
+                    {person && ` · ${person}`}
+                  </span>
                 </span>
-                <span className="text-sm text-muted-foreground">
-                  {movie.releaseDate.slice(0, 4)}
-                  {movie.releaseState === 'coming-soon' && ' · Sắp chiếu'}
-                </span>
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
           {items.length === 0 && (
             <li
               role="presentation"

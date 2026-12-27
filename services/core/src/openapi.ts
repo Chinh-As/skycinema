@@ -20,6 +20,7 @@ import { registerAuthOpenApi } from './modules/auth/openapi';
 import { registerBookingsOpenApi } from './modules/bookings/bookings.openapi';
 import { registerCinemasOpenApi } from './modules/cinemas/cinemas.openapi';
 import { registerMoviesOpenApi } from './modules/movies/movies.openapi';
+import { registerShareOpenApi } from './modules/share/share.openapi';
 import { registerReportsOpenApi } from './modules/reports/reports.openapi';
 
 extendZodWithOpenApi(z);
@@ -144,6 +145,7 @@ registry.registerPath({
 registerAuthOpenApi(registry);
 registerCinemasOpenApi(registry);
 registerMoviesOpenApi(registry);
+registerShareOpenApi(registry);
 registerAssistantOpenApi(registry);
 registerReportsOpenApi(registry);
 registerBookingsOpenApi(registry);

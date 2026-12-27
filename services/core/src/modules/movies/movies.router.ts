@@ -11,6 +11,7 @@ import {
   movieParamsSchema,
   movieSuggestQuerySchema,
   movieUpdateSchema,
+  seatAvailabilityQuerySchema,
 } from '@skycinema/contracts';
 import {
   createKnexAuthRepository,
@@ -20,8 +21,10 @@ import {
   type AuthRepository,
 } from '../auth';
 import { MovieError } from './movies.helpers';
+import { createMovieShowtimesRepository } from './movie-showtimes.repository';
 import { createMoviesRepository } from './movies.repository';
 
+const PUBLIC_CACHE = 'public, max-age=0, s-maxage=10, must-revalidate';
 const PG_UNIQUE_VIOLATION = '23505';
 const PG_FOREIGN_KEY_VIOLATION = '23503';
 
@@ -81,6 +84,7 @@ const handleMovieError: ErrorRequestHandler = (error, req, res, next) => {
 export function createMoviesRouter(db: Knex) {
   const router = Router();
   const movies = createMoviesRepository(db);
+  const showtimes = createMovieShowtimesRepository(db);
 
   const setPublicCache = (
     res: import('express').Response,
@@ -88,10 +92,7 @@ export function createMoviesRouter(db: Knex) {
   ) => {
     const body = JSON.stringify(payload);
     const etag = `W/"${createHash('sha1').update(body).digest('base64url')}"`;
-    res.setHeader(
-      'Cache-Control',
-      'public, max-age=60, stale-while-revalidate=300',
-    );
+    res.setHeader('Cache-Control', PUBLIC_CACHE);
     res.setHeader('ETag', etag);
     if (res.req.headers['if-none-match'] === etag) {
       res.status(304).end();
@@ -113,9 +114,24 @@ export function createMoviesRouter(db: Knex) {
     const { q } = movieSuggestQuerySchema.parse(req.query);
     res.json(await movies.suggest(q));
   });
+  router.get('/movies/showtime-options', async (_req, res) => {
+    setPublicCache(res, await showtimes.options());
+  });
+  router.get('/movies/seat-availability', async (req, res) => {
+    setPublicCache(
+      res,
+      await showtimes.seatAvailability(
+        seatAvailabilityQuerySchema.parse(req.query),
+      ),
+    );
+  });
   router.get('/movies/:movieId', async (req, res) => {
     const { movieId } = movieParamsSchema.parse(req.params);
     res.json({ data: await movies.getPublic(movieId) });
+  });
+  router.get('/movies/:movieId/related', async (req, res) => {
+    const { movieId } = movieParamsSchema.parse(req.params);
+    setPublicCache(res, await movies.related(movieId));
   });
   router.get('/genres', async (_req, res) => {
     setPublicCache(res, await movies.listGenres());
