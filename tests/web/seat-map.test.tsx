@@ -110,8 +110,8 @@ describe('SeatMap component (T059)', () => {
         ]}
       />,
     );
-    const vipSeat = screen.getByRole('button', { name: /A1, Ghế đơn/ });
-    expect(vipSeat).toHaveTextContent('VIP');
+    const vipSeat = screen.getByRole('button', { name: /A1 VIP, Ghế đơn/ });
+    expect(vipSeat).toHaveTextContent('A1 VIP');
     expect(vipSeat).toHaveAccessibleName(/VIP.*115\.000.*HSSV-U22 70\.000/);
     const options = buildTicketTypeOptions([
       { ...regular, type: 'vip', priceVnd: 115_000, studentPriceVnd: 80_000 },

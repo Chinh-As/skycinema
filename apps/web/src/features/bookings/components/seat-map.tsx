@@ -174,13 +174,9 @@ export function SeatMap({
                       ? 'min-h-11 min-w-[112px] px-2'
                       : 'min-h-11 min-w-[50px] px-1';
 
-                    const accessibleLabel = `Ghế ${seat.code}, ${
-                      isCouple
-                        ? 'Ghế đôi (2 chỗ)'
-                        : seat.type === 'vip'
-                          ? 'Ghế đơn VIP'
-                          : 'Ghế đơn'
-                    }, ${seatStatusLabel(status, isSelected)}, ${seatPrices(seat)}`;
+                    const seatLabel =
+                      seat.type === 'vip' ? seat.code + ' VIP' : seat.code;
+                    const accessibleLabel = `Ghế ${seatLabel}, ${isCouple ? 'Ghế đôi (2 chỗ)' : 'Ghế đơn'}, ${seatStatusLabel(status, isSelected)}, ${seatPrices(seat)}`;
 
                     return (
                       <button
@@ -199,7 +195,7 @@ export function SeatMap({
                         )}
                       >
                         <span>
-                          {seat.code}
+                          {seat.code}{' '}
                           {seat.type === 'vip' && (
                             <span className="block text-[10px] font-bold leading-3">
                               VIP

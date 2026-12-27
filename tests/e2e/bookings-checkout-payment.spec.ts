@@ -160,7 +160,7 @@ for (const viewport of [
     const seatsUrl = `${CORE_API_BASE}${showtimePath}/seats`;
     const holdsUrl = `${CORE_API_BASE}${showtimePath}/holds`;
     const seat = (code: string) =>
-      page.getByRole('button', { name: new RegExp(`^Ghế ${code},`) });
+      page.getByRole('button', { name: new RegExp(`^Ghế ${code}(?: VIP)?,`) });
     const summary = page.getByRole('complementary', {
       name: 'Tóm tắt đặt chỗ',
     });
