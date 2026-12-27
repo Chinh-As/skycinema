@@ -19,6 +19,7 @@ import {
   retryBookingRefund,
 } from '../bookings-api';
 import { canCancelBooking } from '../bookings-logic';
+import { ticketCategoryLabel } from '../seat-map-logic';
 import { BoardingPassTicket } from '../components/boarding-pass-ticket';
 
 export default function BookingDetailPage() {
@@ -38,17 +39,48 @@ export default function BookingDetailPage() {
     'fromLookup' in location.state &&
     Boolean((location.state as { fromLookup?: boolean }).fromLookup);
 
-  const [isCancelOpen, setIsCancelOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
-  const [cancelError, setCancelError] = useState<string | null>(null);
-  const [cancelSuccessMessage, setCancelSuccessMessage] = useState<
-    string | null
-  >(null);
+  const [cancelState, setCancelState] = useState<{
+    id: string;
+    isOpen: boolean;
+    error: string | null;
+    successMessage: string | null;
+  }>({
+    id: resolvedId,
+    isOpen: false,
+    error: null,
+    successMessage: null,
+  });
+  const isCancelOpen =
+    cancelState.id === resolvedId ? cancelState.isOpen : false;
+  const cancelError = cancelState.id === resolvedId ? cancelState.error : null;
+  const cancelSuccessMessage =
+    cancelState.id === resolvedId ? cancelState.successMessage : null;
+  const setIsCancelOpen = (open: boolean) =>
+    setCancelState((prev) =>
+      prev.id === resolvedId
+        ? { ...prev, isOpen: open }
+        : { id: resolvedId, isOpen: open, error: null, successMessage: null },
+    );
+  const setCancelError = (error: string | null) =>
+    setCancelState((prev) =>
+      prev.id === resolvedId
+        ? { ...prev, error }
+        : { id: resolvedId, isOpen: false, error, successMessage: null },
+    );
+  const setCancelSuccessMessage = (successMessage: string | null) =>
+    setCancelState((prev) =>
+      prev.id === resolvedId
+        ? { ...prev, successMessage }
+        : { id: resolvedId, isOpen: false, error: null, successMessage },
+    );
 
   const bookingQuery = useQuery({
     queryKey: ['booking-detail', resolvedId, Boolean(accessToken)],
     queryFn: ({ signal }) =>
       fetchBookingById(resolvedId, { accessToken, signal }),
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false,
   });
 
@@ -119,10 +151,13 @@ export default function BookingDetailPage() {
   const booking = bookingQuery.data;
   // eslint-disable-next-line react-hooks/purity
   const nowMs = Date.now();
-  const cancelCheck = canCancelBooking(booking, nowMs);
-  const referenceNowMs = booking.serverNowIso
+  const parsedServerNowMs = booking.serverNowIso
     ? Date.parse(booking.serverNowIso)
-    : nowMs;
+    : Number.NaN;
+  const referenceNowMs = Number.isNaN(parsedServerNowMs)
+    ? nowMs
+    : parsedServerNowMs;
+  const cancelCheck = canCancelBooking(booking, referenceNowMs);
   const holdExpiresMs = booking.holdExpiresAtIso
     ? Date.parse(booking.holdExpiresAtIso)
     : Number.NaN;
@@ -130,7 +165,7 @@ export default function BookingDetailPage() {
     booking.status === 'pending_payment' &&
     booking.visibility === 'full' &&
     !Number.isNaN(holdExpiresMs) &&
-    holdExpiresMs > (Number.isNaN(referenceNowMs) ? nowMs : referenceNowMs);
+    holdExpiresMs > referenceNowMs;
 
   const handleConfirmCancel = async () => {
     if (isCancelling) return;
@@ -154,15 +189,21 @@ export default function BookingDetailPage() {
         });
         await bookingQuery.refetch();
         message =
-          res.refundStatus === 'refunded'
-            ? `Đã hủy đơn ${booking.bookingCode}; hoàn tiền ${formatPrice(res.refundAmountVnd)} thành công.`
-            : res.refundStatus === 'failed'
-              ? `Đơn ${booking.bookingCode} đã hủy; hoàn tiền thất bại và có thể thử lại.`
-              : `Đơn ${booking.bookingCode} đã hủy; yêu cầu hoàn tiền đang được xử lý.`;
+          res.refundStatus === 'none'
+            ? `Đã hủy đơn ${booking.bookingCode} và giải phóng ghế.`
+            : res.refundStatus === 'refunded'
+              ? `Đã hủy đơn ${booking.bookingCode}; hoàn tiền ${formatPrice(res.refundAmountVnd)} thành công.`
+              : res.refundStatus === 'failed'
+                ? `Đơn ${booking.bookingCode} đã hủy; hoàn tiền thất bại và có thể thử lại.`
+                : `Đơn ${booking.bookingCode} đã hủy; yêu cầu hoàn tiền đang được xử lý.`;
       }
-      await queryClient.invalidateQueries({
-        queryKey: ['bookings-history-all'],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['bookings-history-all'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['showtime-seat-map', booking.showtimeId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['live-payment'] }),
+      ]);
       setIsCancelOpen(false);
       setCancelSuccessMessage(message);
       toast({
@@ -260,8 +301,7 @@ export default function BookingDetailPage() {
             (s) =>
               s.code +
               ' · ' +
-              (s.isStudent ? 'HSSV-U22' : 'Người lớn') +
-              (s.seatCount === 2 ? ' đôi' : ''),
+              ticketCategoryLabel(s.seatCount, Boolean(s.isStudent)),
           )}
           combos={booking.combos.map((c) => ({
             id: c.id,
@@ -367,8 +407,11 @@ export default function BookingDetailPage() {
                   Thử lại hoàn tiền
                 </Button>
               )}
-            {(booking.demoMode || booking.status === 'confirmed') &&
-              cancelCheck.allowed && (
+            {(booking.demoMode ||
+              booking.status === 'confirmed' ||
+              booking.status === 'pending_payment') &&
+              cancelCheck.allowed &&
+              booking.visibility === 'full' && (
                 <Button
                   type="button"
                   variant="danger"

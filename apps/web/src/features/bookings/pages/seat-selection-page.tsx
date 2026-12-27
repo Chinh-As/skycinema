@@ -1,27 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { SkyBand } from '@/components/sky/sky-band';
 import { AGE_RATINGS, type AgeRating } from '@/components/ui/age-rating-badge';
-import { Select } from '@/components/ui/select';
-import { ticketLabels } from '@skycinema/contracts';
-import { formatPrice } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { useAuth } from '@/features/auth/auth-context';
 import {
+  clearLiveHoldHandoff,
   saveLiveHoldHandoff,
   type LiveHoldCheckoutHandoff,
 } from '../bookings-logic';
 import { BookingStepper } from '../components/booking-stepper';
 import { useSeatMapStream } from '../use-seat-map-stream';
+import {
+  initialSeatSelectionState,
+  seatSelectionReducer,
+} from '../seat-selection-reducer';
 import { BookingSummarySidebar } from '../components/booking-summary-sidebar';
 import { SeatMap } from '../components/seat-map';
 import {
@@ -29,6 +26,7 @@ import {
   SwitchShowtimeDialog,
 } from '../components/seat-selection-dialogs';
 import { ShowtimeInfoHeader } from '../components/showtime-info-header';
+import { TicketTypeSelector } from '../components/ticket-type-selector';
 import {
   OnlineSalesClosedError,
   SeatConflictError,
@@ -40,13 +38,18 @@ import {
   releaseSeatHold,
 } from '../seat-map-api';
 import {
-  countSelectedSeatUnits,
+  assignStudentSeatIds,
+  buildTicketTypeOptions,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
+  countRequestedTicketUnits,
+  countSelectedSeatsByGroup,
+  doesSelectionMatchQuantities,
   isOnlineBookingClosed,
-  toggleSeatSelection,
+  seatUnitPriceVnd,
   type SeatHoldSession,
   type ShowtimeSeatMapData,
+  type TicketCategory,
 } from '../seat-map-logic';
 
 const SEAT_MAP_POLL_INTERVAL_MS = 12_000;
@@ -76,24 +79,28 @@ export default function SeatSelectionPage() {
   const queryClient = useQueryClient();
   const { accessToken } = useAuth();
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [students, setStudents] = useState<string[]>([]);
-  const [ticketCount, setTicketCount] = useState<number | null>(null);
-  const [holdSession, setHoldSession] = useState<SeatHoldSession | null>(null);
+  const [selection, dispatch] = useReducer(
+    seatSelectionReducer,
+    initialSeatSelectionState,
+  );
+  const {
+    ticketQuantities,
+    selectedIds,
+    selectionError,
+    conflictMessage,
+    holdSession,
+    expiredSeatCodes,
+    isExpiredDialogOpen,
+    isSwitchShowtimeOpen,
+    pendingSwitchShowtimeId,
+  } = selection;
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [selectionError, setSelectionError] = useState<string | null>(null);
-  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
-  const [holdSuccessMessage, setHoldSuccessMessage] = useState<string | null>(
-    null,
-  );
-  const [expiredSeatCodes, setExpiredSeatCodes] = useState<string[]>([]);
-  const [isExpiredDialogOpen, setIsExpiredDialogOpen] = useState(false);
-  const [isSwitchShowtimeOpen, setIsSwitchShowtimeOpen] = useState(false);
-  const [pendingSwitchShowtimeId, setPendingSwitchShowtimeId] = useState<
-    string | null
-  >(null);
 
+  const showtimeIdRef = useRef(showtimeId);
+  useEffect(() => {
+    showtimeIdRef.current = showtimeId;
+  }, [showtimeId]);
   const syncedHoldIdRef = useRef<string | null>(null);
   const holdSessionRef = useRef<SeatHoldSession | null>(null);
   useEffect(() => {
@@ -109,6 +116,8 @@ export default function SeatSelectionPage() {
     queryFn: ({ signal }) =>
       fetchShowtimeSeatMap(showtimeId, { signal, accessToken }),
     enabled: showtimeId.trim().length > 0,
+    staleTime: 0,
+    refetchOnMount: 'always',
     refetchInterval: stream.isConnected ? false : SEAT_MAP_POLL_INTERVAL_MS,
     refetchIntervalInBackground: false,
     retry: false,
@@ -127,22 +136,12 @@ export default function SeatSelectionPage() {
 
   useEffect(() => {
     syncedHoldIdRef.current = null;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSelectedIds([]);
-    setStudents([]);
-    setTicketCount(null);
-    setHoldSession(null);
-    setRemainingSeconds(0);
-    setSelectionError(null);
-    setConflictMessage(null);
-    setHoldSuccessMessage(null);
-    setIsExpiredDialogOpen(false);
-    setPendingSwitchShowtimeId(null);
+    dispatch({ type: 'showtimeChanged' });
   }, [showtimeId]);
 
   useEffect(() => {
     const data = seatMapQuery.data;
-    if (!data) return;
+    if (!data || seatMapQuery.isPlaceholderData) return;
 
     if (data.serverNowIso) {
       serverClockOffsetMsRef.current = computeServerClockOffsetMs(
@@ -155,10 +154,7 @@ export default function SeatSelectionPage() {
     if (serverHold) {
       if (serverHold.holdId !== syncedHoldIdRef.current) {
         syncedHoldIdRef.current = serverHold.holdId;
-        setHoldSession(serverHold);
-        setSelectedIds(serverHold.seatIds);
-        setStudents(serverHold.studentSeatIds ?? []);
-        setTicketCount(countSelectedSeatUnits(data.seats, serverHold.seatIds));
+        dispatch({ type: 'holdRestored', hold: serverHold, seats: data.seats });
         setRemainingSeconds(
           computeRemainingHoldSeconds(
             serverHold.expiresAtIso,
@@ -175,38 +171,27 @@ export default function SeatSelectionPage() {
       const releasedCodes = data.seats
         .filter((seat) => activeLocalHold.seatIds.includes(seat.id))
         .map((seat) => seat.code);
-      setExpiredSeatCodes(releasedCodes);
-      setHoldSession(null);
-      setSelectedIds([]);
-      setStudents([]);
+      clearLiveHoldHandoff(activeLocalHold.holdId);
+      dispatch({
+        type: 'holdExpired',
+        holdId: activeLocalHold.holdId,
+        seatCodes: releasedCodes,
+      });
       setRemainingSeconds(0);
-      setHoldSuccessMessage(null);
-      setIsExpiredDialogOpen(true);
       return;
     }
 
-    const unavailableSet = new Set(
-      data.seats
-        .filter(
-          (s) =>
-            s.status === 'sold' ||
-            s.status === 'held_by_other' ||
-            s.status === 'unavailable',
-        )
-        .map((s) => s.id),
-    );
-    setSelectedIds((prev) => {
-      const next = prev.filter((id) => !unavailableSet.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [seatMapQuery.data]);
+    dispatch({ type: 'unavailableSeatsPruned', seats: data.seats });
+  }, [seatMapQuery.data, seatMapQuery.isPlaceholderData]);
 
   const activeSeats = seatMapQuery.data?.seats ?? [];
-  const pricedSeats = activeSeats.map((s) =>
-    students.includes(s.id)
-      ? { ...s, priceVnd: s.studentPriceVnd ?? s.priceVnd }
-      : s,
-  );
+  const selectionMatchesHold =
+    holdSession !== null &&
+    holdSession.seatIds.length === selectedIds.length &&
+    holdSession.seatIds.every((id) => selectedIds.includes(id));
+  const activeStudentSeatIds = selectionMatchesHold
+    ? (holdSession.studentSeatIds ?? [])
+    : assignStudentSeatIds(activeSeats, selectedIds, ticketQuantities);
   const activeSeatsRef = useRef(activeSeats);
   useEffect(() => {
     activeSeatsRef.current = activeSeats;
@@ -232,12 +217,12 @@ export default function SeatSelectionPage() {
           .map((seat) => seat.code);
 
         syncedHoldIdRef.current = null;
-        setExpiredSeatCodes(releasedCodes);
-        setHoldSession(null);
-        setSelectedIds([]);
-        setStudents([]);
-        setHoldSuccessMessage(null);
-        setIsExpiredDialogOpen(true);
+        clearLiveHoldHandoff(holdSession.holdId);
+        dispatch({
+          type: 'holdExpired',
+          holdId: holdSession.holdId,
+          seatCodes: releasedCodes,
+        });
         void releaseSeatHold(holdSession.holdId, { accessToken }).catch(
           () => undefined,
         );
@@ -257,7 +242,8 @@ export default function SeatSelectionPage() {
     session: SeatHoldSession,
   ) => {
     const heldSet = new Set(session.seatIds);
-    const heldSeats = pricedSeats.filter((seat) => heldSet.has(seat.id));
+    const heldSeats = activeSeats.filter((seat) => heldSet.has(seat.id));
+    const studentSet = new Set(session.studentSeatIds ?? []);
     const handoff: LiveHoldCheckoutHandoff = {
       holdId: session.holdId,
       showtimeId: data.showtimeId,
@@ -272,8 +258,8 @@ export default function SeatSelectionPage() {
         id: seat.id,
         code: seat.code,
         seatType: toContractSeatType(seat.type),
-        isStudent: students.includes(seat.id),
-        priceVnd: seat.priceVnd,
+        isStudent: studentSet.has(seat.id),
+        priceVnd: seatUnitPriceVnd(seat, studentSet.has(seat.id)),
       })),
       ticketSubtotalVnd: session.subtotalVnd,
       expiresAtIso: session.expiresAtIso,
@@ -287,28 +273,28 @@ export default function SeatSelectionPage() {
     });
   };
 
+  const requestedTicketUnits = countRequestedTicketUnits(ticketQuantities);
+
+  const handleChangeTicketQuantity = (
+    category: TicketCategory,
+    nextQuantity: number,
+  ) => {
+    if (holdSession || isSubmitting || seatMapQuery.isError) return;
+    dispatch({
+      type: 'quantityChanged',
+      category,
+      quantity: nextQuantity,
+      seats: activeSeats,
+    });
+  };
+
   const handleToggleSeat = (seatId: string) => {
     if (seatMapQuery.isError) return;
-    if (ticketCount === null) {
-      setSelectionError('Vui lòng chọn số vé trước khi chọn ghế.');
-      return;
-    }
-    setSelectionError(null);
-    setHoldSuccessMessage(null);
-    const result = toggleSeatSelection(activeSeats, selectedIds, seatId);
-    if (result.error) {
-      setSelectionError(result.error);
-      return;
-    }
-    setSelectedIds(result.nextSelectedIds);
-    setStudents((prev) =>
-      prev.filter((id) => result.nextSelectedIds.includes(id)),
-    );
+    dispatch({ type: 'seatToggled', seatId, seats: activeSeats });
   };
 
   const handleRefreshMap = async () => {
-    setConflictMessage(null);
-    setSelectionError(null);
+    dispatch({ type: 'mapRefreshRequested' });
     await queryClient.invalidateQueries({
       queryKey: ['showtime-seat-map', showtimeId],
     });
@@ -317,8 +303,11 @@ export default function SeatSelectionPage() {
   const handleHoldAndContinue = async () => {
     if (
       selectedIds.length === 0 ||
-      ticketCount === null ||
-      countSelectedSeatUnits(activeSeats, selectedIds) !== ticketCount ||
+      !doesSelectionMatchQuantities(
+        activeSeats,
+        selectedIds,
+        ticketQuantities,
+      ) ||
       isSubmitting ||
       seatMapQuery.isError
     )
@@ -333,7 +322,7 @@ export default function SeatSelectionPage() {
       holdSession.seatIds.every(
         (id) =>
           selectedIds.includes(id) &&
-          students.includes(id) ===
+          activeStudentSeatIds.includes(id) ===
             (holdSession.studentSeatIds ?? []).includes(id),
       )
     ) {
@@ -342,16 +331,20 @@ export default function SeatSelectionPage() {
     }
 
     setIsSubmitting(true);
-    setSelectionError(null);
-    setConflictMessage(null);
-    setHoldSuccessMessage(null);
+    dispatch({ type: 'holdSubmitStarted' });
 
     try {
       const session = await createSeatHold(showtimeId, selectedIds, {
         accessToken,
-        expectedTicketCount: ticketCount,
-        studentSeatIds: students.filter((id) => selectedIds.includes(id)),
+        expectedTicketCount: requestedTicketUnits,
+        studentSeatIds: activeStudentSeatIds,
       });
+      if (showtimeIdRef.current !== showtimeId) {
+        void releaseSeatHold(session.holdId, { accessToken }).catch(
+          () => undefined,
+        );
+        return;
+      }
       if (session.serverNowIso) {
         serverClockOffsetMsRef.current = computeServerClockOffsetMs(
           session.serverNowIso,
@@ -359,28 +352,25 @@ export default function SeatSelectionPage() {
         );
       }
       syncedHoldIdRef.current = session.holdId;
-      setHoldSession(session);
-      setSelectedIds(session.seatIds);
+      dispatch({ type: 'holdCreated', hold: session });
       setRemainingSeconds(
         computeRemainingHoldSeconds(session.expiresAtIso, getServerNowMs()),
       );
-      const seatCodes = activeSeats
-        .filter((seat) => session.seatIds.includes(seat.id))
-        .map((seat) => seat.code)
-        .join(', ');
-      setHoldSuccessMessage(
-        `Đã giữ ghế ${seatCodes} với thời hạn từ máy chủ (mã giữ ghế ${session.holdId}).`,
-      );
-      await queryClient.invalidateQueries({
+      void queryClient.invalidateQueries({
         queryKey: ['showtime-seat-map', showtimeId],
       });
+      if (currentData) {
+        proceedToCheckout(currentData, session);
+      }
     } catch (error) {
+      if (showtimeIdRef.current !== showtimeId) return;
       if (error instanceof SeatConflictError) {
-        setConflictMessage(error.message);
-        if (error.conflictSeatIds.length > 0) {
-          const conflictIdSet = new Set(error.conflictSeatIds);
-          setSelectedIds((prev) => prev.filter((id) => !conflictIdSet.has(id)));
-        }
+        dispatch({
+          type: 'seatConflict',
+          message: error.message,
+          conflictSeatIds: error.conflictSeatIds,
+          seats: activeSeats,
+        });
         await queryClient.invalidateQueries({
           queryKey: ['showtime-seat-map', showtimeId],
         });
@@ -388,12 +378,12 @@ export default function SeatSelectionPage() {
         error instanceof OnlineSalesClosedError ||
         error instanceof SeatUnavailableError
       ) {
-        setSelectionError(error.message);
+        dispatch({ type: 'selectionErrorSet', message: error.message });
         await queryClient.invalidateQueries({
           queryKey: ['showtime-seat-map', showtimeId],
         });
       } else if (error instanceof Error) {
-        setSelectionError(error.message);
+        dispatch({ type: 'selectionErrorSet', message: error.message });
       }
     } finally {
       setIsSubmitting(false);
@@ -401,29 +391,27 @@ export default function SeatSelectionPage() {
   };
 
   const handleReleaseHold = async () => {
-    setSelectionError(null);
     if (!holdSession) {
-      setSelectedIds([]);
-      setStudents([]);
-      setHoldSuccessMessage(null);
+      dispatch({ type: 'selectionCleared' });
       return;
     }
 
+    dispatch({ type: 'holdSubmitStarted' });
     setIsSubmitting(true);
     try {
       await releaseSeatHold(holdSession.holdId, { accessToken });
+      clearLiveHoldHandoff(holdSession.holdId);
+      if (showtimeIdRef.current !== showtimeId) return;
       syncedHoldIdRef.current = null;
-      setHoldSession(null);
+      dispatch({ type: 'holdReleased' });
       setRemainingSeconds(0);
-      setSelectedIds([]);
-      setStudents([]);
-      setHoldSuccessMessage(null);
       await queryClient.invalidateQueries({
         queryKey: ['showtime-seat-map', showtimeId],
       });
     } catch (error) {
+      if (showtimeIdRef.current !== showtimeId) return;
       if (error instanceof Error) {
-        setSelectionError(error.message);
+        dispatch({ type: 'selectionErrorSet', message: error.message });
       }
     } finally {
       setIsSubmitting(false);
@@ -432,15 +420,17 @@ export default function SeatSelectionPage() {
 
   const requestSwitchShowtime = (targetShowtimeId: string) => {
     if (targetShowtimeId === showtimeId) {
-      setIsSwitchShowtimeOpen(false);
+      dispatch({ type: 'switchDialogClosed' });
       return;
     }
     if (holdSession && remainingSeconds > 0) {
-      setPendingSwitchShowtimeId(targetShowtimeId);
-      setIsSwitchShowtimeOpen(true);
+      dispatch({
+        type: 'switchDialogOpened',
+        pendingShowtimeId: targetShowtimeId,
+      });
       return;
     }
-    setIsSwitchShowtimeOpen(false);
+    dispatch({ type: 'switchDialogClosed' });
     navigate(`/showtimes/${targetShowtimeId}/seats`);
   };
 
@@ -450,10 +440,8 @@ export default function SeatSelectionPage() {
         () => undefined,
       );
       syncedHoldIdRef.current = null;
-      setHoldSession(null);
     }
-    setPendingSwitchShowtimeId(null);
-    setIsSwitchShowtimeOpen(false);
+    dispatch({ type: 'switchConfirmed' });
     navigate(`/showtimes/${targetShowtimeId}/seats`);
   };
 
@@ -590,68 +578,19 @@ export default function SeatSelectionPage() {
 
         <BookingStepper activeStep={1} />
 
-        <section
-          aria-labelledby="ticket-count-heading"
-          className="rounded-panel border border-border bg-card p-5 shadow-panel"
-        >
-          <div className="mb-3">
-            <h2
-              id="ticket-count-heading"
-              className="text-base font-semibold text-foreground"
-            >
-              Bạn cần bao nhiêu vé?
-            </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Chọn số vé trước, sau đó chọn ghế có tổng sức chứa tương ứng. Ghế
-              đôi được tính là 2 vé.
-            </p>
-          </div>
-          <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-            {Array.from({ length: 8 }, (_, index) => index + 1).map((count) => (
-              <Button
-                key={count}
-                type="button"
-                variant={ticketCount === count ? 'default' : 'outline'}
-                aria-pressed={ticketCount === count}
-                disabled={
-                  Boolean(holdSession) ||
-                  isSubmitting ||
-                  salesClosed ||
-                  availabilityStale
-                }
-                onClick={() => {
-                  if (
-                    ticketCount === count ||
-                    holdSession ||
-                    isSubmitting ||
-                    salesClosed ||
-                    availabilityStale
-                  ) {
-                    return;
-                  }
-                  setTicketCount(count);
-                  setSelectedIds([]);
-                  setStudents([]);
-                  setSelectionError(null);
-                  setHoldSuccessMessage(null);
-                }}
-              >
-                {count}
-              </Button>
-            ))}
-          </div>
-          {holdSession && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              Đang giữ ghế — hãy hủy giữ ghế nếu muốn đổi số lượng vé.
-            </p>
-          )}
-          {ticketCount !== null && (
-            <p className="mt-3 text-sm font-medium text-muted-foreground">
-              Đã chọn {countSelectedSeatUnits(activeSeats, selectedIds)}/
-              {ticketCount} chỗ.
-            </p>
-          )}
-        </section>
+        <TicketTypeSelector
+          options={buildTicketTypeOptions(activeSeats)}
+          quantities={ticketQuantities}
+          selectedByGroup={countSelectedSeatsByGroup(activeSeats, selectedIds)}
+          disabled={
+            Boolean(holdSession) ||
+            isSubmitting ||
+            salesClosed ||
+            availabilityStale
+          }
+          isHolding={Boolean(holdSession)}
+          onChangeQuantity={handleChangeTicketQuantity}
+        />
 
         {availabilityStale && (
           <div
@@ -678,10 +617,7 @@ export default function SeatSelectionPage() {
         <ShowtimeInfoHeader
           data={data}
           ageRating={normalizedAgeRating}
-          onOpenSwitchShowtime={() => {
-            setPendingSwitchShowtimeId(null);
-            setIsSwitchShowtimeOpen(true);
-          }}
+          onOpenSwitchShowtime={() => dispatch({ type: 'switchDialogOpened' })}
         />
 
         {salesClosed && (
@@ -700,31 +636,6 @@ export default function SeatSelectionPage() {
           </div>
         )}
 
-        {holdSuccessMessage && holdSession && (
-          <div
-            role="status"
-            className="flex flex-col justify-between gap-3 rounded-panel border border-status-active/30 bg-success-soft px-4 py-3.5 text-sm text-success sm:flex-row sm:items-center"
-          >
-            <div className="flex items-start gap-2.5 sm:items-center">
-              <CheckCircle2
-                className="mt-0.5 size-5 shrink-0 sm:mt-0"
-                aria-hidden="true"
-              />
-              <p className="font-semibold">{holdSuccessMessage}</p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              disabled={availabilityStale}
-              onClick={() => proceedToCheckout(data, holdSession)}
-              className="min-h-11 shrink-0 sm:min-h-9"
-            >
-              <span>Tiếp tục Combo &amp; thông tin</span>
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Button>
-          </div>
-        )}
-
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
           <div className="min-w-0 flex-1 space-y-4">
             <SeatMap
@@ -733,77 +644,29 @@ export default function SeatSelectionPage() {
               selectedIds={selectedIds}
               heldIds={holdSession?.seatIds ?? []}
               disabled={
-                salesClosed || availabilityStale || ticketCount === null
+                salesClosed || availabilityStale || requestedTicketUnits <= 0
               }
               conflictMessage={conflictMessage}
               onToggleSeat={handleToggleSeat}
               onRefreshMap={() => void handleRefreshMap()}
             />
-            {selectedIds.length > 0 && (
-              <fieldset className="grid min-w-0 gap-3 rounded-panel border border-border bg-card p-4">
-                <legend className="px-2 font-semibold">Loại vé</legend>
-                {activeSeats
-                  .filter((s) => selectedIds.includes(s.id))
-                  .map((s) => {
-                    const pair = s.seatCount === 2;
-                    return (
-                      <label
-                        key={s.id}
-                        className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[8rem_1fr]"
-                      >
-                        <span className="font-semibold">Ghế {s.code}</span>
-                        <Select
-                          aria-label={'Loại vé ' + s.code}
-                          value={students.includes(s.id) ? 'student' : 'adult'}
-                          disabled={
-                            isSubmitting ||
-                            salesClosed ||
-                            availabilityStale ||
-                            !!holdSession
-                          }
-                          onChange={(e) =>
-                            setStudents(
-                              e.target.value === 'student'
-                                ? [...students, s.id]
-                                : students.filter((id) => id !== s.id),
-                            )
-                          }
-                        >
-                          <option value="adult">
-                            {pair
-                              ? ticketLabels.adultCouple
-                              : ticketLabels.adult}{' '}
-                            · {formatPrice(s.priceVnd)}
-                          </option>
-                          <option value="student">
-                            {pair
-                              ? ticketLabels.studentCouple
-                              : ticketLabels.student}{' '}
-                            · {formatPrice(s.studentPriceVnd ?? s.priceVnd)}
-                          </option>
-                        </Select>
-                      </label>
-                    );
-                  })}
-                <p className="text-sm text-muted-foreground">
-                  {holdSession
-                    ? 'Nhả ghế để đổi loại vé.'
-                    : 'Giá vé đôi áp dụng cho cả hai chỗ.'}
-                </p>
-              </fieldset>
-            )}
           </div>
 
           <BookingSummarySidebar
-            studentSeatIds={students}
-            seats={pricedSeats}
+            studentSeatIds={activeStudentSeatIds}
+            seats={activeSeats}
             selectedIds={selectedIds}
             holdSession={holdSession}
             remainingSeconds={remainingSeconds}
             isSubmitting={isSubmitting}
             isSalesClosed={salesClosed}
             availabilityStale={availabilityStale}
-            ticketCount={ticketCount}
+            ticketCount={requestedTicketUnits > 0 ? requestedTicketUnits : null}
+            canContinue={doesSelectionMatchQuantities(
+              activeSeats,
+              selectedIds,
+              ticketQuantities,
+            )}
             selectionError={selectionError}
             onRemoveSeat={handleToggleSeat}
             onHoldAndContinue={() => void handleHoldAndContinue()}
@@ -814,7 +677,7 @@ export default function SeatSelectionPage() {
         <ExpiredHoldDialog
           open={isExpiredDialogOpen}
           expiredSeatCodes={expiredSeatCodes}
-          onClose={() => setIsExpiredDialogOpen(false)}
+          onClose={() => dispatch({ type: 'expiredDialogClosed' })}
           onRefreshMap={() => void handleRefreshMap()}
         />
 
@@ -832,10 +695,7 @@ export default function SeatSelectionPage() {
                 : 'Không thể tải danh sách suất chiếu.'
               : null
           }
-          onClose={() => {
-            setPendingSwitchShowtimeId(null);
-            setIsSwitchShowtimeOpen(false);
-          }}
+          onClose={() => dispatch({ type: 'switchDialogClosed' })}
           onRetry={() => void switchShowtimesQuery.refetch()}
           onSelectShowtime={requestSwitchShowtime}
           onConfirmSwitch={(targetId) =>

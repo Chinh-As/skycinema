@@ -328,7 +328,7 @@ export type CheckInResponse = z.infer<typeof checkInResponseSchema>;
 export const bookingCancellationResponseSchema = z.strictObject({
   bookingId: z.string().uuid(),
   bookingStatus: z.literal('cancelled'),
-  refundStatus: z.enum(['pending', 'failed', 'refunded']),
+  refundStatus: z.enum(['none', 'pending', 'failed', 'refunded']),
   refundAmountVnd: z.number().int().nonnegative(),
   refundId: z.string().uuid().nullable().optional(),
 });
