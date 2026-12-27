@@ -10,16 +10,22 @@ import {
   releaseSeatHold,
 } from '../apps/web/src/features/bookings/seat-map-api';
 import {
+  EMPTY_TICKET_QUANTITIES,
   MAX_SEAT_UNITS,
+  buildTicketTypeOptions,
   calculateSeatsSubtotalVnd,
   computeRemainingHoldSeconds,
   computeServerClockOffsetMs,
+  countRequestedTicketUnits,
   countSelectedSeatUnits,
+  countSelectedSeatsByType,
+  doesSelectionMatchQuantities,
   formatCountdown,
   formatShowtimeDateTime,
   formatVnd,
   isOnlineBookingClosed,
   toggleSeatSelection,
+  trimSelectedSeatsToQuantities,
   type SeatItem,
 } from '../apps/web/src/features/bookings/seat-map-logic';
 
@@ -177,6 +183,62 @@ describe('bookings seat-map logic', () => {
     });
     expect(formatCountdown(278)).toBe('04:38');
     expect(formatCountdown(-5)).toBe('00:00');
+  });
+
+  it('builds ticket type options from room seats and enforces per-type quantities', () => {
+    const options = buildTicketTypeOptions(sampleSeats);
+    expect(options.map((o) => [o.id, o.label, o.unitSize, o.priceVnd])).toEqual(
+      [
+        ['standard', 'Ghế thường', 1, 75_000],
+        ['vip', 'Ghế VIP', 1, 95_000],
+        ['couple', 'Ghế đôi', 2, 210_000],
+      ],
+    );
+
+    const target = { ...EMPTY_TICKET_QUANTITIES, standard: 1, couple: 1 };
+    expect(countRequestedTicketUnits(target)).toBe(3);
+
+    // Rejects seat type not requested
+    const vipDenied = toggleSeatSelection(sampleSeats, [], 'seat-E5', target);
+    expect(vipDenied.nextSelectedIds).toEqual([]);
+    expect(vipDenied.error).toContain('chưa chọn số lượng vé VIP');
+
+    // Allows requested types
+    const stdOk = toggleSeatSelection(sampleSeats, [], 'seat-A1', target);
+    expect(stdOk.error).toBeUndefined();
+    const stdFull = toggleSeatSelection(
+      sampleSeats,
+      stdOk.nextSelectedIds,
+      'seat-A2',
+      target,
+    );
+    expect(stdFull.error).toContain('đã chọn đủ 1 vé');
+
+    const coupleOk = toggleSeatSelection(
+      sampleSeats,
+      stdOk.nextSelectedIds,
+      'seat-H3-H4',
+      target,
+    );
+    expect(coupleOk.error).toBeUndefined();
+    expect(
+      countSelectedSeatsByType(sampleSeats, coupleOk.nextSelectedIds),
+    ).toEqual({ standard: 1, vip: 0, couple: 1 });
+    expect(
+      doesSelectionMatchQuantities(
+        sampleSeats,
+        coupleOk.nextSelectedIds,
+        target,
+      ),
+    ).toBe(true);
+
+    // Trims only the reduced seat type while keeping other types intact
+    const trimmed = trimSelectedSeatsToQuantities(
+      sampleSeats,
+      ['seat-A1', 'seat-A2', 'seat-H3-H4'],
+      { standard: 1, vip: 0, couple: 1 },
+    );
+    expect(trimmed).toEqual(['seat-A1', 'seat-H3-H4']);
   });
 });
 

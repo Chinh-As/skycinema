@@ -72,10 +72,129 @@ export function countSelectedSeatUnits(
   );
 }
 
+export interface TicketTypeOption {
+  id: SeatType;
+  label: string;
+  occupancyLabel: string;
+  seatType: SeatType;
+  unitSize: 1 | 2;
+  priceVnd: number;
+}
+
+export type TicketQuantities = Record<SeatType, number>;
+
+export const EMPTY_TICKET_QUANTITIES: TicketQuantities = {
+  standard: 0,
+  vip: 0,
+  couple: 0,
+};
+
+const TICKET_TYPE_META: Record<
+  SeatType,
+  { label: string; occupancyLabel: string; unitSize: 1 | 2 }
+> = {
+  standard: { label: 'Ghế thường', occupancyLabel: 'ĐƠN', unitSize: 1 },
+  vip: { label: 'Ghế VIP', occupancyLabel: 'ĐƠN', unitSize: 1 },
+  couple: { label: 'Ghế đôi', occupancyLabel: 'ĐÔI · 2 CHỖ', unitSize: 2 },
+};
+
+const TICKET_TYPE_ORDER: readonly SeatType[] = ['standard', 'vip', 'couple'];
+
+export function buildTicketTypeOptions(
+  seats: readonly SeatItem[],
+): TicketTypeOption[] {
+  const options: TicketTypeOption[] = [];
+  for (const type of TICKET_TYPE_ORDER) {
+    const sample = seats.find((seat) => seat.type === type);
+    if (!sample) continue;
+    const meta = TICKET_TYPE_META[type];
+    options.push({
+      id: type,
+      label: meta.label,
+      occupancyLabel: meta.occupancyLabel,
+      seatType: type,
+      unitSize: meta.unitSize,
+      priceVnd: sample.priceVnd,
+    });
+  }
+  return options;
+}
+
+export function countRequestedTicketUnits(
+  quantities: TicketQuantities,
+): number {
+  return quantities.standard + quantities.vip + quantities.couple * 2;
+}
+
+export function countSelectedSeatsByType(
+  seats: readonly SeatItem[],
+  selectedIds: readonly string[],
+): TicketQuantities {
+  const counts: TicketQuantities = { standard: 0, vip: 0, couple: 0 };
+  const selectedSet = new Set(selectedIds);
+  const seenGroups = new Set<string>();
+  for (const seat of seats) {
+    if (!selectedSet.has(seat.id)) continue;
+    const groupKey = seat.pairId ?? seat.id;
+    if (seenGroups.has(groupKey)) continue;
+    seenGroups.add(groupKey);
+    counts[seat.type] += 1;
+  }
+  return counts;
+}
+
+export function quantitiesFromSelectedSeats(
+  seats: readonly SeatItem[],
+  selectedIds: readonly string[],
+): TicketQuantities {
+  return countSelectedSeatsByType(seats, selectedIds);
+}
+
+export function doesSelectionMatchQuantities(
+  seats: readonly SeatItem[],
+  selectedIds: readonly string[],
+  quantities: TicketQuantities,
+): boolean {
+  if (countRequestedTicketUnits(quantities) <= 0) return false;
+  const selected = countSelectedSeatsByType(seats, selectedIds);
+  return TICKET_TYPE_ORDER.every((type) => selected[type] === quantities[type]);
+}
+
+export function trimSelectedSeatsToQuantities(
+  seats: readonly SeatItem[],
+  selectedIds: readonly string[],
+  quantities: TicketQuantities,
+): string[] {
+  const seatById = new Map(seats.map((seat) => [seat.id, seat]));
+  const keptCounts: TicketQuantities = { standard: 0, vip: 0, couple: 0 };
+  const groupDecision = new Map<string, boolean>();
+  const keptIds: string[] = [];
+
+  for (const id of selectedIds) {
+    const seat = seatById.get(id);
+    if (!seat) continue;
+    const groupKey = seat.pairId ?? seat.id;
+    let shouldKeep = groupDecision.get(groupKey);
+    if (shouldKeep === undefined) {
+      shouldKeep = keptCounts[seat.type] < quantities[seat.type];
+      groupDecision.set(groupKey, shouldKeep);
+      if (shouldKeep) {
+        keptCounts[seat.type] += 1;
+      }
+    }
+    if (shouldKeep) {
+      keptIds.push(id);
+    }
+  }
+
+  return keptIds;
+}
+
 export function toggleSeatSelection(
   seats: readonly SeatItem[],
   selectedIds: readonly string[],
   seatId: string,
+  targetQuantities?: TicketQuantities,
 ): { nextSelectedIds: string[]; error?: string } {
   const target = seats.find((seat) => seat.id === seatId);
   if (!target) {
@@ -115,6 +234,23 @@ export function toggleSeatSelection(
       nextSelectedIds: [...selectedIds],
       error: 'Ghế này đang được khách khác giữ.',
     };
+  }
+
+  if (targetQuantities) {
+    const requested = targetQuantities[target.type];
+    const currentByType = countSelectedSeatsByType(seats, selectedIds);
+    if (requested <= 0) {
+      return {
+        nextSelectedIds: [...selectedIds],
+        error: `Bạn chưa chọn số lượng vé ${seatTypeLabel(target.type)}.`,
+      };
+    }
+    if (currentByType[target.type] >= requested) {
+      return {
+        nextSelectedIds: [...selectedIds],
+        error: `Bạn đã chọn đủ ${requested} vé ${seatTypeLabel(target.type)}.`,
+      };
+    }
   }
 
   const candidateIds = Array.from(new Set([...selectedIds, ...groupIds]));

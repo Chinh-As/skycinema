@@ -1,13 +1,4 @@
-import {
-  AlertTriangle,
-  Ban,
-  Check,
-  Lock,
-  RefreshCw,
-  Star,
-  Users,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatPrice } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -141,11 +132,11 @@ export function SeatMap({
                     const stateClasses = isSelected
                       ? 'border-primary bg-primary text-primary-foreground'
                       : isSold
-                        ? 'cursor-not-allowed border-border bg-locked text-locked-foreground'
+                        ? 'cursor-not-allowed border-destructive/40 bg-destructive-soft text-destructive'
                         : isMaintenanceUnavailable
-                          ? 'cursor-not-allowed border-dashed border-border bg-muted/60 text-muted-foreground'
+                          ? 'cursor-not-allowed border-dashed border-field/70 bg-locked text-locked-foreground'
                           : isHeldByOther
-                            ? 'cursor-not-allowed border-status-draft/40 bg-status-draft-soft text-status-draft'
+                            ? 'cursor-not-allowed border-status-draft/50 bg-status-draft-soft text-status-draft'
                             : isVip
                               ? 'border-field border-t-4 border-t-highlight bg-card text-foreground hover:border-primary hover:bg-accent'
                               : 'border-field bg-card text-foreground hover:border-primary hover:bg-accent';
@@ -171,44 +162,11 @@ export function SeatMap({
                         aria-label={accessibleLabel}
                         onClick={() => onToggleSeat(seat.id)}
                         className={cn(
-                          'inline-flex shrink-0 items-center justify-center gap-1 rounded-t-xl rounded-b-control border text-sm font-semibold tabular-nums motion-safe:transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] disabled:opacity-95',
+                          'inline-flex shrink-0 items-center justify-center rounded-t-xl rounded-b-control border text-sm font-semibold tabular-nums motion-safe:transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] disabled:opacity-95',
                           sizeClasses,
                           stateClasses,
                         )}
                       >
-                        {isSelected && (
-                          <Check
-                            className="size-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {!isSelected && isSold && (
-                          <X className="size-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        {!isSelected && isMaintenanceUnavailable && (
-                          <Ban
-                            className="size-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {!isSelected && isHeldByOther && (
-                          <Lock
-                            className="size-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {!isSelected && !isUnavailable && isVip && (
-                          <Star
-                            className="size-3 shrink-0 text-highlight"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {!isSelected && !isUnavailable && isCouple && (
-                          <Users
-                            className="size-3.5 shrink-0 text-highlight"
-                            aria-hidden="true"
-                          />
-                        )}
                         <span>{seat.code}</span>
                       </button>
                     );
@@ -242,37 +200,29 @@ export function SeatMap({
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-primary bg-primary text-primary-foreground"
-            >
-              <Check className="size-3.5" />
-            </span>
+              className="inline-block size-6 rounded-t-lg rounded-b-sm border border-primary bg-primary"
+            />
             <span>Đang chọn</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-status-draft/40 bg-status-draft-soft text-status-draft"
-            >
-              <Lock className="size-3.5" />
-            </span>
+              className="inline-block size-6 rounded-t-lg rounded-b-sm border border-status-draft/50 bg-status-draft-soft"
+            />
             <span>Đang được giữ</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-border bg-locked text-locked-foreground"
-            >
-              <X className="size-3.5" />
-            </span>
+              className="inline-block size-6 rounded-t-lg rounded-b-sm border border-destructive/40 bg-destructive-soft"
+            />
             <span>Đã bán</span>
           </span>
           <span className="inline-flex items-center gap-2 text-muted-foreground">
             <span
               aria-hidden="true"
-              className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-dashed border-border bg-muted/60 text-muted-foreground"
-            >
-              <Ban className="size-3.5" />
-            </span>
+              className="inline-block size-6 rounded-t-lg rounded-b-sm border border-dashed border-field/70 bg-locked"
+            />
             <span>Không khả dụng</span>
           </span>
         </div>
@@ -294,10 +244,8 @@ export function SeatMap({
             <span className="inline-flex items-center gap-2 text-muted-foreground">
               <span
                 aria-hidden="true"
-                className="inline-flex size-6 items-center justify-center rounded-t-lg rounded-b-sm border border-field border-t-4 border-t-highlight bg-card text-highlight"
-              >
-                <Star className="size-3" />
-              </span>
+                className="inline-block size-6 rounded-t-lg rounded-b-sm border border-field border-t-4 border-t-highlight bg-card"
+              />
               <span>VIP ({formatPrice(vip.priceVnd)})</span>
             </span>
           )}
@@ -305,10 +253,8 @@ export function SeatMap({
             <span className="inline-flex items-center gap-2 text-muted-foreground">
               <span
                 aria-hidden="true"
-                className="inline-flex h-6 w-11 items-center justify-center rounded-t-lg rounded-b-sm border border-field bg-card text-highlight"
-              >
-                <Users className="size-3.5" />
-              </span>
+                className="inline-block h-6 w-11 rounded-t-lg rounded-b-sm border border-field bg-card"
+              />
               <span>Ghế đôi = 2 chỗ ({formatPrice(couple.priceVnd)}/cặp)</span>
             </span>
           )}

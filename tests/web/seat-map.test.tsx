@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SeatMap } from '../../apps/web/src/features/bookings/components/seat-map';
 import { ExpiredHoldDialog } from '../../apps/web/src/features/bookings/components/seat-selection-dialogs';
 import { BookingSummarySidebar } from '../../apps/web/src/features/bookings/components/booking-summary-sidebar';
+import { HoldCountdownCard } from '../../apps/web/src/features/bookings/components/hold-countdown-card';
+import { TicketTypeSelector } from '../../apps/web/src/features/bookings/components/ticket-type-selector';
+import { buildTicketTypeOptions } from '../../apps/web/src/features/bookings/seat-map-logic';
 import type { SeatMapItemDto } from '@skycinema/contracts';
 
 const seats: SeatMapItemDto[] = [
@@ -115,9 +118,62 @@ describe('SeatMap component (T059)', () => {
     const a1 = screen.getByRole('button', { name: /A1/ });
     const a2 = screen.getByRole('button', { name: /A2/ });
     expect(a2).toBeDisabled();
+    expect(a1.querySelector('svg')).toBeNull();
+    expect(a2.querySelector('svg')).toBeNull();
 
     fireEvent.click(a1);
     expect(onToggle).toHaveBeenCalledWith('seat-A1');
+  });
+
+  it('renders TicketTypeSelector stepper controls and respects the 8-unit cap', () => {
+    const onChange = vi.fn();
+    const couple: SeatMapItemDto = {
+      ...seats[0]!,
+      id: 'seat-C1',
+      code: 'C1-C2',
+      type: 'couple',
+      seatCount: 2,
+      priceVnd: 200_000,
+    };
+    const options = buildTicketTypeOptions([seats[0]!, couple]);
+    render(
+      <TicketTypeSelector
+        options={options}
+        quantities={{ standard: 2, vip: 0, couple: 3 }}
+        selectedByType={{ standard: 1, vip: 0, couple: 0 }}
+        onChangeQuantity={onChange}
+      />,
+    );
+
+    expect(screen.getByText('Đã chọn 1/8 chỗ')).toBeVisible();
+    // 2 + 3*2 = 8 -> increment buttons should be disabled at cap
+    expect(
+      screen.getByRole('button', { name: 'Tăng số lượng vé Ghế thường' }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Tăng số lượng vé Ghế đôi' }),
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Giảm số lượng vé Ghế thường' }),
+    );
+    expect(onChange).toHaveBeenCalledWith('standard', 1);
+  });
+
+  it('renders HoldCountdownCard states (normal, urgent, expired) with animated SVG clock', () => {
+    const { rerender, container } = render(
+      <HoldCountdownCard remainingSeconds={185} />,
+    );
+    expect(container.querySelector('svg')).not.toBeNull();
+    expect(screen.getByText('03:05')).toBeVisible();
+    expect(screen.getByText('Thời gian giữ ghế còn lại')).toBeVisible();
+
+    rerender(<HoldCountdownCard remainingSeconds={42} />);
+    expect(screen.getByText('00:42')).toBeVisible();
+    expect(screen.getByText('Sắp hết thời gian giữ ghế')).toBeVisible();
+
+    rerender(<HoldCountdownCard remainingSeconds={0} isExpired />);
+    expect(screen.getByText('00:00')).toBeVisible();
+    expect(screen.getByText('Đã hết thời gian giữ ghế')).toBeVisible();
   });
 
   it('shows the expired hold notice and refreshes the authoritative map on recovery', () => {

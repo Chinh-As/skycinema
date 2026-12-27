@@ -1,18 +1,16 @@
-import { ArrowRight, Clock, X } from 'lucide-react';
+import { ArrowRight, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatPrice } from '@/lib/format';
-import { cn } from '@/lib/utils';
 import {
   MAX_SEAT_UNITS,
-  URGENT_HOLD_THRESHOLD_SECONDS,
   calculateSeatsSubtotalVnd,
   countSelectedSeatUnits,
-  formatCountdown,
   seatTypeLabel,
   type SeatHoldSession,
   type SeatItem,
 } from '../seat-map-logic';
+import { HoldCountdownCard } from './hold-countdown-card';
 
 interface BookingSummarySidebarProps {
   seats: readonly SeatItem[];
@@ -23,6 +21,7 @@ interface BookingSummarySidebarProps {
   isSalesClosed: boolean;
   availabilityStale?: boolean;
   ticketCount?: number | null;
+  canContinue?: boolean;
   selectionError: string | null;
   onRemoveSeat: (seatId: string) => void;
   onHoldAndContinue: () => void;
@@ -38,6 +37,7 @@ export function BookingSummarySidebar({
   isSalesClosed,
   availabilityStale = false,
   ticketCount,
+  canContinue,
   selectionError,
   onRemoveSeat,
   onHoldAndContinue,
@@ -48,14 +48,16 @@ export function BookingSummarySidebar({
   const totalUnits = countSelectedSeatUnits(seats, selectedIds);
   const subtotalVnd = calculateSeatsSubtotalVnd(seats, selectedIds);
   const hasActiveHold = holdSession !== null && remainingSeconds > 0;
-  const isUrgent =
-    hasActiveHold && remainingSeconds < URGENT_HOLD_THRESHOLD_SECONDS;
+  const matchesRequirement =
+    canContinue !== undefined
+      ? canContinue
+      : ticketCount === undefined || totalUnits === ticketCount;
 
   const primaryDisabled =
     selectedSeats.length === 0 ||
     isSubmitting ||
     isSalesClosed ||
-    (ticketCount !== undefined && totalUnits !== ticketCount) ||
+    !matchesRequirement ||
     availabilityStale;
 
   return (
@@ -64,40 +66,14 @@ export function BookingSummarySidebar({
         aria-label="Tóm tắt đặt chỗ"
         className="w-full overflow-hidden rounded-panel border border-border bg-card shadow-panel lg:sticky lg:top-24 lg:w-[360px] lg:shrink-0"
       >
-        <div
-          className={cn(
-            'border-b border-border px-5 py-4',
-            hasActiveHold
-              ? isUrgent
-                ? 'bg-status-draft-soft text-status-draft'
-                : 'bg-accent text-accent-foreground'
-              : 'bg-muted text-foreground',
-          )}
-        >
+        <div className="border-b border-border">
           {hasActiveHold ? (
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Clock className="size-4 shrink-0" aria-hidden="true" />
-                <span>
-                  {isUrgent
-                    ? 'Sắp hết thời gian giữ ghế: '
-                    : 'Đang giữ ghế, còn lại '}
-                  <span className="tabular-nums">
-                    {formatCountdown(remainingSeconds)}
-                  </span>
-                </span>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Hạn tối đa 5 phút, ngừng bán trước suất 15 phút.
-              </p>
-              {isUrgent && (
-                <span role="status" className="sr-only">
-                  Cảnh báo: thời gian giữ ghế còn dưới 1 phút.
-                </span>
-              )}
-            </div>
+            <HoldCountdownCard
+              remainingSeconds={remainingSeconds}
+              subtitle="Hạn tối đa 5 phút, ngừng bán trước suất 15 phút."
+            />
           ) : (
-            <div className="space-y-0.5">
+            <div className="space-y-0.5 bg-muted px-5 py-4 text-foreground">
               <p className="text-sm font-semibold text-foreground">
                 Giữ ghế tạm thời tối đa 5 phút
               </p>

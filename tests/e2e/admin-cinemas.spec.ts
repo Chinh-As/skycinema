@@ -292,7 +292,9 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   await expect(
     page.getByRole('heading', { level: 1, name: 'Chọn ghế' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: '1', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
+    .click();
   await page.getByRole('button', { name: /Ghế A1,/ }).click();
   for (const width of [360, 768]) {
     await page.setViewportSize({ width, height: 800 });
@@ -303,9 +305,6 @@ test('lập lịch, đặt giá, mở bán và đọc sơ đồ ghế thật', a
   }
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.getByRole('button', { name: 'Giữ ghế & Tiếp tục' }).click();
-  await page
-    .getByRole('button', { name: 'Tiếp tục Combo & thông tin' })
-    .click();
   await expect(
     page.getByRole('button', { name: 'Tăng số lượng Combo một người' }),
   ).toBeVisible();

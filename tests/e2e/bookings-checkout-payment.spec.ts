@@ -22,16 +22,15 @@ test.describe('Bookings End-to-End Weekly Flow (Spec 005)', () => {
       page.getByRole('heading', { level: 1, name: 'Chọn ghế' }),
     ).toBeVisible();
 
-    await page.getByRole('button', { name: '1', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Tăng số lượng vé Ghế thường' })
+      .click();
     const seatA8 = page.getByRole('button', { name: /Ghế A8/i });
     await expect(seatA8).toBeVisible();
     await seatA8.click();
 
-    // 2. Giữ ghế theo hạn server và tiếp tục sang checkout
+    // 2. Giữ ghế theo hạn server và chuyển thẳng sang checkout
     await page.getByRole('button', { name: /Giữ ghế/i }).click();
-    await expect(page.getByText(/Đã giữ ghế A8/i)).toBeVisible();
-
-    await page.getByRole('button', { name: /Tiếp tục Combo/i }).click();
     await expect(page).toHaveURL(/\/checkout\/[0-9a-f-]+$/i);
 
     // 3. Chọn combo & nhập thông tin khách → tạo đặt chỗ & tạo giao dịch qua Core proxy
