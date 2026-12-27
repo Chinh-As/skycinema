@@ -19,6 +19,10 @@ export default defineConfig(({ mode }) => {
     fileURLToPath(new URL('.', import.meta.url)),
     'CORE_',
   );
+  const coreProxyTarget =
+    process.env.CORE_PROXY_TARGET ||
+    env.CORE_PROXY_TARGET ||
+    'http://localhost:3001';
   return {
     define: {
       'import.meta.env.SEAT_PROXY_ORIGIN': JSON.stringify(seatProxyOrigin),
@@ -30,14 +34,8 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        '/api': {
-          target:
-            process.env.CORE_PROXY_TARGET ||
-            env.CORE_PROXY_TARGET ||
-            'http://localhost:3001',
-          changeOrigin: true,
-          ws: true,
-        },
+        '/api': { target: coreProxyTarget, changeOrigin: true, ws: true },
+        '/share/': { target: coreProxyTarget, changeOrigin: true },
       },
     },
   };
