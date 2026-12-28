@@ -1,0 +1,11 @@
+extends:
+  - recommended
+rules:
+  # This private academic repository has no redistribution license to invent.
+  info-license: off
+  # Google OAuth returns 302, not a fabricated 200. openapi-lint.ts requires a
+  # real 2xx OR 3xx success response for every operation instead.
+  operation-2xx-response: off
+  operation-operationId: error
+  operation-4xx-response: error
+  no-unused-components: error

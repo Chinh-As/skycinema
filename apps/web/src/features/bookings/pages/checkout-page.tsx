@@ -232,13 +232,12 @@ function CheckoutSession({ bookingId }: { bookingId: string }) {
         expiresAtIso: holdQuery.data.expiresAtIso,
         serverTimeOffsetMs: computeServerClockOffsetMs(
           holdQuery.data.serverNowIso,
-          // eslint-disable-next-line react-hooks/purity
-          Date.now(),
+          holdQuery.dataUpdatedAt,
         ),
       };
     }
     return liveHoldHandoff;
-  }, [holdQuery.data, liveHoldHandoff]);
+  }, [holdQuery.data, holdQuery.dataUpdatedAt, liveHoldHandoff]);
 
   useEffect(() => {
     if (effectiveHold) {
@@ -276,7 +275,7 @@ function CheckoutSession({ bookingId }: { bookingId: string }) {
 
     const serverTimeOffsetMs = computeServerClockOffsetMs(
       booking.serverNowIso,
-      Date.now(),
+      bookingQuery.dataUpdatedAt,
     );
     const tick = () => {
       setRemainingSeconds(
@@ -289,7 +288,12 @@ function CheckoutSession({ bookingId }: { bookingId: string }) {
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [bookingQuery.data, effectiveHold, previewCombosQuery.data]);
+  }, [
+    bookingQuery.data,
+    bookingQuery.dataUpdatedAt,
+    effectiveHold,
+    previewCombosQuery.data,
+  ]);
 
   const updateComboQuantity = (comboId: string, delta: number) => {
     if (realHold) {

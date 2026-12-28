@@ -70,7 +70,7 @@ Các phần `<...>` là hướng dẫn điền, không phải giá trị để c
 
 Đợi Live; kiểm tra `/api/v1/ready` trả 200. Ghi nhận URL Payment thật rồi thêm PAYMENT_API_BASE_URL vào Core (origin, không có /api/v1). Dịch vụ Free dùng URL HTTPS công khai để gọi qua lại, không dùng hostname private của Web Service.
 
-Bật PAYMENT_CALLBACK_ENABLED=true ở cả Core và Payment sau khi kiểm tra URL và secrets. Chỉ bật PAYMENT_SIMULATION_ENABLED=true ở cả hai khi chủ động nghiệm thu simulator có kiểm tra quyền; MoMo Sandbox là tích hợp riêng, không đồng nghĩa bật simulator. Đợi Core/Payment redeploy xong rồi mới test giao dịch. Không thử bằng chuyển tiền thật.
+Bật PAYMENT_CALLBACK_ENABLED=true ở cả Core và Payment sau khi kiểm tra URL và secrets. Chỉ bật PAYMENT_SIMULATION_ENABLED=true ở cả hai khi chủ động nghiệm thu simulator có kiểm tra quyền; Dự án chỉ dùng simulator theo phạm vi đã chốt. Đợi Core/Payment redeploy xong rồi mới test giao dịch. Không thử bằng chuyển tiền thật.
 
 ## Notification — chuẩn bị tương tự
 

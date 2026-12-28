@@ -1,5 +1,7 @@
 import {
   createBaseApp,
+  requireServiceToken,
+  paymentRequestScope,
   createManagedRedisRateLimit,
 } from '@skycinema/service-kit';
 import type { Knex } from 'knex';
@@ -11,30 +13,6 @@ import { createCallbackRouter } from './modules/callbacks/routes';
 import { createPaymentCompletionService } from './modules/callbacks/service';
 import { createPaymentRouter } from './modules/transactions/routes';
 import { createPaymentService } from './modules/transactions/service';
-import { MomoClient } from './modules/momo/client';
-import { createMomoService } from './modules/momo/service';
-
-export function configuredMomoService() {
-  if (
-    !env.MOMO_PARTNER_CODE ||
-    !env.MOMO_ACCESS_KEY ||
-    !env.MOMO_SECRET_KEY ||
-    !env.MOMO_IPN_URL
-  )
-    return null;
-  return createMomoService({
-    database: db,
-    maxAttempts: env.PAYMENT_CALLBACK_MAX_ATTEMPTS,
-    client: new MomoClient({
-      partnerCode: env.MOMO_PARTNER_CODE,
-      accessKey: env.MOMO_ACCESS_KEY,
-      secretKey: env.MOMO_SECRET_KEY,
-      ipnUrl: env.MOMO_IPN_URL,
-      frontendUrl: env.PAYMENT_FRONTEND_URL,
-      timeoutMs: env.MOMO_TIMEOUT_MS,
-    }),
-  });
-}
 
 export async function collectPaymentWebhookQueueDepth(database: Knex) {
   const row = await database('payment_webhook_events')
@@ -83,18 +61,24 @@ export function createAppWithLifecycle(
 
   app.use(
     '/api/v1/payments/transactions',
+    requireServiceToken({
+      mode: env.SERVICE_AUTH_MODE,
+      publicKey: env.SERVICE_TOKEN_PUBLIC_KEY,
+      audience: 'payment',
+      scope: paymentRequestScope,
+    }),
+  );
+  app.use(
+    '/api/v1/payments/transactions',
     createPaymentRouter({
       secret: env.PAYMENT_SERVICE_SECRET,
       service: createPaymentService({
         database: db,
         frontendUrl: env.PAYMENT_FRONTEND_URL,
-        provider: env.PAYMENT_GATEWAY,
         maxAttempts: env.PAYMENT_CALLBACK_MAX_ATTEMPTS,
       }),
     }),
   );
-  const momo = configuredMomoService();
-  if (momo) app.use('/api/v1/payments', momo.router);
   app.use(
     '/api/v1/payments',
     createCallbackRouter({

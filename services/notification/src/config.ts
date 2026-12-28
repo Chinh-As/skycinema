@@ -1,3 +1,7 @@
+import {
+  serviceAuthFields,
+  validateServiceAuthConfig,
+} from '@skycinema/service-kit';
 import 'dotenv/config';
 import { z } from 'zod';
 const optionalBooleanFlag = z.preprocess(
@@ -8,6 +12,7 @@ const optionalBooleanFlag = z.preprocess(
 
 const envSchema = z
   .object({
+    ...serviceAuthFields,
     NODE_ENV: z
       .enum(['development', 'test', 'production'])
       .default('development'),
@@ -47,6 +52,7 @@ const envSchema = z
       .default('info'),
   })
   .superRefine((value, ctx) => {
+    validateServiceAuthConfig(value, ctx, false);
     if (Boolean(value.SMTP_USER) !== Boolean(value.SMTP_PASSWORD)) {
       ctx.addIssue({
         code: 'custom',

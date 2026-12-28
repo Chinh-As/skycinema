@@ -1,3 +1,4 @@
+import { completeOpenApi } from '@skycinema/service-kit';
 import {
   extendZodWithOpenApi,
   OpenAPIRegistry,
@@ -6,6 +7,8 @@ import {
 import { z } from 'zod';
 import {
   healthSchema,
+  enqueueNotificationEmailSchema,
+  enqueueNotificationEmailResponseSchema,
   authEmailRequestSchema,
   authEmailResponseSchema,
   demoEmailRequestSchema,
@@ -117,9 +120,40 @@ registry.registerPath({
     404: { description: 'Not found or demo disabled' },
   },
 });
-export const openapi = new OpenApiGeneratorV31(
-  registry.definitions,
-).generateDocument({
-  openapi: '3.1.0',
-  info: { title: 'SkyCinema notification', version: '0.1.0' },
+registry.registerComponent('securitySchemes', 'NotificationSecret', {
+  type: 'apiKey',
+  in: 'header',
+  name: 'X-Service-Secret',
 });
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/notifications/emails',
+  summary: 'Core enqueues transactional email',
+  security: [{ NotificationSecret: [] }],
+  request: {
+    headers: z.object({ 'Idempotency-Key': z.string().min(8).max(128) }),
+    body: {
+      content: {
+        'application/json': { schema: enqueueNotificationEmailSchema },
+      },
+    },
+  },
+  responses: {
+    202: {
+      description: 'Queued or idempotent replay',
+      content: {
+        'application/json': { schema: enqueueNotificationEmailResponseSchema },
+      },
+    },
+    400: { description: 'Invalid input' },
+    401: { description: 'Invalid internal credentials' },
+    409: { description: 'Idempotency conflict' },
+    503: { description: 'Notification unavailable' },
+  },
+});
+export const openapi = completeOpenApi(
+  new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: '3.1.0',
+    info: { title: 'SkyCinema notification', version: '0.1.0' },
+  }),
+);

@@ -155,6 +155,7 @@ describe('Payment refund callback sender', () => {
         id: paymentId,
         caller_service: 'core',
         booking_ref: 'SKC-RETRY-01',
+        gateway: 'simulator',
         amount_vnd: 150_000,
         status: 'succeeded',
       },

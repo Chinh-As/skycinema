@@ -30,11 +30,11 @@ export function createPaymentCompletionService(options: {
             'PAYMENT_NOT_FOUND',
             'Không tìm thấy giao dịch',
           );
-        if (payment.gateway === 'momo_sandbox')
+        if (payment.gateway !== 'simulator')
           throw new PaymentError(
             409,
             'SIMULATION_NOT_ALLOWED',
-            'Giao dịch MoMo không được xác nhận bằng mô phỏng.',
+            'Gateway cũ không được xác nhận bằng mô phỏng.',
           );
         if (
           payment.status === 'pending' &&

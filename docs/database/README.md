@@ -1,31 +1,25 @@
 # Thiết kế CSDL và ERD
 
-**Bắt đầu ở đây:** mở file đúng tên mô-đun trong bảng dưới, điền thiết kế vào mẫu và gửi PR. Đây là nơi nhóm lưu thiết kế; bảng thật được tạo bằng migration trong từng backend.
+**ERD tổng hợp đã có:** [skycinema-erd.md](skycinema-erd.md). Đối chiếu ngày 28/12/2026 với schema PostgreSQL thực của bộ Compose đã migrate main 8b72642: **Core 28, Payment 4, Notification 2 bảng nghiệp vụ**.
 
-## Mỗi người làm ở file nào?
+[Snapshot schema](schema-snapshot.json) lưu toàn bộ cột, PK/FK/check/unique và index, không chứa dữ liệu nghiệp vụ hay bí mật. Sơ đồ chỉ vẽ FK thật; tham chiếu logic/snapshot lịch sử và quan hệ xuyên service được ghi riêng.
 
-| Thành viên         | File cần cập nhật                                                      | Nơi viết migration/seed sau khi duyệt                                             |
-| ------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Nguyễn Lê Đức Nhật | [auth.md](auth.md)                                                     | services/core/migrations và seeds                                                 |
-| Đặng Quốc An       | [movies.md](movies.md)                                                 | services/core/migrations và seeds                                                 |
-| Phan Văn Việt      | [cinemas.md](cinemas.md)                                               | services/core/migrations và seeds                                                 |
-| Nguyễn Anh Thái    | [bookings.md](bookings.md)                                             | services/core/migrations và seeds                                                 |
-| Nguyễn Trung Chính | [payments-notifications-reports.md](payments-notifications-reports.md) | services/payment, notification; phần báo cáo nếu cần migration thì đặt trong Core |
+## Tài liệu từng module
 
-## Cách nộp ERD
+| Module                                       | Phụ trách                                           | File                                                                   |
+| -------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
+| Auth/Users                                   | Nguyễn Lê Đức Nhật                                  | [auth.md](auth.md)                                                     |
+| Movies/Genres                                | Đặng Quốc An                                        | [movies.md](movies.md)                                                 |
+| Cinemas/Rooms/Seats/Showtimes/Pricing/Combos | Phan Văn Việt                                       | [cinemas.md](cinemas.md)                                               |
+| Bookings/Holds/Tickets/Check-in              | Nguyễn Anh Thái                                     | [bookings.md](bookings.md)                                             |
+| Payment/Notification/Reports                 | Nguyễn Trung Chính phối hợp các thành viên tích hợp | [payments-notifications-reports.md](payments-notifications-reports.md) |
 
-1. Mỗi người sửa file Markdown được giao: bảng, cột/kiểu, khóa, quan hệ, index, quy tắc và phụ thuộc.
-2. Nếu dùng draw.io, lưu file gốc <mô-đun>.drawio và ảnh <mô-đun>.png tại docs/database, thêm liên kết trong file của mình. Hoặc dùng Mermaid erDiagram ngay trong Markdown để GitHub hiển thị.
-3. Gửi PR kèm các câu hỏi cần thống nhất. Review thiết kế trong ngày 02–03/12; bàn giao phần tuần 1 chậm nhất 08/12/2026.
-4. Leader tổng hợp sau khi review thành skycinema-erd.drawio và skycinema-erd.png (hoặc một file Mermaid chung). Các file tổng hiện **chưa được tạo** vì chưa có thiết kế đã duyệt.
-5. Chủ mô-đun viết migration/seed phần mình sau khi thống nhất. Mọi thay đổi bảng/quan hệ tiếp theo phải cập nhật cả ERD và migration.
+Các bản đề xuất trong file module giữ nguyên mốc ngày của chúng, có thể còn mô tả tuần đầu. Không lấy câu “chưa có API/worker” trong bản thiết kế cũ thay cho migration/mã nguồn và ERD tổng hợp hiện hành.
 
-## Ranh giới cần giữ
+## Nguồn chuẩn và nguyên tắc
 
-- Core: tài khoản, phim, rạp, suất, giá, giữ ghế, đặt chỗ, vé và báo cáo.
-- Payment: giao dịch/hoàn tiền/sự kiện thanh toán.
-- Notification: yêu cầu và lịch sử gửi email.
-- FK dùng trong cùng database; khác database trao đổi bằng mã tham chiếu và API.
-- Tiền dùng số nguyên VND; thời điểm dùng timestamptz, hiển thị Asia/Ho_Chi_Minh.
-- Không tự sửa bảng người khác sở hữu; ghi phụ thuộc trong thiết kế và review cùng nhau.
-- Các file hiện là **mẫu để nhóm làm**, không phải ERD hoàn thiện hoặc lệnh tạo bảng tự động.
+- Migration trong từng `services/*/migrations` tạo schema; không sửa migration đã chạy để làm đẹp sơ đồ.
+- Mỗi service chỉ đọc/ghi DB của mình. Không vẽ FK xuyên database Core/Payment/Notification.
+- Tiền số nguyên VND; thời điểm lưu timestamptz và hiển thị Asia/Ho_Chi_Minh.
+- Giữ rõ snapshot lịch sử và tham chiếu text không có FK. Không xóa dữ liệu đang có vé hiệu lực để làm demo lại.
+- Khi thêm migration, cập nhật ERD và snapshot từ database local kiểm thử riêng; không sao chép dữ liệu khách hoặc khóa vào tài liệu.

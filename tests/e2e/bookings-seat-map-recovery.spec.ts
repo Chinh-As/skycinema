@@ -159,3 +159,87 @@ test('blocks continuing an existing hold while availability is stale', async ({
     page.getByRole('button', { name: 'Giải phóng ghế đang giữ', exact: true }),
   ).toBeEnabled();
 });
+
+test('keeps digits and clock hands on the same deadline across seats and checkout', async ({
+  page,
+}) => {
+  const holdId = '00000000-0000-4000-8000-000000000001';
+  await page.clock.setFixedTime(NOW);
+  await page.route(SEATS_URL, async (route) => {
+    const json = seatMap(true);
+    json.data.serverNowIso = await page.evaluate(() =>
+      new Date().toISOString(),
+    );
+    await route.fulfill({ json });
+  });
+  let holdReads = 0;
+  await page.route(`**/api/v1/holds/${holdId}`, async (route) => {
+    holdReads++;
+    // Keep the second mount on its cached response to exercise the clock anchor.
+    if (holdReads > 1) return;
+    const { data } = seatMap(true);
+    await route.fulfill({
+      json: {
+        data: {
+          ...data,
+          holdId,
+          seats: [
+            {
+              id: 'seat-A1',
+              code: 'A1',
+              type: 'standard',
+              seatCount: 1,
+              unitPriceVnd: 75000,
+            },
+          ],
+          seatsSubtotalVnd: 75000,
+          expiresAtIso: data.activeHold!.expiresAtIso,
+          serverNowIso: await page.evaluate(() => new Date().toISOString()),
+        },
+      },
+    });
+  });
+  await page.goto(ROUTE);
+  await expect(
+    page.getByRole('button', { name: 'Đã giữ ghế · Tiếp tục', exact: true }),
+  ).toBeEnabled();
+  await page.clock.setFixedTime(new Date(NOW.getTime() + 33_000));
+  await expect(page.getByText('04:27', { exact: true })).toBeVisible();
+  await expect(page.locator('.hold-clock-second-hand')).toHaveAttribute(
+    'transform',
+    'rotate(162 22 22)',
+  );
+  await page
+    .getByRole('button', { name: 'Đã giữ ghế · Tiếp tục', exact: true })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/checkout/${holdId}`));
+  await expect.poll(() => holdReads).toBe(1);
+  await expect(page.getByText('04:27', { exact: true })).toBeVisible();
+  await expect(page.locator('.hold-clock-second-hand')).toHaveAttribute(
+    'transform',
+    'rotate(162 22 22)',
+  );
+  await page.clock.setFixedTime(new Date(NOW.getTime() + 47_000));
+  await expect(page.getByText('04:13', { exact: true })).toBeVisible();
+  await expect(page.locator('.hold-clock-second-hand')).toHaveAttribute(
+    'transform',
+    'rotate(78 22 22)',
+  );
+  await page
+    .getByRole('link', { name: 'Quay lại chọn ghế', exact: true })
+    .first()
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Đã giữ ghế · Tiếp tục', exact: true }),
+  ).toBeEnabled();
+  await expect(page.getByText('04:13', { exact: true })).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Đã giữ ghế · Tiếp tục', exact: true })
+    .click();
+  await expect.poll(() => holdReads).toBe(2);
+  await expect(page.getByText('04:13', { exact: true })).toBeVisible();
+  await expect(page.locator('.hold-clock-second-hand')).toHaveAttribute(
+    'transform',
+    'rotate(78 22 22)',
+  );
+});

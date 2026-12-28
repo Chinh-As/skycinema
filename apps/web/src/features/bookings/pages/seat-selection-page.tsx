@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -15,17 +15,18 @@ import {
 } from '../bookings-logic';
 import { BookingStepper } from '../components/booking-stepper';
 import { useSeatMapStream } from '../use-seat-map-stream';
+import { SeatSelectionProvider } from '../seat-selection-provider';
 import {
-  initialSeatSelectionState,
-  seatSelectionReducer,
-} from '../seat-selection-reducer';
+  useSeatSelectionState,
+  useSeatSelectionDispatch,
+} from '../seat-selection-context';
 import { BookingSummarySidebar } from '../components/booking-summary-sidebar';
 import { SeatMap } from '../components/seat-map';
 import {
   ExpiredHoldDialog,
   SwitchShowtimeDialog,
 } from '../components/seat-selection-dialogs';
-import { ShowtimeInfoHeader } from '../components/showtime-info-header';
+import { SeatSelectionShowtimeHeader } from '../components/seat-selection-showtime-header';
 import { TicketTypeSelector } from '../components/ticket-type-selector';
 import {
   OnlineSalesClosedError,
@@ -74,15 +75,21 @@ function toContractSeatType(
 }
 
 export default function SeatSelectionPage() {
+  return (
+    <SeatSelectionProvider>
+      <SeatSelectionContent />
+    </SeatSelectionProvider>
+  );
+}
+
+function SeatSelectionContent() {
   const { showtimeId = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { accessToken } = useAuth();
 
-  const [selection, dispatch] = useReducer(
-    seatSelectionReducer,
-    initialSeatSelectionState,
-  );
+  const selection = useSeatSelectionState();
+  const dispatch = useSeatSelectionDispatch();
   const {
     ticketQuantities,
     selectedIds,
@@ -147,7 +154,7 @@ export default function SeatSelectionPage() {
     if (data.serverNowIso) {
       serverClockOffsetMsRef.current = computeServerClockOffsetMs(
         data.serverNowIso,
-        Date.now(),
+        seatMapQuery.dataUpdatedAt,
       );
     }
 
@@ -185,7 +192,11 @@ export default function SeatSelectionPage() {
     }
 
     dispatch({ type: 'unavailableSeatsPruned', seats: data.seats });
-  }, [seatMapQuery.data, seatMapQuery.isPlaceholderData]);
+  }, [
+    seatMapQuery.data,
+    seatMapQuery.dataUpdatedAt,
+    seatMapQuery.isPlaceholderData,
+  ]);
 
   const activeSeats = seatMapQuery.data?.seats ?? [];
   const hasActiveHold = holdSession !== null && remainingSeconds > 0;
@@ -607,10 +618,9 @@ export default function SeatSelectionPage() {
           </div>
         )}
 
-        <ShowtimeInfoHeader
+        <SeatSelectionShowtimeHeader
           data={data}
           ageRating={normalizedAgeRating}
-          onOpenSwitchShowtime={() => dispatch({ type: 'switchDialogOpened' })}
         />
 
         {salesClosed && (

@@ -208,72 +208,31 @@ export default function LivePayment({ reference }: { reference: string }) {
               className="rounded-control border border-border"
             />
           )}
-          {waiting &&
-            paymentWindow.isOpen() &&
-            transaction?.gateway === 'momo_sandbox' && (
-              <div className="space-y-3">
-                <p>
-                  MoMo Sandbox — giao dịch thử nghiệm, không sử dụng tiền thật.
-                  Trang tự kiểm tra kết quả từ máy chủ.
+          {waiting && booking.canSimulatePayment && paymentWindow.isOpen() && (
+            <div className="space-y-3">
+              <p>Thanh toán thử nghiệm, không trừ tiền.</p>
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  disabled={simulation.isPending || simulation.isSuccess}
+                  onClick={() => simulation.mutate('succeeded')}
+                >
+                  Xác nhận thanh toán
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={simulation.isPending || simulation.isSuccess}
+                  onClick={() => simulation.mutate('failed')}
+                >
+                  Mô phỏng thất bại
+                </Button>
+              </div>
+              {simulation.isError && (
+                <p role="alert">
+                  Chưa xác nhận được giao dịch. Hãy kiểm tra lại trạng thái đơn.
                 </p>
-                {transaction.gatewayCheckoutUrl &&
-                (() => {
-                  try {
-                    const url = new URL(transaction.gatewayCheckoutUrl);
-                    return (
-                      url.origin === 'https://test-payment.momo.vn' &&
-                      !url.username &&
-                      !url.password
-                    );
-                  } catch {
-                    return false;
-                  }
-                })() ? (
-                  <Button asChild>
-                    <a
-                      href={transaction.gatewayCheckoutUrl}
-                      rel="noreferrer"
-                      onClick={(event) => {
-                        if (!paymentWindow.isOpen()) event.preventDefault();
-                      }}
-                    >
-                      Mở MoMo Sandbox
-                    </a>
-                  </Button>
-                ) : (
-                  <p role="status">Đang khởi tạo giao dịch MoMo Sandbox…</p>
-                )}
-              </div>
-            )}
-          {waiting &&
-            transaction?.gateway !== 'momo_sandbox' &&
-            booking.canSimulatePayment &&
-            paymentWindow.isOpen() && (
-              <div className="space-y-3">
-                <p>Thanh toán thử nghiệm, không trừ tiền.</p>
-                <div className="flex flex-wrap gap-3">
-                  <Button
-                    disabled={simulation.isPending || simulation.isSuccess}
-                    onClick={() => simulation.mutate('succeeded')}
-                  >
-                    Xác nhận thanh toán
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={simulation.isPending || simulation.isSuccess}
-                    onClick={() => simulation.mutate('failed')}
-                  >
-                    Mô phỏng thất bại
-                  </Button>
-                </div>
-                {simulation.isError && (
-                  <p role="alert">
-                    Chưa xác nhận được giao dịch. Hãy kiểm tra lại trạng thái
-                    đơn.
-                  </p>
-                )}
-              </div>
-            )}
+              )}
+            </div>
+          )}
           <Button asChild>
             <Link to={'/bookings/' + encodeURIComponent(booking.bookingId)}>
               {booking.ticketCode

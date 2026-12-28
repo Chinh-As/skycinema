@@ -1,5 +1,6 @@
 import {
   createBaseApp,
+  requireServiceToken,
   createManagedRedisRateLimit,
 } from '@skycinema/service-kit';
 import type { Knex } from 'knex';
@@ -89,6 +90,24 @@ export function createAppWithLifecycle(
         }),
       }),
     );
+  app.use(
+    '/api/v1/notifications/emails',
+    requireServiceToken({
+      mode: env.SERVICE_AUTH_MODE,
+      publicKey: env.SERVICE_TOKEN_PUBLIC_KEY,
+      audience: 'notification',
+      scope: 'notifications:enqueue',
+    }),
+  );
+  app.use(
+    '/api/v1/internal/auth-emails',
+    requireServiceToken({
+      mode: env.SERVICE_AUTH_MODE,
+      publicKey: env.SERVICE_TOKEN_PUBLIC_KEY,
+      audience: 'notification',
+      scope: 'auth-email:send',
+    }),
+  );
   const notificationPayloadKey =
     env.NOTIFICATION_PAYLOAD_KEY || env.DEMO_PAYLOAD_KEY;
   app.use(

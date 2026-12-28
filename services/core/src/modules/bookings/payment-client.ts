@@ -1,4 +1,8 @@
 import {
+  serviceRequestHeaders,
+  paymentRequestScope,
+} from '@skycinema/service-kit';
+import {
   paymentRefundResponseSchema,
   paymentTransactionResponseSchema,
   type PaymentRefundRequest,
@@ -67,7 +71,13 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
       try {
         const res = await this.fetchFn(url, {
           ...init,
-          headers,
+          headers: {
+            ...headers,
+            ...(await serviceRequestHeaders(
+              'payment',
+              paymentRequestScope(init.method ?? 'GET', new URL(url).pathname),
+            )),
+          },
           signal: AbortSignal.timeout(this.timeoutMs),
         });
         if (
@@ -118,6 +128,7 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
             'Content-Type': 'application/json',
             Accept: 'application/json',
             'X-Service-Secret': this.secret,
+            ...(await serviceRequestHeaders('payment', 'payments:simulate')),
           },
           body: JSON.stringify(input),
         },
@@ -187,6 +198,7 @@ export class HttpPaymentServiceClient implements PaymentServiceClient {
           headers: {
             'Content-Type': 'application/json',
             'X-Service-Secret': this.secret,
+            ...(await serviceRequestHeaders('payment', 'payments:simulate')),
           },
           body: JSON.stringify({ status }),
           signal: AbortSignal.timeout(this.timeoutMs),
