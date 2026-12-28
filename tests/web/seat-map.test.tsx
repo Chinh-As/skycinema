@@ -259,7 +259,7 @@ describe('SeatMap component (T059)', () => {
     expect(screen.getAllByText(/230\.000/).length).toBeGreaterThan(0);
   });
 
-  it('renders HoldCountdownCard states (normal, urgent, expired) with animated SVG clock', () => {
+  it('renders HoldCountdownCard states (normal, urgent, expired) with a deadline-driven SVG clock', () => {
     const { rerender, container } = render(
       <HoldCountdownCard remainingSeconds={185} />,
     );
@@ -274,6 +274,28 @@ describe('SeatMap component (T059)', () => {
     rerender(<HoldCountdownCard remainingSeconds={0} isExpired />);
     expect(screen.getByText('00:00')).toBeVisible();
     expect(screen.getByText('Đã hết thời gian giữ ghế')).toBeVisible();
+    expect(container.querySelector('.hold-clock-second-hand')).toHaveAttribute(
+      'transform',
+      'rotate(0 22 22)',
+    );
+  });
+
+  it('keeps clock hands aligned with the digits across step remounts', () => {
+    const first = render(<HoldCountdownCard remainingSeconds={267} />);
+    const secondHand = () => document.querySelector('.hold-clock-second-hand');
+    const minuteHand = () => document.querySelector('.hold-clock-minute-hand');
+    expect(screen.getByText('04:27')).toBeVisible();
+    expect(secondHand()).toHaveAttribute('transform', 'rotate(162 22 22)');
+    expect(minuteHand()).toHaveAttribute('transform', 'rotate(133.5 22 22)');
+    first.unmount();
+
+    const checkout = render(<HoldCountdownCard remainingSeconds={267} />);
+    expect(secondHand()).toHaveAttribute('transform', 'rotate(162 22 22)');
+    expect(minuteHand()).toHaveAttribute('transform', 'rotate(133.5 22 22)');
+    checkout.rerender(<HoldCountdownCard remainingSeconds={253} />);
+    expect(screen.getByText('04:13')).toBeVisible();
+    expect(secondHand()).toHaveAttribute('transform', 'rotate(78 22 22)');
+    expect(minuteHand()).toHaveAttribute('transform', 'rotate(126.5 22 22)');
   });
 
   it('shows the expired hold notice and refreshes the authoritative map on recovery', () => {

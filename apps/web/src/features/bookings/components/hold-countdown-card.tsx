@@ -27,6 +27,10 @@ export function HoldCountdownCard({
   const safeRemaining = isExpired ? 0 : Math.max(0, remainingSeconds);
   const progress = Math.min(1, safeRemaining / safeTotal);
   const dashOffset = CIRCLE_CIRCUMFERENCE * (1 - progress);
+  // Both hands represent the displayed duration, never time since mount.
+  // The same remaining time therefore has the same face on every step.
+  const secondHandAngle = (safeRemaining % 60) * 6;
+  const minuteHandAngle = (safeRemaining / 60) * 30;
   const isUrgent =
     !isExpired &&
     safeRemaining > 0 &&
@@ -131,6 +135,7 @@ export function HoldCountdownCard({
           strokeWidth="2"
           strokeLinecap="round"
           className="hold-clock-minute-hand"
+          transform={`rotate(${minuteHandAngle} 22 22)`}
         />
         <line
           x1="22"
@@ -141,6 +146,7 @@ export function HoldCountdownCard({
           strokeWidth="1.25"
           strokeLinecap="round"
           className="hold-clock-second-hand"
+          transform={`rotate(${secondHandAngle} 22 22)`}
         />
         <circle cx="22" cy="22" r="2" fill={ringStroke} />
       </svg>
