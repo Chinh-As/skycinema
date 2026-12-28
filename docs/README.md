@@ -1,27 +1,23 @@
-# Tài liệu làm việc SkyCinema
+# Tài liệu SkyCinema
 
-- [Hủy suất do sự cố rạp và hàng đợi hoàn tiền](showtime-incidents-and-refunds.md).
+## Hồ sơ hiện hành - 28/12/2026
 
-- [Bàn giao vận hành rạp của Việt](cinemas-handover-viet.md) · [Nghiệm thu cloud](cinemas-cloud-2026-12-26.md) · [Kịch bản demo](cinemas-demo-viet.md).
+- [README và cách chạy](../README.md).
+- [ERD tổng hợp ba database](database/skycinema-erd.md) và [snapshot đầy đủ cột/constraint/index](database/schema-snapshot.json).
+- [Kết quả kiểm thử, coverage, E2E và hiệu năng](testing/acceptance-2026-12-28.md).
+- [Bằng chứng hardening local](evidence/hardening-20261228.json) và [rollout Ed25519](service-auth-ed25519.md).
 
-- [Brief dựng UI: nội dung từng trang, nút điều hướng và hiệu ứng](screens-and-navigation.md).
+Các phần hardening mới còn local tại lúc cập nhật, chưa push/deploy/đổi cấu hình Render. Video/PDF báo cáo cuối không nằm trong đợt soạn hồ sơ này.
 
-- [Quy tắc giao diện chung](design.md): theme, typography, layout, component, responsive và checklist review.
+## Hướng dẫn chức năng và vận hành
 
-- [Thiết kế CSDL và nơi nộp ERD](database/README.md): thành viên sửa file mô-đun của mình; leader tổng hợp sau review.
-- API hiện xem trên Swagger của từng dịch vụ khi chạy local; hợp đồng nghiệp vụ được từng chủ API bổ sung từ schema trong mã nguồn.
+- [Môi trường local/Compose/cloud](environment.md), [env dùng chung](team-cloud-env.md).
+- [Hủy suất do sự cố và hoàn tiền](showtime-incidents-and-refunds.md).
+- [triển khai Payment/Notification](deploy-payment-notification.md), [SMTP/Gmail](email-gmail-cloud.md).
+- [Nhập dữ liệu TMDB](tmdb-import.md).
+- [Trang và điều hướng](screens-and-navigation.md), [quy tắc giao diện](design.md).
+- [Bàn giao rạp](cinemas-handover-viet.md), [nghiệm thu](cinemas-acceptance.md), [đo hiệu năng](cinemas-performance.md).
 
-Đây là nơi nộp tài liệu thực tế trong quá trình làm. Chưa có ERD hoàn chỉnh; các file thiết kế bên dưới là mẫu làm việc, không phải thiết kế đã duyệt.
+## Biên bản lịch sử
 
-## Bàn giao tuần 1 — Chính
-
-- [Sản phẩm, vị trí mã nguồn và hướng dẫn demo](week-1-chinh.md).
-- Giao diện mẫu: `/payments?bookingRef=SKY-DEMO-0001` và `/payments/result?bookingRef=SKY-DEMO-0001`; đủ chờ/thành công/thất bại/hết hạn, chưa nối Core thật.
-
-- [Nhập và bổ sung dữ liệu phim từ TMDB](tmdb-import.md).
-
-- [Env cho thành viên kết nối Core cloud](team-cloud-env.md).
-
-- [Quy chuẩn env toàn nhóm: local, Compose và cloud](environment.md).
-
-- [Gửi email vé QR tới Gmail và cấu hình SMTP cloud](email-gmail-cloud.md).
+[Tuần 1 của Chính](week-1-chinh.md), [rà Docker/frontend 26/12](architecture-docker-audit.md), [nâng Router 8](react-router-8-upgrade.md) và các biên bản cloud ngày cũ phản ánh mốc ghi trong từng file. Các câu “chưa triển khai/chưa có loader/action/reducer” trong biên bản cũ không mô tả trạng thái hiện hành; đối chiếu README, mã nguồn và báo cáo 28/12 ở trên.

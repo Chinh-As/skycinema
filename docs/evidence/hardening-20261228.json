@@ -1,0 +1,88 @@
+{
+  "source": "Branch feat/project-requirements-hardening based on main 8b72642; local verification before push, not yet deployed",
+  "testScope": "PostgreSQL/Mailpit + isolated Docker Compose with SERVICE_AUTH_MODE=ed25519",
+  "e2e": {
+    "passed": 64,
+    "total": 64,
+    "finalBatch": "passed",
+    "composeProject": "sky-delivery-20261228",
+    "duration": "1.4m"
+  },
+  "lighthouse": {
+    "version": "13.9.1",
+    "preset": "desktop",
+    "runs": [
+      {
+        "run": 2,
+        "url": "http://localhost:18080/",
+        "performance": 69,
+        "accessibility": 100,
+        "FCP": 565,
+        "LCP": 837.5,
+        "TBT": 716.5
+      },
+      {
+        "run": 3,
+        "url": "http://localhost:18080/",
+        "performance": 95,
+        "accessibility": 100,
+        "FCP": 300,
+        "LCP": 957.5,
+        "TBT": 150
+      },
+      {
+        "run": 4,
+        "url": "http://localhost:18080/",
+        "performance": 99,
+        "accessibility": 100,
+        "FCP": 240.89999999999998,
+        "LCP": 601.8,
+        "TBT": 0
+      }
+    ],
+    "median": 95,
+    "cloudUpdated": false,
+    "note": "Three consecutive Docker runs on the same URL, after fixing the ARIA placeholder; report all scores including the low run. Preview run is separate.",
+    "previewRun": {
+      "run": 1,
+      "url": "http://localhost:4173/",
+      "performance": 99,
+      "accessibility": 96,
+      "FCP": 241.711,
+      "LCP": 603.422,
+      "TBT": 0
+    }
+  },
+  "serviceAuth": {
+    "algorithm": "Ed25519",
+    "issuer": "skycinema-core",
+    "subject": "core",
+    "audiences": ["payment", "notification"],
+    "ttlSeconds": 60,
+    "strictSmoke": {
+      "paymentAndNotificationRejectSecretWithoutJwt": true,
+      "createReadSimulateRefundPassed": true,
+      "fullRefundVnd": 95000,
+      "smtpAcceptedMessages": 3
+    }
+  },
+  "tests": {
+    "files": 98,
+    "passed": 1255,
+    "total": 1255,
+    "coverage": {
+      "statements": 83.95,
+      "branches": 73.27,
+      "functions": 86.74,
+      "lines": 84.86
+    }
+  },
+  "paymentScope": "simulator only; merchant adapter/IPN/worker/UI/config removed; applied migration retained",
+  "clockRegression": {
+    "targetedComponentTests": 44,
+    "passedE2e": 5,
+    "checks": ["typecheck", "eslint", "Docker web rebuild"],
+    "scope": "Shared seat/checkout/payment clock hands and cached server time anchors",
+    "localCancellationEmail": "Mailpit accepted cancellation and refund messages for SKC-20261228-GU6GYQ9G; local SMTP is Mailpit, not Gmail"
+  }
+}
