@@ -30,3 +30,15 @@ export {
   type ManagedRedisRateLimit,
   type RedisRateLimitOptions,
 } from './redis';
+
+export {
+  serviceAuthFields,
+  validateServiceAuthConfig,
+  signServiceToken,
+  verifyServiceToken,
+  serviceRequestHeaders,
+  requireServiceToken,
+  paymentRequestScope,
+} from './service-auth';
+
+export { completeOpenApi } from './openapi';

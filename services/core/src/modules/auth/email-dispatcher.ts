@@ -1,3 +1,4 @@
+import { serviceRequestHeaders } from '@skycinema/service-kit';
 import { env } from '../../config';
 
 export class EmailDeliveryError extends Error {
@@ -100,6 +101,7 @@ export function createAuthEmailDispatcher(
           headers: {
             'Content-Type': 'application/json',
             'X-Service-Token': serviceToken,
+            ...(await serviceRequestHeaders('notification', 'auth-email:send')),
             'Idempotency-Key': payload.idempotencyKey,
           },
           body: JSON.stringify({

@@ -26,7 +26,7 @@ export interface GatewayRefundResult {
 }
 
 /**
- * Pluggable payment gateway contract allowing VNPay, MoMo, or Stripe adapters
+ * Pluggable payment gateway contract allowing other payment adapters
  * to replace the local simulator without modifying transaction/refund logic.
  */
 export interface PaymentGatewayAdapter {

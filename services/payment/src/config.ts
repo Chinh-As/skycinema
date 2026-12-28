@@ -1,3 +1,7 @@
+import {
+  serviceAuthFields,
+  validateServiceAuthConfig,
+} from '@skycinema/service-kit';
 import 'dotenv/config';
 import { z } from 'zod';
 const optionalBooleanFlag = z.preprocess(
@@ -8,6 +12,7 @@ const optionalBooleanFlag = z.preprocess(
 
 const envSchema = z
   .object({
+    ...serviceAuthFields,
     NODE_ENV: z
       .enum(['development', 'test', 'production'])
       .default('development'),
@@ -56,92 +61,14 @@ const envSchema = z
       .max(5)
       .default(5),
     PAYMENT_SIMULATION_ENABLED: z.enum(['true', 'false']).default('false'),
-    PAYMENT_GATEWAY: z.enum(['simulator', 'momo_sandbox']).default('simulator'),
-    MOMO_PARTNER_CODE: z.string().trim().default(''),
-    MOMO_ACCESS_KEY: z.string().trim().default(''),
-    MOMO_SECRET_KEY: z.string().trim().default(''),
-    MOMO_IPN_URL: z.string().trim().default(''),
-    MOMO_TIMEOUT_MS: z.coerce
-      .number()
-      .int()
-      .min(30000)
-      .max(60000)
-      .default(30000),
+    // Reject a retired/unknown provider instead of silently simulating it.
+    PAYMENT_GATEWAY: z.literal('simulator').default('simulator'),
     LOG_LEVEL: z
       .enum(['debug', 'info', 'warn', 'error', 'silent'])
       .default('info'),
   })
   .superRefine((value, ctx) => {
-    if (
-      [
-        value.MOMO_PARTNER_CODE,
-        value.MOMO_ACCESS_KEY,
-        value.MOMO_SECRET_KEY,
-        value.MOMO_IPN_URL,
-      ].some(Boolean)
-    ) {
-      for (const key of [
-        'MOMO_PARTNER_CODE',
-        'MOMO_ACCESS_KEY',
-        'MOMO_SECRET_KEY',
-        'MOMO_IPN_URL',
-      ] as const) {
-        if (!value[key])
-          ctx.addIssue({
-            code: 'custom',
-            path: [key],
-            message: 'Cần cấu hình đầy đủ MoMo để xử lý giao dịch tồn đọng.',
-          });
-      }
-    }
-    if (value.PAYMENT_GATEWAY === 'momo_sandbox') {
-      for (const key of [
-        'MOMO_PARTNER_CODE',
-        'MOMO_ACCESS_KEY',
-        'MOMO_SECRET_KEY',
-      ] as const) {
-        if (!value[key])
-          ctx.addIssue({
-            code: 'custom',
-            path: [key],
-            message: `${key} là bắt buộc khi dùng MoMo Sandbox`,
-          });
-      }
-      if (value.PAYMENT_SIMULATION_ENABLED !== 'false')
-        ctx.addIssue({
-          code: 'custom',
-          path: ['PAYMENT_SIMULATION_ENABLED'],
-          message: 'Tắt mô phỏng khi dùng MoMo Sandbox',
-        });
-      if (value.PAYMENT_CALLBACK_ENABLED !== 'true')
-        ctx.addIssue({
-          code: 'custom',
-          path: ['PAYMENT_CALLBACK_ENABLED'],
-          message: 'Bật callback về Core khi dùng MoMo Sandbox',
-        });
-    }
-    if (value.MOMO_IPN_URL || value.PAYMENT_GATEWAY === 'momo_sandbox') {
-      let valid = false;
-      try {
-        const url = new URL(value.MOMO_IPN_URL);
-        valid =
-          url.protocol === 'https:' &&
-          !url.username &&
-          !url.password &&
-          !url.search &&
-          !url.hash &&
-          url.pathname === '/api/v1/payments/momo/ipn';
-      } catch {
-        /* invalid URL */
-      }
-      if (!valid)
-        ctx.addIssue({
-          code: 'custom',
-          path: ['MOMO_IPN_URL'],
-          message:
-            'IPN cần URL HTTPS public với path /api/v1/payments/momo/ipn',
-        });
-    }
+    validateServiceAuthConfig(value, ctx, false);
     if (value.DB_POOL_MAX < value.DB_POOL_MIN)
       ctx.addIssue({
         code: 'custom',

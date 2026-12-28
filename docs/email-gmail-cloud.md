@@ -37,7 +37,7 @@ Sau khi Notification Live, Core cần NOTIFICATION_API_URL=<origin Notification>
 ## Kiểm tra trước khi ghi nhận hoàn tất
 
 - Tạo đơn thử với Gmail có thật do người kiểm thử đồng ý nhận; xác nhận đúng địa chỉ tại checkout.
-- Thanh toán giả lập/sandbox, chờ Core confirmed và có mã vé; không gửi khi mới giữ ghế hoặc đơn chưa thanh toán.
+- Thanh toán giả lập, chờ Core confirmed và có mã vé; không gửi khi mới giữ ghế hoặc đơn chưa thanh toán.
 - Kiểm tra Inbox/Spam, mã đơn, phim, giờ, ghế và ảnh QR trong email; QR có thể phải bật hiển thị ảnh hoặc tải file PNG.
 - Callback/gửi lại không tạo thêm vé, job không gửi trùng ngoài cơ chế retry đã có. SMTP chấp nhận thư không bảo đảm đã vào Inbox; kiểm tra cả dashboard nhà cung cấp.
 - Thử email đăng ký/đặt lại mật khẩu, sai SMTP key, recipient bị từ chối và thử lại sau lỗi tạm thời.

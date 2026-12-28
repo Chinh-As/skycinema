@@ -1,3 +1,4 @@
+import { serviceRequestHeaders } from '@skycinema/service-kit';
 import {
   enqueueNotificationEmailResponseSchema,
   type EnqueueNotificationEmail,
@@ -46,6 +47,7 @@ export class HttpNotificationServiceClient implements NotificationServiceClient 
       'X-Service-Secret': this.secret,
       'Idempotency-Key': params.idempotencyKey,
       'X-Caller-Service': 'core',
+      ...(await serviceRequestHeaders('notification', 'notifications:enqueue')),
     };
     if (params.requestId) {
       headers['X-Request-Id'] = params.requestId;

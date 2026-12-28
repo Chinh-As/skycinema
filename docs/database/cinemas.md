@@ -197,7 +197,7 @@ Gom chỗ đã bán theo suất trước khi cộng sức chứa để mỗi su�
 - Admin và Manager được phân rạp dùng `GET /api/v1/admin/showtimes?status=overdue` để xem các suất nháp, đang bán và đang chiếu đã đến giờ kết thúc. Đây là bộ lọc theo thời gian máy chủ. Dữ liệu trạng thái trong bảng không đổi.
 - `GET /api/v1/admin/showtimes/{id}/cancel-preview` trả số đơn đang chờ hoặc đã xác nhận, số vé đã soát và số tiền dự kiến hoàn gồm cả combo. Kết quả chỉ là ước tính tại lúc mở hộp thoại. Khi POST `/api/v1/admin/showtimes/{id}/cancel`, Core khóa suất và xác định lại đơn bị ảnh hưởng. Với suất thực tế đã chiếu, xác nhận hoàn tất sau đối chiếu. Không dùng hủy sự cố để dọn lịch.
 - `cancellation_reason`, `cancelled_by`, `cancellation_actor_role` và `cancelled_at` lưu lý do, người thao tác, vai trò và thời điểm. Hủy do sự cố vô hiệu cả vé đã soát. Mỗi giao dịch thanh toán có tối đa một hàng `core_refund_jobs`. Theo dõi `pending`, `processing`, `done`, `failed` theo chỉ mục `(status, next_attempt_at)`.
-- Khi Payment trả `pending`, Core hẹn kiểm tra lại sau 30 giây và chưa gửi email hoàn tất. Khi dùng [MoMo Sandbox](../momo-sandbox.md), đối chiếu trạng thái hoàn tiền sau khi cổng trả kết quả.
+- Khi Payment trả `pending`, Core hẹn kiểm tra lại sau 30 giây và chưa gửi email hoàn tất. Dự án hiện chỉ dùng simulator; xem [luồng hoàn tiền](../showtime-incidents-and-refunds.md) để đối chiếu trạng thái và email.
 
 ## Hợp đồng tích hợp
 

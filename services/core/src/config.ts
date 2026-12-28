@@ -1,3 +1,7 @@
+import {
+  serviceAuthFields,
+  validateServiceAuthConfig,
+} from '@skycinema/service-kit';
 import 'dotenv/config';
 import { z } from 'zod';
 
@@ -35,6 +39,7 @@ const DEV_FALLBACK_PAYMENT_CALLBACK_SECRET =
 
 const envSchema = z
   .object({
+    ...serviceAuthFields,
     NODE_ENV: z
       .enum(['development', 'test', 'production'])
       .default('development'),
@@ -109,6 +114,7 @@ const envSchema = z
     GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
   })
   .superRefine((val, ctx) => {
+    validateServiceAuthConfig(val, ctx, true);
     if (val.DB_POOL_MAX < val.DB_POOL_MIN) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

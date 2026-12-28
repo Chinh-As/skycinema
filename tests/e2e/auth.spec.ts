@@ -112,6 +112,11 @@ test.describe('Auth & Users E2E Flow', () => {
 
     // Reload preserves authenticated session via HttpOnly refresh cookie
     await page.goto('/profile');
+    // Wait for refresh bootstrap before initiating a second navigation; an
+    // immediate reload can abort the in-flight token rotation response.
+    await expect(
+      page.getByRole('heading', { name: 'Nguyễn Kiểm Thử E2E' }),
+    ).toBeVisible();
     await page.reload();
     await expect(
       page.getByRole('heading', { name: 'Nguyễn Kiểm Thử E2E' }),
