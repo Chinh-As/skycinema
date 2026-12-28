@@ -1,9 +1,15 @@
-import type { MouseEvent } from 'react';
+import { lazy, Suspense, type MouseEvent } from 'react';
+import { ViewportSection } from '../../../components/ui/viewport-section';
 import { Link } from 'react-router';
 import { HeroSky } from '../../../components/sky/hero-sky';
 import { Button } from '../../../components/ui/button';
 import { useReducedMotion } from '../../../hooks/use-reduced-motion';
-import { HomeMovieTabs } from '../components/home-movie-tabs';
+const HomeMovieTabs = lazy(() =>
+  import('../components/home-movie-tabs').then((m) => ({
+    default: m.HomeMovieTabs,
+  })),
+);
+
 import { PosterOrbit } from '../components/poster-orbit';
 import { QuickBooking } from '../components/quick-booking';
 
@@ -72,7 +78,22 @@ export default function HomePage() {
         <div className="relative isolate mt-28 md:mt-32">
           <div aria-hidden="true" className="booking-sky" />
           <QuickBooking id={QUICK_BOOKING_ID} />
-          <HomeMovieTabs className="mt-10 md:mt-12" />
+          <ViewportSection
+            className="mt-10 md:mt-12"
+            fallback={
+              <div
+                className="min-h-96"
+                role="status"
+                aria-label="Đang tải danh sách phim"
+              />
+            }
+          >
+            <Suspense
+              fallback={<div className="skeleton min-h-96 rounded-panel" />}
+            >
+              <HomeMovieTabs />
+            </Suspense>
+          </ViewportSection>
         </div>
       </div>
     </div>
