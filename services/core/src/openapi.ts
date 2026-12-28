@@ -1,3 +1,4 @@
+import { completeOpenApi } from '@skycinema/service-kit';
 import {
   extendZodWithOpenApi,
   OpenAPIRegistry,
@@ -97,6 +98,7 @@ registry.registerPath({
   method: 'post',
   path: '/api/v1/bookings/{bookingId}/payments/{paymentTransactionId}/simulate',
   summary: 'Chủ đơn mô phỏng thanh toán khi bật chế độ thử nghiệm',
+  security: [{ bearerAuth: [] }, { guestSessionCookie: [] }],
   request: {
     params: z.object({
       bookingId: z.string(),
@@ -150,9 +152,9 @@ registerAssistantOpenApi(registry);
 registerReportsOpenApi(registry);
 registerBookingsOpenApi(registry);
 
-export const openapi = new OpenApiGeneratorV31(
-  registry.definitions,
-).generateDocument({
-  openapi: '3.1.0',
-  info: { title: 'SkyCinema core', version: '0.1.0' },
-});
+export const openapi = completeOpenApi(
+  new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: '3.1.0',
+    info: { title: 'SkyCinema core', version: '0.1.0' },
+  }),
+);

@@ -59,7 +59,6 @@ describe('Payment agreed transport', () => {
     const schemas = openapi.components?.schemas as
       Record<string, Record<string, unknown>> | undefined;
     const expectedSchemaNames = [
-      'PaymentCallbackHeaders',
       'PaymentCallbackPayload',
       'PaymentCallbackAck',
       'RefundCallbackPayload',
@@ -71,6 +70,7 @@ describe('Payment agreed transport', () => {
       expect(schema).not.toBeNull();
       expect(schema).not.toHaveProperty('$schema');
     }
+    expect(openapi.webhooks?.paymentResult).toBeDefined();
     expect(
       openapi.paths?.['/api/v1/payments/transactions/{id}/refund']?.post,
     ).toBeDefined();

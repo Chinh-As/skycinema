@@ -35,6 +35,10 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run openapi-lint
+      - name: Validate signed-service API contracts
+        run: npm run openapi-lint
+        env:
+          SERVICE_AUTH_MODE: ed25519
 
   unit-integration-tests:
     runs-on: ubuntu-latest

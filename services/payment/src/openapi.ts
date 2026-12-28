@@ -1,3 +1,4 @@
+import { completeOpenApi } from '@skycinema/service-kit';
 import {
   extendZodWithOpenApi,
   OpenAPIRegistry,
@@ -22,45 +23,6 @@ import {
 } from '@skycinema/contracts';
 extendZodWithOpenApi(z);
 const registry = new OpenAPIRegistry();
-registry.registerPath({
-  method: 'post',
-  path: '/api/v1/payments/momo/ipn',
-  summary:
-    'MoMo Sandbox notification authenticated by HMAC signature, not browser return parameters',
-  request: {
-    body: {
-      content: {
-        'application/json': {
-          schema: z.object({
-            partnerCode: z.string(),
-            orderId: z.string().uuid(),
-            requestId: z.string().uuid(),
-            amount: z.number().int().min(1000).max(50000000),
-            transId: z.union([
-              z.number().int().nonnegative(),
-              z.string().regex(/^\d{1,20}$/),
-            ]),
-            resultCode: z.number().int(),
-            responseTime: z.number().int().nonnegative(),
-            orderInfo: z.string(),
-            orderType: z.string(),
-            payType: z.string(),
-            extraData: z.string(),
-            message: z.string(),
-            signature: z.string().regex(/^[a-f0-9]{64}$/i),
-          }),
-        },
-      },
-    },
-  },
-  responses: {
-    204: { description: 'Notification accepted, no content' },
-    401: { description: 'Invalid payload or signature' },
-    400: { description: 'Request ID mismatch' },
-    500: { description: 'Unable to persist notification; provider must retry' },
-  },
-});
-
 function toOpenApiSchemaComponent(schema: z.ZodType) {
   const json = z.toJSONSchema(schema) as Record<string, unknown>;
   delete json.$schema;
@@ -256,9 +218,54 @@ registry.registerPath({
     409: { description: 'Idempotency conflict or not refundable' },
   },
 });
-export const openapi = new OpenApiGeneratorV31(
-  registry.definitions,
-).generateDocument({
-  openapi: '3.1.0',
-  info: { title: 'SkyCinema payment', version: '0.1.0' },
+export const openapi = completeOpenApi({
+  ...new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: '3.1.0',
+    info: { title: 'SkyCinema payment', version: '0.1.0' },
+  }),
+  webhooks: Object.fromEntries(
+    ['Payment', 'Refund'].map((kind) => [
+      kind.toLowerCase() + 'Result',
+      {
+        post: {
+          operationId: 'receive' + kind + 'Result',
+          summary: kind + ' result delivered to Core',
+          security: [],
+          parameters: (
+            ['X-Payment-Timestamp', 'X-Payment-Signature'] as const
+          ).map((name) => ({
+            name,
+            in: 'header',
+            required: true,
+            schema: toOpenApiSchemaComponent(
+              paymentCallbackHeadersSchema.shape[name],
+            ),
+          })),
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  $ref: '#/components/schemas/' + kind + 'CallbackPayload',
+                },
+              },
+            },
+          },
+          responses: {
+            200: {
+              description: 'Core acknowledgement',
+              content: {
+                'application/json': {
+                  schema: {
+                    $ref: '#/components/schemas/' + kind + 'CallbackAck',
+                  },
+                },
+              },
+            },
+            401: { description: 'Invalid HMAC signature or timestamp' },
+          },
+        },
+      },
+    ]),
+  ),
 });
