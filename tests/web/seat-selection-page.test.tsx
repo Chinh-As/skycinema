@@ -92,10 +92,12 @@ function SwitchLink() {
   );
 }
 
-function renderPage() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function renderPage(client?: QueryClient) {
+  const queryClient =
+    client ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/showtimes/st-1/seats']}>
@@ -148,7 +150,35 @@ describe('SeatSelectionPage reducer integration', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.resetAllMocks();
+  });
+
+  it('does not restart a cached hold countdown when returning to the seat page', async () => {
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const receivedAt = now - 90_000;
+    const serverThen = receivedAt - 30_000;
+    const hold: SeatHoldSession = {
+      holdId: 'cached-hold',
+      showtimeId: 'st-1',
+      seatIds: ['seat-A1'],
+      expiresAtIso: new Date(serverThen + 300_000).toISOString(),
+      subtotalVnd: 75_000,
+    };
+    const map = seatMap('st-1', hold);
+    map.serverNowIso = new Date(serverThen).toISOString();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(['showtime-seat-map', 'st-1', false], map, {
+      updatedAt: receivedAt,
+    });
+    api.fetchShowtimeSeatMap.mockImplementation(() => new Promise(() => {}));
+    renderPage(client);
+    expect(await screen.findByText('03:30')).toBeVisible();
+    expect(screen.queryByText('05:00')).toBeNull();
+    client.clear();
   });
 
   it('resets tickets and seats when the showtime really changes', async () => {
